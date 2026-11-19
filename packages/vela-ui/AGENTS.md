@@ -15,6 +15,10 @@ guide is [docs/writing-a-component.md](docs/writing-a-component.md).
   keyed on attributes, never classes; a root's `display` under `:where(:not([hidden]))`;
   logical directions. `npm run lint` at the repo root checks every template.
 - **No imports from Vela.** The kit is used without the chart.
+- **The `ai-*` components stand apart.** Nothing else in the kit imports one, or the modules
+  only they use (`ai-icons`, `markdown`, `media`), and nothing in Vela does: a page carries
+  them only when it imports one. Their guide is
+  [docs/ai-components.md](docs/ai-components.md).
 - **The reference is generated**: `npm run build -w @luxalgo/vela-ui` writes
   `dist/manifest.json`, `dist/theme.schema.json` and `llms.txt` from the source. Never edit
   them by hand.

@@ -1,8 +1,9 @@
 # @luxalgo/vela-ui
 
 The component kit of Vela: buttons, tabs, toggle groups, badges, dialogs, drawers, menus,
-tooltips, popovers, form controls, collapsible sections, list rows and data components (a
-data table, sort buttons, a month grid, charts). One file per component, Zag state machines for
+tooltips, popovers, form controls, collapsible sections, list rows, data components (a
+data table, sort buttons, a month grid, charts) and the components of an AI chat (a
+conversation, streamed responses, a prompt input, a model selector). One file per component, Zag state machines for
 behavior, CSS in cascade layers over design tokens, and one typed theme config. It works
 without the chart.
 
@@ -69,6 +70,8 @@ the repository. [`llms.txt`](llms.txt) indexes them with the rest of the referen
   written to a file.
 - `llms.txt`: a short index of the above, for coding agents.
 - [Writing a component](docs/writing-a-component.md): the one-file shape and its rules.
+- [AI components](docs/ai-components.md): the `ai-*` components, a chat in a few lines, and
+  what to know about streaming, safety and logos.
 - `@luxalgo/vela-ui/stylelint`: the shared stylelint config for CSS written with the `css`
   tag (tokens through `t`, no raw colors, logical directions, parts not classes). Extend it
   and name your layer: `vela.ui` for components of your own, so themes restyle them like the

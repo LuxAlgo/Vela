@@ -4,6 +4,20 @@
 // `data-vela-theme`. The layer sits below every other style, so a host's own CSS overrides
 // any token without `!important` (`[data-vela-theme] { --vela-accent: … }` reaches every
 // themed host, chrome inside the chart included), and several themes coexist on one page.
+import type { aiActionsDef } from '../components/ai-actions';
+import type { aiAttachmentsDef } from '../components/ai-attachments';
+import type { aiCodeBlockDef } from '../components/ai-code-block';
+import type { aiConversationDef } from '../components/ai-conversation';
+import type { aiLoaderDef } from '../components/ai-loader';
+import type { aiMessageDef } from '../components/ai-message';
+import type { aiModelSelectorDef } from '../components/ai-model-selector';
+import type { aiPromptInputDef } from '../components/ai-prompt-input';
+import type { aiReasoningDef } from '../components/ai-reasoning';
+import type { aiResponseDef } from '../components/ai-response';
+import type { aiShimmerDef } from '../components/ai-shimmer';
+import type { aiSourcesDef } from '../components/ai-sources';
+import type { aiSuggestionsDef } from '../components/ai-suggestions';
+import type { aiToolDef } from '../components/ai-tool';
 import type { badgeDef } from '../components/badge';
 import type { barChartDef } from '../components/bar-chart';
 import type { buttonDef } from '../components/button';
@@ -140,6 +154,20 @@ export type TokenName = (typeof TOKEN_NAMES)[number];
 /** The components a theme can set, by name: each one's declaration. A package with
  *  components of its own adds them here by declaration merging. */
 export interface ComponentDefs {
+    'ai-actions': typeof aiActionsDef;
+    'ai-attachments': typeof aiAttachmentsDef;
+    'ai-code-block': typeof aiCodeBlockDef;
+    'ai-conversation': typeof aiConversationDef;
+    'ai-loader': typeof aiLoaderDef;
+    'ai-message': typeof aiMessageDef;
+    'ai-model-selector': typeof aiModelSelectorDef;
+    'ai-prompt-input': typeof aiPromptInputDef;
+    'ai-reasoning': typeof aiReasoningDef;
+    'ai-response': typeof aiResponseDef;
+    'ai-shimmer': typeof aiShimmerDef;
+    'ai-sources': typeof aiSourcesDef;
+    'ai-suggestions': typeof aiSuggestionsDef;
+    'ai-tool': typeof aiToolDef;
     badge: typeof badgeDef;
     'bar-chart': typeof barChartDef;
     button: typeof buttonDef;
