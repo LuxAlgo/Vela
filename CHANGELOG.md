@@ -80,6 +80,7 @@ All notable changes to Vela, newest first.
 
 ### Fixed
 
+- **Live updates no longer stop for good when one poll hangs.** On a data source without `subscribe`, the chart polls `getBars` for the latest bars every few seconds, and the next poll waited for the previous one to settle. A request that never settled, such as one on a half-open connection, stopped the chart's live updates until you changed the symbol or the timeframe. A poll that takes longer than 10 seconds is now given up and the next one runs as usual; if the slow request answers later, its bars are dropped.
 - **Anchored VWAP panning.** Drag inside the shaded band to pan the chart and keep the anchor in
   place. Use the VWAP line, a visible band stroke, or the anchor handle to move the drawing.
 - **An indicator removed while its script is still being prepared leaves nothing behind.** When an indicator came off the chart before its engine finished preparing the script, the chart still put up its legend row, with loading dots that never cleared, and its pane. Nothing ran the script and nothing took the row off again. A host that applies a saved state while the chart is still loading takes its scripts off and puts them back, so every slow script showed twice: the stuck row and the copy that loads. Scripts whose preparation is a network round trip, such as a server-side engine's, were the ones affected. A preparation that fails after its indicator was removed no longer reports an `indicator:error` either.
