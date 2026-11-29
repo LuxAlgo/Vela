@@ -80,6 +80,7 @@ All notable changes to Vela, newest first.
 
 ### Fixed
 
+- **A drawing with a point that is not a finite number is skipped on restore.** `chart.drawings.fromJSON()` already dropped malformed drawings; it now also drops one whose point has a `NaN` or infinite time or price. Such a drawing could never be drawn, yet it stayed in the object tree and the undo history, and `toJSON()` handed it back to be saved again. The other drawings in the document load as before.
 - **Anchored VWAP panning.** Drag inside the shaded band to pan the chart and keep the anchor in
   place. Use the VWAP line, a visible band stroke, or the anchor handle to move the drawing.
 - **An indicator removed while its script is still being prepared leaves nothing behind.** When an indicator came off the chart before its engine finished preparing the script, the chart still put up its legend row, with loading dots that never cleared, and its pane. Nothing ran the script and nothing took the row off again. A host that applies a saved state while the chart is still loading takes its scripts off and puts them back, so every slow script showed twice: the stuck row and the copy that loads. Scripts whose preparation is a network round trip, such as a server-side engine's, were the ones affected. A preparation that fails after its indicator was removed no longer reports an `indicator:error` either.
