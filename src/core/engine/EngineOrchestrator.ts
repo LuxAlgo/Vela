@@ -108,6 +108,13 @@ const GAP_FACTOR = 1.5;
  * the cooldown a discontinuous bar is accepted as a real market gap.
  */
 const HEAL_COOLDOWN_MS = 5_000;
+/**
+ * Spacing between attempts to fetch a history that came back EMPTY while live bars arrive
+ * (a first load that failed on a transient error reads as empty). The first live bar
+ * re-requests at once; each attempt that is still empty doubles the wait, up to the cap.
+ */
+const REFILL_MIN_MS = 5_000;
+const REFILL_MAX_MS = 60_000;
 
 /** Floor between two intrabar updates of a replayed bar (~one frame) — at a faster pace,
  *  ticks are folded into one update rather than painted faster than the screen refreshes. */
@@ -171,6 +178,14 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private healing = false;
     private healBuffer: OHLCV[] = [];
     private lastHealAt = 0;
+    // ── history refill (a load that came back empty while the source streams bars) ──
+    /** The load ended with no bars from a provider-backed source; live bars re-request it. */
+    private historyMissing = false;
+    /** A refill fetch is in flight; live bars apply as usual and are kept here to re-apply. */
+    private refilling = false;
+    private refillBuffer: OHLCV[] = [];
+    private lastRefillAt = 0;
+    private refillDelayMs = REFILL_MIN_MS;
     /** The `visibilitychange` catch-up listener (removed on destroy). */
     private onVisible: (() => void) | null = null;
     // ── bar replay: `rawBars` holds the history up to the cursor, the rest waits here ──
@@ -640,6 +655,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      *  market the source refused (nothing would ever stream). */
     private startLive(): void {
         if (!this.config.live || this.unavailableGen === this.generation) return;
+        // A provider-backed load that painted nothing: either the market has no history or
+        // the fetch failed (a provider error reads as empty). Live bars tell the two apart.
+        this.historyMissing = this.rawBars.length === 0 && !this.config.market.data?.length;
         this.live = new LiveSession(this.feed, this.config.market, (bar) => this.onBar(bar));
         this.live.start();
         // Tab-restore catch-up: browsers throttle hidden tabs (timers → 1/min, sockets can
@@ -666,6 +684,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.healing = false;
         this.healBuffer = [];
         this.lastHealAt = 0;
+        this.historyMissing = false;
+        this.refilling = false;
+        this.refillBuffer = [];
+        this.lastRefillAt = 0;
+        this.refillDelayMs = REFILL_MIN_MS;
     }
 
     /** Re-arm per-load history tracking: resolve the PREVIOUS load's promise (awaiters must
@@ -1751,6 +1774,14 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     private onBar(bar: OHLCV): void {
+        // A live bar on a chart whose load came back empty means the source does have data:
+        // the load most likely failed on a transient error, so ask for the history again.
+        // The bar itself still applies below — a refill never holds live updates back.
+        if (this.refilling) this.refillBuffer.push(bar);
+        else if (this.historyMissing && Date.now() - this.lastRefillAt >= this.refillDelayMs) {
+            this.refillBuffer = [bar];
+            void this.refillHistory();
+        }
         if (this.healing) {
             this.healBuffer.push(bar); // replayed once the backfill lands (ordering preserved)
             return;
@@ -1923,6 +1954,39 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 // ONE session notification for the whole heal: bars applied per-bar above (renderer +
                 // 'bar' events keep their per-bar granularity), but the engines re-execute just once.
                 this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : undefined);
+            }
+        }
+    }
+
+    /**
+     * Fetch the history again after a load that came back empty while live bars arrive. On
+     * success the history replaces the bars streamed so far (those received meanwhile are
+     * re-applied on top) and every consumer re-runs over it, as after a load. An answer that
+     * is still empty leaves the live bars in place and doubles the wait before the next try.
+     */
+    private async refillHistory(): Promise<void> {
+        const gen = this.generation;
+        this.refilling = true;
+        this.lastRefillAt = Date.now();
+        try {
+            const bars = await this.feed.load(this.config.market);
+            // A switch, destroy, replay or refusal meanwhile owns the chart now.
+            if (this.generation !== gen || !this.refilling || this.replayQueue) return;
+            if (bars.length === 0) {
+                this.refillDelayMs = Math.min(this.refillDelayMs * 2, REFILL_MAX_MS);
+                return;
+            }
+            this.historyMissing = false;
+            const streamed = this.refillBuffer;
+            this.setBarSeries(bars);
+            for (const b of streamed) this.applyBar(b, false);
+            this.restartBarConsumers({ blank: false });
+        } catch (e) {
+            if (isDataUnavailableError(e)) this.marketUnavailable(gen, e);
+        } finally {
+            if (this.generation === gen) {
+                this.refilling = false;
+                this.refillBuffer = [];
             }
         }
     }
