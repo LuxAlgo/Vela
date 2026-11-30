@@ -1,8 +1,9 @@
 import type { IChartRenderer, VisibleRange } from '../ports/IChartRenderer';
 import type { MarketDataFeed, BarRange, SymbolFacts, SymbolInfo } from '../ports/MarketDataFeed';
+import { tickDecimals } from '../format/numbers';
 import type { ScriptingEngine, ExecutionMarket, VisibleBarRange, BarsChangeReason, PreparedScript } from '../ports/ScriptingEngine';
 import type { Unsubscribe } from '../util/types';
-import { isSameBar, isNewerBar, type OHLCV } from '../model/ohlcv';
+import { closedBarIndex, isSameBar, isNewerBar, sameBarValues, type OHLCV } from '../model/ohlcv';
 import type { IndicatorModel } from '../model/indicator';
 import type { ValuePatch, SeriesValueDelta } from '../model/patch';
 import { isLineLikeSeries } from '../model/series';
@@ -580,7 +581,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                         if (full == null) return signal(false); // incapable — classic paths take over
                         if (this.generation !== gen) return signal(true);
                         paint(full, true);
-                        this.completeHistory(full.length >= requested ? 'depth' : 'genesis');
+                        if (full.length > 0 && full.length < requested && this.feed.loadRange && !this.replayQueue) {
+                            // A short answer is no proof that nothing older exists: a source can
+                            // answer a few candles short of the depth asked for. Ask for the older
+                            // candles, as a deep load does; genesis is reported only when a
+                            // chunk brings nothing older.
+                            this.historyState = 'backfill';
+                            void this.backfillHistory(gen, requested);
+                        } else {
+                            this.completeHistory(full.length >= requested ? 'depth' : 'genesis');
+                        }
                         signal(true);
                     })
                     .catch((e: unknown) => {
@@ -1613,7 +1623,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private applySymbolFacts(facts: SymbolFacts | null): void {
         const prev = this.facts;
         const mintickChanged = prev?.mintick !== facts?.mintick;
-        if (prev === facts || (prev && facts && prev.ohlc === facts.ohlc && prev.volume === facts.volume && !mintickChanged)) return;
+        if (prev === facts || (prev && facts && prev.ohlc === facts.ohlc && prev.volume === facts.volume && prev.pipsize === facts.pipsize && !mintickChanged)) return;
         this.facts = facts;
         if (mintickChanged) this.renderer.setPricePrecision?.(facts?.mintick);
         this.renderer.setSymbolFacts?.(facts);
@@ -1819,13 +1829,39 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 viewBar = this.barTransform.next(bar, this.bars[this.bars.length - 1]);
                 this.bars.push(viewBar);
             }
-        } else return;
+        } else {
+            this.reviseClosedBar(bar);
+            return;
+        }
 
         this.renderer.updateBar(viewBar);
         this.events.emit('bar', bar);
         // During a backfill a tick is tagged 'backfill' too — policy-A sessions hold their
         // run either way, and the eventual 'complete' run reads the tick from the array.
         if (notify) this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : undefined);
+    }
+
+    /**
+     * A bar for a candle that already closed: its final values, which some sources confirm
+     * only after the next candle has opened. It replaces that candle, so the live chart ends
+     * up matching what a reload of the history shows. No `'bar'` event (hosts read the latest
+     * price from it) and no session notification: scripts read the corrected candle from the
+     * canonical array on their next run. A bar that matches no held candle is dropped.
+     */
+    private reviseClosedBar(bar: OHLCV): void {
+        if (isVariableDurationTimeframe(this.config.market.timeframe ?? '')) return;
+        const i = closedBarIndex(this.rawBars, bar);
+        if (i < 0 || sameBarValues(this.rawBars[i]!, bar)) return;
+        this.rawBars[i] = bar;
+        if (!this.barTransform) {
+            this.renderer.updateBar(bar);
+            return;
+        }
+        // A derived bar opens from the one before it: every view bar from the revised one on changes.
+        for (let k = i; k < this.rawBars.length; k += 1) {
+            this.bars[k] = this.barTransform.next(this.rawBars[k]!, this.bars[k - 1]);
+            this.renderer.updateBar(this.bars[k]!);
+        }
     }
 
     /**
@@ -2442,6 +2478,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             record.engine = engine;
 
             const prepared = await engine.prepare(source, id);
+            // Removed while preparing (a host re-applying a saved chart takes its scripts off
+            // and puts them back): a placeholder mounted now would be a loading row no one
+            // owns, never run and never removed. A server-side engine's prepare is a network
+            // round trip, so this window is real.
+            if (this.registry.get(id) !== record) return;
             // An updateCode that landed during this prepare owns the record now — the
             // original source must not overwrite the replacement's schema and session.
             if (record.source !== source) return;
@@ -2461,6 +2502,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.mountLoadingPlaceholder(id, record);
             this.executeIndicator(id, handle);
         } catch (err) {
+            // A removed indicator's failure is nobody's to report.
+            if (this.handles.get(id) !== handle) return;
             this.fail(id, handle, err);
         }
     }
@@ -3444,5 +3487,12 @@ function symbolFactsOf(info: SymbolInfo | undefined): SymbolFacts | null {
     if (typeof mintick === 'number' && Number.isFinite(mintick) && mintick > 0) facts.mintick = mintick;
     if (typeof info.ohlc === 'boolean') facts.ohlc = info.ohlc;
     if (typeof info.volume === 'boolean') facts.volume = info.volume;
+    const { pipsize } = info;
+    if (typeof pipsize === 'number' && Number.isFinite(pipsize) && pipsize > 0) facts.pipsize = pipsize;
+    else if (typeof info.type === 'string' && info.type.toLowerCase() === 'forex' && facts.mintick) {
+        // a pair quoted to whole units or one decimal has no standard pip: its moves count in ticks
+        const d = tickDecimals(facts.mintick);
+        if (d >= 2) facts.pipsize = d >= 4 ? 0.0001 : 0.01;
+    }
     return facts;
 }
