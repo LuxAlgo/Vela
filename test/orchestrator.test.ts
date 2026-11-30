@@ -1181,6 +1181,53 @@ describe('EngineOrchestrator', () => {
         expect(renderer.setBarsCalls).toEqual([{ n: 15, preserveView: false }]);
     });
 
+    it('a progressive first load that comes back short is not the start of history when older candles exist', async () => {
+        // The source answers a few candles short of the depth asked for while older history
+        // exists (a server can do this on some markets): the chart asks for the older
+        // candles, reaches the requested depth, and reports depth, not genesis.
+        const all = makeBars(300);
+        const ranges: BarRange[] = [];
+        const feed: MarketDataFeed = {
+            load: () => Promise.resolve([]),
+            subscribe: () => () => {},
+            loadProgressive: () => Promise.resolve(all.slice(-95)),
+            loadRange: (_cfg, range) => {
+                ranges.push(range);
+                const older = all.filter((b) => b.time <= (range.to ?? Infinity));
+                return Promise.resolve(range.limit != null ? older.slice(-range.limit) : older);
+            },
+        };
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { bars: 100 }, { renderer, engines: [new MockEngine()], dataFeed: feed });
+        const completes: { reason: string; barsLoaded: number }[] = [];
+        chart.on('history:complete', (e) => completes.push(e));
+        await chart.ready();
+        await chart.historyComplete();
+
+        expect(ranges).toHaveLength(1);
+        expect(renderer.bars.length).toBe(100);
+        expect(completes).toEqual([{ reason: 'depth', oldestTime: renderer.bars[0]!.time, barsLoaded: 100 }]);
+    });
+
+    it('a progressive first load that comes back short is the start of history when nothing older exists', async () => {
+        const all = makeBars(95);
+        const feed: MarketDataFeed = {
+            load: () => Promise.resolve([]),
+            subscribe: () => () => {},
+            loadProgressive: () => Promise.resolve(all),
+            loadRange: (_cfg, range) => Promise.resolve(all.filter((b) => b.time <= (range.to ?? Infinity)).slice(-(range.limit ?? 500))),
+        };
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { bars: 100 }, { renderer, engines: [new MockEngine()], dataFeed: feed });
+        const completes: { reason: string; barsLoaded: number }[] = [];
+        chart.on('history:complete', (e) => completes.push(e));
+        await chart.ready();
+        await chart.historyComplete();
+
+        expect(renderer.bars.length).toBe(95);
+        expect(completes).toEqual([{ reason: 'genesis', oldestTime: renderer.bars[0]!.time, barsLoaded: 95 }]);
+    });
+
     it('switching markets ABORTS the in-flight progressive stream — the source stops polling', async () => {
         // An abandoned stream left polling its budget out starves the browser's per-host
         // connection pool — and the NEXT symbol's very first fetch with it (measured on a
@@ -1743,6 +1790,93 @@ function realOverlayModel(id: string, overlay: boolean, title = 'My Overlay'): I
         fills: [], backgrounds: [], priceLines: [], inputs: [], inputValues: {},
     };
 }
+
+/** Holds every prepare until released: a server-side engine whose prepare is a network round trip. */
+class SlowPrepareEngine extends MockEngine {
+    private held: Array<() => void> = [];
+    executed: string[] = [];
+    override prepare(source: string, instanceId: string): Promise<PreparedScript> {
+        return new Promise((resolve, reject) => {
+            this.held.push(() => { super.prepare(source, instanceId).then(resolve, reject); });
+        });
+    }
+    override execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+        this.executed.push((req.prepared.token as { instanceId: string }).instanceId);
+        return super.execute(req, handlers);
+    }
+    /** Let every held prepare answer. */
+    release(): void {
+        const run = this.held;
+        this.held = [];
+        for (const answer of run) answer();
+    }
+}
+
+describe('EngineOrchestrator — an indicator removed while its script is being prepared', () => {
+    it('leaves nothing behind: no loading row, no pane, no run', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new SlowPrepareEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+
+        const ind = chart.addIndicator('//@version=5\nindicator("Server toolkit")\nplot(close)');
+        await chart.ready();
+        await flush();
+        expect(renderer.mountedModels).toHaveLength(0); // still preparing
+
+        ind.remove();
+        engine.release();
+        await flush();
+
+        expect(renderer.mountedModels.filter((m) => m.id === ind.id)).toHaveLength(0);
+        expect(renderer.statuses.filter((s) => s.id === ind.id)).toHaveLength(0);
+        expect(renderer.panes.filter((p) => p.id !== 'price')).toHaveLength(0);
+        expect(engine.executed).not.toContain(ind.id);
+        expect(chart.indicators()).toHaveLength(0);
+    });
+
+    it('lets the copy added in its place load as the only one', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new SlowPrepareEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+        const source = '//@version=5\nindicator("Server toolkit")\nplot(close)';
+
+        // A saved workspace applied twice before its script answered: the first copy comes
+        // off the chart and the same script goes back on.
+        const first = chart.addIndicator(source);
+        await chart.ready();
+        await flush();
+        first.remove();
+        const second = chart.addIndicator(source);
+        await flush();
+        engine.release();
+        await flush();
+
+        const rows = new Set(renderer.mountedModels.map((m) => m.id));
+        expect([...rows]).toEqual([second.id]);
+        expect(engine.executed).toEqual([second.id]);
+        expect(chart.indicators().map((h) => h.id)).toEqual([second.id]);
+    });
+
+    it('reports no error for a removed indicator whose prepare then fails', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new SlowPrepareEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+        const errors: string[] = [];
+        chart.on('indicator:error', (e) => errors.push(e.id));
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        const ind = chart.addIndicator('//@version=5\nindicator("Server toolkit")\nplot(close) // broken');
+        await chart.ready();
+        await flush();
+        ind.remove();
+        engine.release();
+        await flush();
+
+        expect(errors).toHaveLength(0);
+        expect(consoleError).not.toHaveBeenCalled();
+        consoleError.mockRestore();
+    });
+});
 
 describe('EngineOrchestrator — a no-output first model never finalizes routing', () => {
     it('keeps the prepared pane + loading state when the first run produced no output on a bar-less chart; the later real model lands normally', async () => {
