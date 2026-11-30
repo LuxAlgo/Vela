@@ -81,6 +81,10 @@ All notable changes to Vela, newest first.
 
 ### Fixed
 
+- **Time ticks stay readable across compressed trading breaks.** The time axis and
+  grid skip clock ticks inside a break. On intraday charts, repeated dates in the
+  same break share one marker, with calendar landmarks and the reopening bar's date
+  given priority. Candle spacing is preserved.
 - **Moving an indicator to another pane no longer leaves an empty legend behind.** When an
   indicator that lives in its own pane is moved to a different pane, the pane's now-empty
   legend is removed instead of lingering, so repeated moves no longer accumulate stale
