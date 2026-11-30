@@ -37,7 +37,7 @@ Constructing a chart renders candles immediately. Scripting engines are opt-in.
 | `availableNativeIndicators()` | Returns `Promise<NativeIndicatorInfo[]>` — the catalog of built-in native indicators with their live state on this chart, for building an "add indicator" picker UI (lets a host list them, gate unsupported ones, avoid duplicates). Async because support may need to probe the provider (a type may need data the symbol lacks). |
 | `presentNativeIndicators()` | Returns `string[]` — the native types present on the chart **right now**, one entry per instance (a multi-instance type repeats), synchronously (the presence slice of `availableNativeIndicators()`, which stays async only for support probing). Persistence snapshots read this: an unload-time save must see an add or remove made microseconds earlier. |
 | `pendingNativeIndicators()` | Returns `string[]` — the native types the chart is about to add **on its own** and has not added yet, synchronously: `['volume']` while the facts of the first symbol, which decide its volume indicator, are still loading after the first candles; otherwise empty. A persistence snapshot reports these beside `presentNativeIndicators()`, so a save made in that moment is not read back as the user removing the indicator. |
-| `symbolFacts()` | Returns `SymbolFacts \| null` from the data source's `getSymbolInfo`. It may contain `ohlc: false` (one value per bar), `volume: false` (no volume), and `mintick` (the symbol's smallest price increment). Returns `null` while metadata is unknown, or `{}` when the metadata contains none of these facts. Use `priceStyleApplies(id, chart.symbolFacts())` from `@luxalgo/vela/plugin` to see which price styles the symbol supports. The chart draws a line for a style these facts rule out. Read the displayed style with `chart.renderer.get('shownPriceStyle')`. Changes fire `symbol:facts`. |
+| `symbolFacts()` | Returns `SymbolFacts \| null` from the data source's `getSymbolInfo`. It may contain `ohlc: false` (one value per bar), `volume: false` (no volume), `mintick` (the symbol's smallest price increment), and `pipsize` (one pip, from `SymbolInfo.pipsize` or derived for a `'forex'` symbol; the measure tools then count moves in pips instead of ticks). Returns `null` while metadata is unknown, or `{}` when the metadata contains none of these facts. Use `priceStyleApplies(id, chart.symbolFacts())` from `@luxalgo/vela/plugin` to see which price styles the symbol supports. The chart draws a line for a style these facts rule out. Read the displayed style with `chart.renderer.get('shownPriceStyle')`. Changes fire `symbol:facts`. |
 | `setMarket(next)` | Switch the chart's market **in place** — `{ symbol?, timeframe?, bars?, data?, visibleRange? }` — without destroying the chart. The symbol string carries the venue: bare = registered providers in declaration order, `'coinbase:BTC-USD'` pins one. Only the fields given change. Indicators re-execute over the new bars, native indicators restart, and panes, user drawings, renderer config and event subscriptions all **survive**. Resolves once the new market's history is painted (a deep backfill continues behind it — await `historyComplete()`); a call superseded by a newer `setMarket` resolves silently. Emits `market:changed` when the market identity changed (a depth-only `bars` reload is silent). `visibleRange` frames the first paint of the new market. Drawings are kept as-is — per-symbol drawing documents are a host policy (`chart.drawings.toJSON()/fromJSON()` keyed off `market:changed`) — unless [`clearOnSymbolChange`](./drawing-tools.md#drawings-per-symbol) is on, which removes them as a switch to another symbol starts. |
 | `market` (getter) | The current market identity — the read counterpart of `setMarket`. A **snapshot** `{ symbol?, provider?, timeframe?, bars?, offline }` of the *requested* market (`provider` = the symbol's own `EXCHANGE:` prefix, or undefined when bare — the venue that actually served it is `chart.data.resolve(symbol)`): it reflects an in-flight switch immediately (before the new bars land), which is what persist-on-close flows want. Listen to `market:changed` for *committed* identity changes. Mutating the returned object changes nothing. |
 | `ready()` | Returns a promise that resolves once the chart is painted and interactive. On a ranged feed the first paint is a small recent head (~200 bars) and the rest of the history keeps backfilling **behind** this — await `historyComplete()` for the full depth. |
@@ -250,10 +250,10 @@ Subscribe with `chart.on(event, handler)`; every subscription returns an unsubsc
 |---|---|---|
 | `ready` | — | The chart is painted and interactive (a deep chart's history may still be backfilling). |
 | `market:changed` | `{ symbol, timeframe, prev: { symbol, timeframe } }` | The market switched **in place** via `setMarket` — symbol (venue prefix included), timeframe, or offline data changed (a depth-only reload does not fire). Fires after the new market's history is painted and every consumer restarted. `prev` lets hosts re-key per-symbol state (e.g. swap user-drawing documents between symbols). |
-| `load:start` | `{ symbol, timeframe, firstLoad }` | A bar load began with nothing painted: the first load (fires during construction — later subscribers see only its `load:end`), or an identity switch, which blanks the old series in the same breath. Fires **before** the first fetch — plugins and custom indicators hide or reset their own visuals here. A depth-only reload fires neither event. |
+| `load:start` | `{ symbol, timeframe, firstLoad }` | A bar load began with nothing painted: the first load (fires during construction — later subscribers see only its `load:end`), or an identity switch, which blanks the old series in the same breath. Fires **before** the first fetch — plugins and custom indicators hide or reset their own visuals here. A depth-only reload fires neither event. A load that came back empty and gets its history later fires the pair again (see `history:complete`). |
 | `load:end` | `{ symbol, timeframe, bars }` | The load ended: its first bars painted (`bars` > 0 — on deep histories the quick preview), or it ended with none (`bars` = 0 — a failed fetch, an empty market, a series the source refuses, or a parked symbol). Exactly one per `load:start`; plugins restore or rebuild their visuals here. |
 | `history:progress` | `{ loaded, target }` | A deep-history backfill chunk landed — `loaded` of `target` bars are on the chart. |
-| `history:complete` | `{ reason, oldestTime, barsLoaded }` | The history load finished. `reason`: `'depth'` (requested count loaded), `'genesis'` (the source has nothing older), or `'aborted'` (a fetch failed — the chart keeps what loaded). Fires exactly once, including for small/offline charts. |
+| `history:complete` | `{ reason, oldestTime, barsLoaded }` | The history load finished. `reason`: `'depth'` (requested count loaded), `'genesis'` (the source has nothing older), or `'aborted'` (a fetch failed — the chart keeps what loaded). Fires once per load, including for small/offline charts. One case fires it a second time: a load that came back empty (a failed fetch reads as one) on a live chart. A live bar arriving there asks for the history again, and when it arrives the chart reports it as a load: `load:start`, `load:end` with the bars, then `history:complete`. |
 | `data:unresolved` | `{ symbol, providers }` | No registered provider can serve the chart symbol. The load is **parked**, not failed: it resumes by itself once a provider that resolves the symbol registers. `providers` lists the names that were tried. |
 | `symbol:facts` | `{ symbol, facts }` | The facts the chart applies about its symbol changed (see `symbolFacts()`): they landed for the symbol on screen, or a symbol switch reset them to unknown (`facts: null`). By then the chart already draws the fallback of a style they rule out, so a host's style picker re-reads here which styles to grey. |
 | `data:unavailable` | `{ symbol, timeframe, reason, finest?, default? }` | The source refused the chart's own series for good: a provider threw a `DataUnavailableError` (`reason: 'timeframe'` — a monthly series asked for hourly bars). The load has ended and no live updates run for this market. `finest` and `default` are the source's hints, in its own timeframe notation. The chart keeps the timeframe you set; falling back is up to the host (the workspace switches to `default`, else `finest`). Fires once per load, and never for a script's secondary series, whose fetch rejects instead. |
@@ -267,7 +267,7 @@ Subscribe with `chart.on(event, handler)`; every subscription returns an unsubsc
 | `pane:moved` | `{ paneId, dir }` | A study pane moved one slot `'up'` or `'down'`. Fires alongside `pane:changed`, with enough detail to undo it. |
 | `script:run` | the [`ScriptRun`](#capturing-what-a-script-computes) | A script computed — the first pass over the history, a live tick, a new bar, an input edit, a viewport move, a market switch. Carries the run itself (title, cause, the plots/variables/broker state at the computed bar), so a listener reads it instead of resolving a handle and pulling a snapshot. Forming-bar (`'tick'`) runs are throttled to ~1/s; every other cause fires unconditionally. Never fires for native indicators — they run no script. |
 | `context:changed` | `{ id }` | An indicator's execution context advanced (run finished; throttled to ~1/s while streaming). Re-pull `handle.context()` if you consume it. Fires only for context-capable engines. **Prefer `script:run`**, which delivers the data rather than a signal to go fetch it. |
-| `bar` | the bar (OHLCV) | A live tick — the forming bar updated or a new bar appended. A bar revealed by a [replay](#chartreplay--the-bar-replay-control-surface) fires it too. |
+| `bar` | the bar (OHLCV) | A live tick — the forming bar updated or a new bar appended. A bar revealed by a [replay](#chartreplay--the-bar-replay-control-surface) fires it too. A closed candle's late final values replace it on the chart without firing `bar`, so the event always carries the newest bar. |
 | `replay:start` | `{ cursorTime, remaining }` | Replay began (or seeked): the chart shows history up to `cursorTime`, `remaining` bars are hidden. |
 | `replay:step` | `{ cursorTime, remaining }` | Replay revealed one bar (a bar played tick by tick steps when it settles). |
 | `replay:tick` | `{ cursorTime, index, count }` | [Tick replay](#tick-replay) applied tick `index` of `count` to the bar forming at `cursorTime`. |
@@ -306,7 +306,7 @@ chart is never left half-changed.
 | `setExternalCrosshair(time, price?)` | Show (or clear, with `null`) a **ghost crosshair** at a data-space position driven from OUTSIDE this chart — the multi-chart crosshair-sync seam ([the workspace](./workspace.md) drives it from the linked cells' pointers). A ghost never re-emits `onCrosshairMove` (one-way by contract — no echo loops). A [`crosshairOverride`](./renderer-features.md) applies to the ghost too — its line style and its `shadeRight` veil, which covers every bar in view when the ghost lies left of the window. Silent no-op on a renderer without the optional port seam; feature-detect with `supportsExternalCrosshair`. |
 | `set('dialogHost', el)` | Where the renderer mounts its MODAL dialogs (chart settings, indicator settings). Multi-chart shells pass their root element so dialogs center over the whole grid instead of clipping inside one cell — the workspace does this automatically for every cell. Runtime-only; never part of the config template. |
 | `supportsExternalCrosshair` (getter) | Whether the active renderer implements the optional `setExternalCrosshair` seam (the native renderer does). |
-| `setWallClock(clock)` | Drive the renderer's time-of-day chrome (the price-axis countdown to bar close) from the host's own second pulse — a `WallClock` (`SecondClock` is the exported second-aligned implementation) — so it ticks in step with a host clock display instead of on a separate timer that can read a different second. `null` hands the pulse back to the renderer. [The workspace](./workspace.md) does this for every cell with its bottom-bar clock. The countdown reads `clockCorrection.now()` (exported): this device's clock plus the lag live candles prove it runs behind, since a candle that arrives before the clock reaches its open time shows the clock is slow. A host clock display reads the same to stay in step. Silent no-op on a renderer without time-of-day chrome. |
+| `setWallClock(clock)` | Drive the renderer's time-of-day chrome (the price-axis countdown to bar close) from the host's own second pulse — a `WallClock` (`SecondClock` is the exported second-aligned implementation) — so it ticks in step with a host clock display instead of on a separate timer that can read a different second. `null` hands the pulse back to the renderer. [The workspace](./workspace.md) does this for every cell with its bottom-bar clock. The countdown reads `clockCorrection.now()`, [the page's clock](#the-clock--clockcorrection): your server's time once you give it a source, else this device's clock moved forward by what live candles prove. A host clock display reads the same to stay in step. Silent no-op on a renderer without time-of-day chrome. |
 | `focus()` | Move keyboard focus back onto the chart's interactive surface — call after a host control (e.g. a shared toolbar button) stole focus, so chart/drawing shortcuts keep working. Silent no-op on a renderer without a focusable surface. |
 
 Feature-detect, read, and change how the chart is drawn at runtime — with no indicator re-run:
@@ -466,7 +466,7 @@ can't paint drawings — `chart.drawings.supported` reports this), while the **m
 | `showToolbar(visible?)` | yes | Show/hide the on-chart toolbar. |
 | `setToolbar(option)` | yes | Reconfigure the toolbar groups/tools live. |
 | `setToolShortcuts(map)` | yes | Show per-tool shortcut hints in the toolbar flyouts — `{ trendline: 'Alt+T', … }`. Values are pre-formatted display strings: the host owns the keymap and the platform formatting. The widget/workspace push their own bindings automatically. |
-| `add(type, init?)` | yes | Create a drawing from code; returns the `Drawing` (or `null` if unsupported). |
+| `add(type, init?)` | yes | Create a drawing from code; returns the `Drawing`, or `null` when the renderer is unsupported or `type` is not a registered tool. `type` is a built-in key or the key of a [custom tool](./drawing-tools.md#custom-tools). |
 | `remove(id)` · `removeMany(ids)` | no | Delete drawings (one undo step for `removeMany`). A locked drawing is deleted too: the lock only protects it from the user's gestures. |
 | `clear()` | no | Delete every drawing, locked ones included, as one undo step. |
 | `setClearOnSymbolChange(on)` · `getClearOnSymbolChange()` | no | Whether the drawings belong to the chart's symbol: on, a switch to another symbol removes them all as it starts, with the undo history and without a `drawing:*` event (a timeframe or session change keeps them). Off by default; the `drawings` option's `clearOnSymbolChange` sets it at construction. See [Drawings per symbol](./drawing-tools.md#drawings-per-symbol). |
@@ -479,20 +479,38 @@ can't paint drawings — `chart.drawings.supported` reports this), while the **m
 | `clone(id)` · `duplicate(ids)` | yes | Copy in place; the copies become the selection. |
 | `copyToClipboard(ids)` · `paste()` | yes | In-memory, per-chart clipboard. |
 | `all()` | no | Every drawing as plain JSON, in paint order. |
-| `toJSON()` / `fromJSON(doc)` | no | Snapshot / restore a versioned `DrawingsDocument` (untrusted-safe). `fromJSON` replaces every drawing, keeps their ids, clears the undo history and raises `drawing:replaced` in place of a `drawing:created` / `edited` / `removed` per drawing; a missing or invalid document restores an empty chart. |
+| `groups()` / `setGroups(groups)` | no | Read / replace the drawings' groups (the object tree's bundles): `{ id, name, ids, pane? }`, one group per drawing at most. They persist in `toJSON()` (`groups`, absent when there is none) and come back with `fromJSON`. `setGroups` leaves out members that are not drawings on the chart and raises `drawing:groups` when the groups changed; it is not an undo step. |
+| `valueAt(id, time)` | no | A drawing's price at a time (epoch ms): a line's level there, a curve's value. This is what an alert on a drawing compares the price with. `null` where the drawing has no value (past the ends of a segment), for an unknown id, and for a tool that reports none. The trend line, ray, extended line, horizontal line and horizontal ray report theirs, and so does a custom tool that defines `valueAt`. Without renderer support the answer comes from the model alone: a line reads straight in time and price, and a tool that computes from the chart's bars has no value. |
+| `readout(id)` | no | The values a drawing reports, the ones the data window lists for it: rows of `{ label, value, key?, color? }`. `label` is a string or a message; `chart.i18n.t(label)` gives its text. `[]` for an unknown id and for a tool that reports none. |
+| `at(x, y)` | no | The drawing under a plot pixel and the named part of it there: `{ id, part }`, with `part` `null` over the drawing's plain body. `null` when no drawing is there, and always `null` without renderer support. |
+| `hovered()` | no | The drawing the pointer is over right now, as `{ id, part }`, or `null`. Follow changes on `drawing:hover`. Always `null` without renderer support. |
+| `addSnapSource(source)` | no | Give the magnet more to snap to. While a drawing is placed or reshaped, `source({ paneId, time, price })` is asked for targets near the pointer and returns a list of points (`{ time, price }`), price levels (`{ price }`) or times (`{ time }`). A target takes the point only from within a few pixels, in weak and strong mode alike; with the magnet off nothing snaps. Returns the function that removes the source. Without renderer support the source is kept and never asked. |
+| `toJSON()` / `fromJSON(doc)` | no | Snapshot / restore a versioned `DrawingsDocument` (untrusted-safe). `fromJSON` replaces every drawing, keeps their ids, clears the undo history and raises `drawing:replaced` in place of a `drawing:created` / `edited` / `removed` per drawing; a missing or invalid document restores an empty chart. A drawing whose type is not registered on the page is kept as a placeholder and saved back unchanged by `toJSON` (see [Custom tools](./drawing-tools.md#custom-tools)). |
 | `getConfig()` / `applyConfig(doc)` | no | Aliases of `toJSON` / `fromJSON`, mirroring `chart.renderer`. |
-| `toolDefaults()` · `setToolDefaults(map)` · `resetToolDefaults(type?)` | no | Each tool's remembered settings, by type: the style, text styling and per-type settings (fib levels, position sizing…) its next drawing starts from. Plain JSON — save `toolDefaults()` and hand it back to `setToolDefaults` on the next load (malformed entries and unknown types are dropped). Changes land on `drawing:defaults`. The workspace and widget keep them in their state document for you. |
-| `toolTemplates()` · `setToolTemplates(map)` | no | Each tool's saved styles, by type (`{ trendline: [{ name, settings }] }`): named sets of the same settings `toolDefaults()` holds, offered in the settings panel's style menu. Plain JSON, restored leniently like `setToolDefaults`. Changes land on `drawing:templates`; the workspace and widget keep them with the tool settings. |
+| `toolDefaults()` · `setToolDefaults(map)` · `resetToolDefaults(type?)` | no | Each tool's remembered settings, by type: the style, text styling and per-type settings (fib levels, position sizing…) its next drawing starts from. Plain JSON — save `toolDefaults()` and hand it back to `setToolDefaults` on the next load (malformed entries are dropped; the entry of a type that is not registered is kept, for when it is). Changes land on `drawing:defaults`. The workspace and widget keep them in their state document for you. |
+| `toolTemplates()` · `setToolTemplates(map)` | no | Each tool's saved styles, by type (`{ trendline: [{ name, settings }] }`): named sets of the same settings `toolDefaults()` holds, offered in the settings panel's style menu. Plain JSON, restored leniently like `setToolDefaults`: malformed entries are dropped, and the styles of a type that is not registered are kept. Changes land on `drawing:templates`; the workspace and widget keep them with the tool settings. |
 
 Drawing lifecycle is also surfaced as chart events (`drawing:created` / `drawing:edited` /
 `drawing:removed` / `drawing:selected` / `drawing:settings` — `drawing:selected` carries the
 primary `id` plus `ids`, every member of a multi-selection), and the tool/mode state as
 `drawing:tool` / `drawing:snap` / `drawing:stay` / `drawing:mode` — the seam an external toolbar mirrors.
+`drawing:hover` (`{ id, part }`) fires when the pointer moves onto a drawing, onto another
+part of it, or off the drawings (`id` is then `null`), and `drawing:click`
+(`{ id, part, time, price }`) on a press and release on a drawing without a drag. `part` names
+the part of a tool that has named parts, and is `null` over a plain body.
+`drawing:types` fires when a drawing tool was registered, replaced or unregistered, once the
+toolbar and the placed drawings have followed.
 An undo or a redo raises `drawing:history` (`{ action: 'undo' | 'redo' }`) and none of the
 created / edited / removed events, so a host that stores the drawings saves on it too.
 `drawing:replaced` (`{ cause: 'load' | 'symbol' }`) fires when the drawings change as a whole:
 a document was put in place (`fromJSON`, a restored state), or the chart dropped them on a
 symbol change (`clearOnSymbolChange`). Whatever lists or counts drawings reads them again.
+`drawing:groups` (`{ groups }`) fires when `setGroups` changes the groups (the object tree uses
+it), so a host that stores the drawings saves on it too. It does not fire for the group changes
+that come with the drawings: deleting a drawing takes it out of its group (and a group whose last
+member is deleted goes with it) under `drawing:removed`, `fromJSON` under `drawing:replaced`, and
+an undo or a redo under `drawing:history`. `clear()` removes the groups with the drawings, empty
+ones included (raising `drawing:groups`), and a symbol change with `clearOnSymbolChange` on drops them too.
 `drawing:defaults` fires when a tool's remembered settings change (the user styled a drawing of
 that type, or a restore or reset replaced them), and `drawing:templates` when its saved styles do.
 A drawing's `showOn` (a list of timeframe bands, unset for every timeframe) limits the charts it
@@ -653,6 +671,65 @@ chart.on('replay:tick', ({ index, count }) => showProgress(index / count));
 
 The price-axis countdown to bar close reads the real clock, so it stays hidden while replaying —
 every bar on screen closed long ago.
+
+---
+
+## The clock — `clockCorrection`
+
+The countdown to bar close and the workspace's bottom-bar clock read one clock for the whole
+page: `clockCorrection`, exported from `@luxalgo/vela` and from `@luxalgo/vela/plugin`. Candles
+open on the exchange's clock, so a device clock that runs off shows a countdown that is off by
+as much. A clock 22 seconds fast ends every countdown 22 seconds before the candle closes and
+hides it until the next candle arrives.
+
+Without any setup, the clock is the device's, moved forward by what live candles prove. A
+candle can't arrive before it opens, so one that arrives while the clock still reads before
+its open time shows the clock is slow by at least that gap. Candles can't show a clock that
+runs fast. For that, give the clock your server's time:
+
+```ts
+import { clockCorrection } from '@luxalgo/vela';
+
+clockCorrection.setServerTimeSource(async () => {
+    const response = await fetch('/api/time', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error(`The server time is unavailable (${response.status}).`);
+    return (await response.json()).now; // the server's Date.now(): epoch milliseconds
+});
+```
+
+| Member | Description |
+|---|---|
+| `now()` | The corrected time, in epoch milliseconds. Read it in place of `Date.now()` wherever you show or compute the market's current time, so your display agrees with the countdown. |
+| `offsetMs` (getter) | The corrected time minus the device's: positive when the device clock runs slow, negative when it runs fast, `0` when nothing is known. |
+| `setServerTimeSource(source)` | Read the time from your server. `source` is a function that resolves with the server's time in epoch milliseconds and rejects when it can't. `null` goes back to the device clock. The returned promise settles when the source has answered the first ask. Don't make the page wait on it: it stays pending for as long as your source's own promise does. |
+| `observeServerTime(serverMs, roundTripMs)` | Hand over one answer yourself, for a page that already receives the server's time (in a socket's greeting, say). Call it the moment the answer arrives, with how long the exchange took. Returns `false` for an answer that can't be trusted. |
+| `reset()` | Forget everything learned. The next read asks the source again. |
+
+How the clock uses a source:
+
+- **When it asks.** Right away, then 30 minutes after each answer, and again when the device
+  clock is set or the machine wakes from sleep. No timer drives this: an ask that is due goes
+  out the next time something reads the clock, so a page that shows no time asks nothing.
+- **What an ask is.** Up to three requests. An answer gives the server's time to within half
+  its round trip, so the clock keeps the most precise answer and stops asking once a round
+  trip takes under 100 ms. A less precise answer replaces the one in use only when the two
+  can't both be right, which means the device clock has moved.
+- **When an ask fails.** A source that rejects, takes more than 5 seconds, or resolves with
+  something other than a time in milliseconds ends the ask. The next one goes out 5 seconds
+  later, then after 10, 20 and 40 seconds, then once a minute. Meanwhile the last answer
+  stays in use; before a first answer, the device clock stands in.
+- **A cached answer is a stale time.** Read the time from the server on every request: send
+  `Cache-Control: no-store` from the endpoint and pass `cache: 'no-store'` to `fetch`. A
+  cached response arrives at once, so it looks like the most precise answer there is. Live
+  candles catch the worst of it: when a candle that is forming on the device's clock opens
+  more than two minutes after the time the server gave, the clock drops that answer and logs
+  a warning.
+- **When the device clock changes.** The clock forgets what it learned, reads the device
+  clock, and asks again.
+
+Your server's clock stands in for the exchange's, so keep it synchronized. The clock moves
+only the countdown, the bottom-bar clock and what you read from `now()`. Candle times, prices,
+drawings and the market open or closed badge don't depend on it.
 
 ---
 

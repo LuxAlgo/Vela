@@ -4,7 +4,11 @@ import { FibRatios, type FibEntryLine, type FibLevel } from './FibRatios';
 import { fibLevels, LEVEL_BLUE, LEVEL_GREEN, LEVEL_ORANGE, LEVEL_RED, LEVEL_TEAL, LEVEL_UNITY } from '../levelPalette';
 
 /** The H/V grid subdivisions (editable, like GannBox), applied to both the price + time axes. */
-const GRID_LEVELS = fibLevels([0, 0.25, 0.382, 0.5, 0.618, 0.75, 1].map((ratio) => ({ ratio, label: String(ratio) })));
+const GRID_LEVELS = fibLevels([0, 0.25, 0.382, 0.5, 0.618, 0.75, 1]);
+
+/** Each default grid level used to be seeded with its ratio as a label, which then stayed on
+ *  the old number when the ratio was edited. Saved squares still carry those labels. */
+const SEEDED_LABELS: ReadonlySet<string> = new Set(GRID_LEVELS.map((level) => String(level.ratio)));
 
 /** The Gann angle fan, all from the origin corner p1. `x` = time units, `y` = price units. */
 const FAN: ReadonlyArray<{ label: string; x: number; y: number; color: string }> = [
@@ -44,6 +48,10 @@ export class GannSquare extends FibRatios {
 
     defaultLevels(): readonly FibLevel[] {
         return GRID_LEVELS;
+    }
+
+    protected override retiredLevelLabels(): ReadonlySet<string> {
+        return SEEDED_LABELS;
     }
 
     // Placed click-move-click (the inherited 'click' mode): first click sets a corner, the second

@@ -51,7 +51,7 @@ Every bar you return — from `getBars` or a live `onBar` — follows the same n
 
 ### Failures: transient or permanent
 
-A `getBars` that throws an ordinary error is read as a **transient** failure: the feed logs a warning and treats the call as an empty answer, and the live poll keeps trying. Retry network blips inside the provider before giving up.
+A `getBars` that throws an ordinary error is read as a **transient** failure: the feed logs a warning and treats the call as an empty answer, and the live poll keeps trying. Retry network blips inside the provider before giving up. The live poll gives up a call that has not settled after 10 seconds and moves on to the next one; whatever that call returns later is ignored. When the chart's history load came back empty and a live bar then arrives, the chart asks for the history again: at once, then at growing intervals for about five minutes. After that it takes the source to be one that streams bars and serves no history, and stops asking.
 
 Some series are **never** served at some timeframes: a monthly economic series has no hourly bars, however often the chart asks. Say so with a `DataUnavailableError` instead of returning an empty list:
 
@@ -140,7 +140,7 @@ A feed injected this way is used as-is: `chart.data.registerProvider(...)` becom
 ## Checklist
 
 - `getBars` implemented; reads ticker/timeframe from arguments, returns open-time-in-ms bars, sorted + de-duplicated.
-- Newest bar treated as the forming candle; roll forward by emitting a larger open-time (no separate close event).
+- Newest bar treated as the forming candle; roll forward by emitting a larger open-time (no separate close event). A closed candle emitted again after a newer one opened (its final values, confirmed late) replaces that candle on the chart.
 - Ranged `getBars` tolerates an overlapping `from` and honors "`to` omitted = now"; no timeframe aggregation across requests unless your venue needs it internally.
 - A timeframe the venue never serves for a symbol throws a `DataUnavailableError` with `finest` (and `default` when you have one), not an empty list.
 - (Optional) `listSymbols` so bare symbols resolve to you; `getSymbolInfo` for real syminfo and the symbol's facts (time zone, sessions, timeframes, volume, one value per bar); `subscribe` for a true candle stream (else polling is used); `getCalendar` for resolved market-time windows on venues with trading sessions.

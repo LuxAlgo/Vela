@@ -176,6 +176,108 @@ export { CONTEXT_MENU_BUILTIN_ORDER } from './widget/context-menu-model';
 export { clampPanelWidth, DEFAULT_PANEL_WIDTH, DEFAULT_PANEL_MIN_WIDTH, DEFAULT_PANEL_MAX_WIDTH, type SidePanelOptions } from './widget/side-panel';
 export { drawingTypes, getDrawingType, type DrawingTypeMeta } from './core/drawings/registry';
 export type { DrawingTypeKey } from './core/drawings/Drawing';
+
+// CUSTOM DRAWING TOOLS: a tool is a type in the drawing registry. `defineDrawing` registers
+// one from a single object whose `shapes()` returns what to paint; the classes are there for
+// a tool that extends a family Vela already draws (a new Fibonacci tool, a new pattern).
+export {
+    defineDrawing,
+    registerDrawingType,
+    unregisterDrawingType,
+    registerDrawingGroup,
+    unregisterDrawingGroup,
+    onDrawingTypesChange,
+    isBuiltinDrawingType,
+    createDrawing,
+    reviveDrawing,
+    Drawing,
+    ShapeDrawing,
+    UnknownDrawing,
+    SegmentDrawing,
+    TwoPointLine,
+    FibRatios,
+    FibLevels,
+    RadialFib,
+    PatternDrawing,
+    HarmonicPattern,
+    CalloutBase,
+    PinnedLabel,
+    GlyphStamp,
+    LINE_FIELDS,
+    BORDER_FIELDS,
+    FILL_FIELDS,
+    TEXT_FIELDS,
+    shapeContext,
+    hitShapes,
+    shapesBounds,
+    usableShapes,
+    lineValueAt,
+    distToSegment,
+    distToPolyline,
+    pointInBox,
+    pointInCircle,
+    pointInPolygon,
+    handleAt,
+    extendRay,
+} from './core/drawings';
+export type {
+    BuiltinDrawingType,
+    SerializedDrawing,
+    AnchorSlot,
+    DrawingPoint,
+    FreeAxis,
+    Projector,
+    SegmentGeometry,
+    DrawingStyle,
+    DrawingText,
+    SettingsField,
+    SettingsSchema,
+    FieldKind,
+    DrawingGroupMeta,
+    DrawingDefinition,
+    DrawingData,
+    ShapeContext,
+    ComputeContext,
+    BarsChange,
+    AnchorSpec,
+    PlacementStep,
+    ShapeHandle,
+    DrawingHit,
+    DrawingHost,
+    DrawingReadoutRow,
+    SnapTarget,
+    DrawingSnapSource,
+    DrawingShape,
+    ShapeCommon,
+    ShapePoint,
+    ShapeStroke,
+    ShapeFill,
+    ShapeColor,
+    ShapeGradient,
+    ShapeHatch,
+    ShapeDash,
+    ShapeBar,
+    ShapeView,
+    ShapeTheme,
+    LineShape,
+    PathShape,
+    RectShape,
+    EllipseShape,
+    CurveShape,
+    PathCommand,
+    BandShape,
+    RowsShape,
+    TextShape,
+    MarkerShape,
+    MarkerGlyph,
+    ImageShape,
+    TagShape,
+    EmbeddedShape,
+    FibLevel,
+    FibEntryLine,
+    HarmonicRanges,
+    RatioBand,
+} from './core/drawings';
 export { registerIcon, iconMarkup } from '@luxalgo/vela-ui/icons';
 export type { KeyBindingDescriptor, ResolvedBinding } from './ui/keymap';
 export type { PriceStyle } from './core/options';
@@ -188,6 +290,12 @@ export {
     type SeriesAdapterContext,
 } from './data/series-adapters';
 export { timeframeToMs, parseTickTimeframe, isTickTimeframe, isVariableDurationTimeframe } from './data/timeframe';
+// THE PAGE'S CLOCK: the time the countdown to bar close and the bottom-bar clock read — the
+// host's server time when the page gave a source, else the device clock with what live
+// candles prove about it. A plugin reads `clockCorrection.now()` where it means the market's
+// current time (which bar is forming, whether a session is open), and ticks a time display
+// on a `SecondClock`. Giving the clock its server time source is the host's call.
+export { clockCorrection, ClockCorrection, SecondClock, type WallClock, type ServerTimeSource } from './core/util/wall-clock';
 export { isSameBar, isNewerBar } from './core/model/ohlcv';
 // A provider's PERMANENT refusal of a series (a timeframe finer than the series' own): throw
 // it from `getBars`; engines detect it on a rejected `fetchSeries` with the guard, which reads

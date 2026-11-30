@@ -63,4 +63,67 @@ describe('drawings/gann box', () => {
         expect(deserializeDrawing(a)!.serialize()).toEqual(a);
         expect(a.type).toBe('gannbox');
     });
+
+    it('paints an edited ratio, not the label the level started with', () => {
+        const d = createDrawing('gannbox', { paneId: 'price', anchors: [{ time: 0, price: 40 }, { time: 10 * HR, price: 60 }] })! as GannBox;
+        d.applySettings({ 'levels.2.ratio': 0.4 });
+        const painted = d.entryLines(proj)!.map((l) => l.numberText).filter((t) => t !== '');
+        expect(painted).toContain('0.4');
+        expect(painted).not.toContain('0.382');
+    });
+
+    it('repairs a saved doc whose level kept its old ratio label', () => {
+        // 0.10.x seeded every level with `label: String(ratio)` and kept it through a
+        // ratio edit, so saved boxes carry a number the grid no longer uses.
+        const d = createDrawing('gannbox', { paneId: 'price', anchors: [{ time: 0, price: 40 }, { time: 10 * HR, price: 60 }] })! as GannBox;
+        d.applySettings({ 'levels.2.ratio': 0.4 });
+        d.levels[2]!.label = '0.382';
+        const round = deserializeDrawing(d.serialize())! as GannBox;
+        const painted = round.entryLines(proj)!.map((l) => l.numberText).filter((t) => t !== '');
+        expect(painted).toContain('0.4');
+        expect(painted).not.toContain('0.382');
+    });
+
+    it('keeps a custom, non-numeric level label', () => {
+        const d = createDrawing('gannbox', { paneId: 'price', anchors: [{ time: 0, price: 40 }, { time: 10 * HR, price: 60 }] })! as GannBox;
+        d.applySettings({ 'levels.2.label': 'PDH' });
+        const round = deserializeDrawing(d.serialize())! as GannBox;
+        expect(round.entryLines(proj)!.map((l) => l.numberText)).toContain('PDH');
+    });
+
+    it('a saved level whose old label still matches its ratio follows a later edit', () => {
+        // A box saved before any edit carries `label: '0.382'` on its 0.382 level. Read as it
+        // is, the label would hold the number at 0.382 the next time the ratio is edited.
+        const d = createDrawing('gannbox', { paneId: 'price', anchors: [{ time: 0, price: 40 }, { time: 10 * HR, price: 60 }] })! as GannBox;
+        for (const level of d.levels) level.label = String(level.ratio);
+        const round = deserializeDrawing(d.serialize())! as GannBox;
+        round.applySettings({ 'levels.2.ratio': 0.4 });
+        const painted = round.entryLines(proj)!.map((l) => l.numberText).filter((t) => t !== '');
+        expect(painted).toContain('0.4');
+        expect(painted).not.toContain('0.382');
+    });
+
+    it('keeps a number the user typed as a label', () => {
+        const d = createDrawing('gannbox', { paneId: 'price', anchors: [{ time: 0, price: 40 }, { time: 10 * HR, price: 60 }] })! as GannBox;
+        d.applySettings({ 'levels.1.label': '25' }); // the 0.25 level, labelled as a percent
+        const round = deserializeDrawing(d.serialize())! as GannBox;
+        expect(round.levels[1]!.label).toBe('25');
+        expect(round.entryLines(proj)!.map((l) => l.numberText)).toContain('25');
+    });
+});
+
+describe('drawings/level labels on the other level tools', () => {
+    // The Gann Box and Gann Square repair is theirs alone: a label typed on any other tool's
+    // level is the user's, a number included.
+    for (const type of ['fibretracement', 'fibchannel', 'gannfan'] as const) {
+        it(`${type}: a percent typed as a level's label survives a save and reload`, () => {
+            const anchors = [{ time: 0, price: 40 }, { time: 10 * HR, price: 60 }, { time: 5 * HR, price: 70 }];
+            const d = createDrawing(type, { paneId: 'price', anchors: type === 'fibchannel' ? anchors : anchors.slice(0, 2) })! as unknown as GannBox;
+            const i = d.levels.findIndex((level) => level.ratio !== 0 && level.ratio !== 1);
+            const typed = String(Math.round(d.levels[i]!.ratio * 1000) / 10); // "23.6" on the 0.236 level
+            d.applySettings({ [`levels.${i}.label`]: typed });
+            const round = deserializeDrawing(d.serialize())! as unknown as GannBox;
+            expect(round.levels[i]!.label).toBe(typed);
+        });
+    }
 });
