@@ -306,7 +306,7 @@ chart is never left half-changed.
 | `setExternalCrosshair(time, price?)` | Show (or clear, with `null`) a **ghost crosshair** at a data-space position driven from OUTSIDE this chart — the multi-chart crosshair-sync seam ([the workspace](./workspace.md) drives it from the linked cells' pointers). A ghost never re-emits `onCrosshairMove` (one-way by contract — no echo loops). A [`crosshairOverride`](./renderer-features.md) applies to the ghost too — its line style and its `shadeRight` veil, which covers every bar in view when the ghost lies left of the window. Silent no-op on a renderer without the optional port seam; feature-detect with `supportsExternalCrosshair`. |
 | `set('dialogHost', el)` | Where the renderer mounts its MODAL dialogs (chart settings, indicator settings). Multi-chart shells pass their root element so dialogs center over the whole grid instead of clipping inside one cell — the workspace does this automatically for every cell. Runtime-only; never part of the config template. |
 | `supportsExternalCrosshair` (getter) | Whether the active renderer implements the optional `setExternalCrosshair` seam (the native renderer does). |
-| `setWallClock(clock)` | Drive the renderer's time-of-day chrome (the price-axis countdown to bar close) from the host's own second pulse — a `WallClock` (`SecondClock` is the exported second-aligned implementation) — so it ticks in step with a host clock display instead of on a separate timer that can read a different second. `null` hands the pulse back to the renderer. [The workspace](./workspace.md) does this for every cell with its bottom-bar clock. The countdown reads `clockCorrection.now()` (exported). Give it your server's time with `clockCorrection.setServerTimeSource(() => fetchServerTimeMs())` (a function that resolves with the server's epoch milliseconds) and it reads that: it asks once, halves each answer's round trip, keeps the quickest of up to three answers, and asks again after the device clock is set or the machine sleeps, every 30 minutes, and a minute after a failed ask. A host that already receives the server's time can hand it over with `clockCorrection.observeServerTime(serverMs, roundTripMs)` instead. Without a server time, it reads this device's clock plus the lag live candles prove it runs behind, since a candle that arrives before the clock reaches its open time shows the clock is slow; nothing in the candles can show a clock that runs fast. A host clock display reads the same to stay in step. Silent no-op on a renderer without time-of-day chrome. |
+| `setWallClock(clock)` | Drive the renderer's time-of-day chrome (the price-axis countdown to bar close) from the host's own second pulse — a `WallClock` (`SecondClock` is the exported second-aligned implementation) — so it ticks in step with a host clock display instead of on a separate timer that can read a different second. `null` hands the pulse back to the renderer. [The workspace](./workspace.md) does this for every cell with its bottom-bar clock. The countdown reads `clockCorrection.now()`, [the page's clock](#the-clock--clockcorrection): your server's time once you give it a source, else this device's clock moved forward by what live candles prove. A host clock display reads the same to stay in step. Silent no-op on a renderer without time-of-day chrome. |
 | `focus()` | Move keyboard focus back onto the chart's interactive surface — call after a host control (e.g. a shared toolbar button) stole focus, so chart/drawing shortcuts keep working. Silent no-op on a renderer without a focusable surface. |
 
 Feature-detect, read, and change how the chart is drawn at runtime — with no indicator re-run:
@@ -671,6 +671,65 @@ chart.on('replay:tick', ({ index, count }) => showProgress(index / count));
 
 The price-axis countdown to bar close reads the real clock, so it stays hidden while replaying —
 every bar on screen closed long ago.
+
+---
+
+## The clock — `clockCorrection`
+
+The countdown to bar close and the workspace's bottom-bar clock read one clock for the whole
+page: `clockCorrection`, exported from `@luxalgo/vela` and from `@luxalgo/vela/plugin`. Candles
+open on the exchange's clock, so a device clock that runs off shows a countdown that is off by
+as much. A clock 22 seconds fast ends every countdown 22 seconds before the candle closes and
+hides it until the next candle arrives.
+
+Without any setup, the clock is the device's, moved forward by what live candles prove. A
+candle can't arrive before it opens, so one that arrives while the clock still reads before
+its open time shows the clock is slow by at least that gap. Candles can't show a clock that
+runs fast. For that, give the clock your server's time:
+
+```ts
+import { clockCorrection } from '@luxalgo/vela';
+
+clockCorrection.setServerTimeSource(async () => {
+    const response = await fetch('/api/time', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error(`The server time is unavailable (${response.status}).`);
+    return (await response.json()).now; // the server's Date.now(): epoch milliseconds
+});
+```
+
+| Member | Description |
+|---|---|
+| `now()` | The corrected time, in epoch milliseconds. Read it in place of `Date.now()` wherever you show or compute the market's current time, so your display agrees with the countdown. |
+| `offsetMs` (getter) | The corrected time minus the device's: positive when the device clock runs slow, negative when it runs fast, `0` when nothing is known. |
+| `setServerTimeSource(source)` | Read the time from your server. `source` is a function that resolves with the server's time in epoch milliseconds and rejects when it can't. `null` goes back to the device clock. The returned promise settles when the source has answered the first ask. Don't make the page wait on it: it stays pending for as long as your source's own promise does. |
+| `observeServerTime(serverMs, roundTripMs)` | Hand over one answer yourself, for a page that already receives the server's time (in a socket's greeting, say). Call it the moment the answer arrives, with how long the exchange took. Returns `false` for an answer that can't be trusted. |
+| `reset()` | Forget everything learned. The next read asks the source again. |
+
+How the clock uses a source:
+
+- **When it asks.** Right away, then 30 minutes after each answer, and again when the device
+  clock is set or the machine wakes from sleep. No timer drives this: an ask that is due goes
+  out the next time something reads the clock, so a page that shows no time asks nothing.
+- **What an ask is.** Up to three requests. An answer gives the server's time to within half
+  its round trip, so the clock keeps the most precise answer and stops asking once a round
+  trip takes under 100 ms. A less precise answer replaces the one in use only when the two
+  can't both be right, which means the device clock has moved.
+- **When an ask fails.** A source that rejects, takes more than 5 seconds, or resolves with
+  something other than a time in milliseconds ends the ask. The next one goes out 5 seconds
+  later, then after 10, 20 and 40 seconds, then once a minute. Meanwhile the last answer
+  stays in use; before a first answer, the device clock stands in.
+- **A cached answer is a stale time.** Read the time from the server on every request: send
+  `Cache-Control: no-store` from the endpoint and pass `cache: 'no-store'` to `fetch`. A
+  cached response arrives at once, so it looks like the most precise answer there is. Live
+  candles catch the worst of it: when a candle that is forming on the device's clock opens
+  more than two minutes after the time the server gave, the clock drops that answer and logs
+  a warning.
+- **When the device clock changes.** The clock forgets what it learned, reads the device
+  clock, and asks again.
+
+Your server's clock stands in for the exchange's, so keep it synchronized. The clock moves
+only the countdown, the bottom-bar clock and what you read from `now()`. Candle times, prices,
+drawings and the market open or closed badge don't depend on it.
 
 ---
 
