@@ -81,6 +81,10 @@ All notable changes to Vela, newest first.
 
 ### Fixed
 
+- **Moving an indicator to another pane no longer leaves an empty legend behind.** When an
+  indicator that lives in its own pane is moved to a different pane, the pane's now-empty
+  legend is removed instead of lingering, so repeated moves no longer accumulate stale
+  legends.
 - **Charts on the same market share one live price feed.** Several charts in a workspace
   showing the same symbol and timeframe each opened their own live connection, so they
   used more connections than needed and could briefly show different latest prices. They
