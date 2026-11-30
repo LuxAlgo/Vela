@@ -4,7 +4,11 @@ import { FibRatios, type FibEntryLine, type FibLevel } from './FibRatios';
 import { fibLevels, LEVEL_ANCHOR } from '../levelPalette';
 
 /** The Gann-box subdivisions, applied to BOTH the price (horizontal) and time (vertical) axes. */
-const GANN_BOX_LEVELS = fibLevels([0, 0.25, 0.382, 0.5, 0.618, 0.75, 1].map((ratio) => ({ ratio, label: String(ratio) })));
+const GANN_BOX_LEVELS = fibLevels([0, 0.25, 0.382, 0.5, 0.618, 0.75, 1]);
+
+/** Each default level used to be seeded with its ratio as a label, which then stayed on the
+ *  old number when the ratio was edited. Saved boxes still carry those labels. */
+const SEEDED_LABELS: ReadonlySet<string> = new Set(GANN_BOX_LEVELS.map((level) => String(level.ratio)));
 
 /**
  * A Gann box — a price/time grid between two corners, with horizontal + vertical lines at the
@@ -16,6 +20,10 @@ export class GannBox extends FibRatios {
 
     defaultLevels(): readonly FibLevel[] {
         return GANN_BOX_LEVELS;
+    }
+
+    protected override retiredLevelLabels(): ReadonlySet<string> {
+        return SEEDED_LABELS;
     }
 
     // Placed click-move-click (the inherited 'click' mode): first click sets a corner, the second

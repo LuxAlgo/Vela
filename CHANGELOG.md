@@ -81,6 +81,7 @@ All notable changes to Vela, newest first.
 
 ### Fixed
 
+- **Gann Box and Gann Square numbers follow the ratio you set.** Their levels used to carry the ratio they were created with as a fixed label, and the settings grid edits only the ratio. A level changed from 0.382 to 0.4 kept painting "0.382", and the drawing saved that old number. The painted number now follows the level's own ratio, and a drawing saved with one of those old numbers shows the right one when it loads. A label you typed yourself is kept as it is.
 - **Viewport-aware native indicators draw when added.** They receive the chart's
   current visible range when they start, including after a timeframe change.
 - **Time ticks stay readable across compressed trading breaks.** The time axis and
