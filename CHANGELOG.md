@@ -7,6 +7,7 @@ All notable changes to Vela, newest first.
 ### Added
 
 - **Place a horizontal line's or ray's label left, in the middle or on the right, above or below the line.** The **Label** section of a Horizontal Line's and a Horizontal Ray's settings now has the **Position** (Left, Middle, Right) and **Side** (Above, Below) choices the trend line already had. A line's label sits at the left edge, the middle or the right edge of the chart; a ray's runs from its anchor to the right edge. A ray's label used to start right on its anchor, under the line; it now starts just past the anchor, above the line, like a horizontal line's. A horizontal line's existing label stays beside its handle until you pick a position. Either label stays whole on the chart: one that would run past the chart's side slides back in (a line's label follows its handle only as far as the edge), one that would be cut off at the top or bottom of its pane moves to the other side of the line, and a ray that starts past the chart's right edge shows no label until it comes into view.
+- **The bar-close countdown and the clock can follow your server's time.** On a computer whose clock runs off, the countdown on the price axis and the clock in the bottom bar used to follow it: a clock 22 seconds fast ended every countdown 22 seconds before the candle closed, hid it until the next candle arrived, and read 22 seconds ahead. Pass a function that asks your server for its time to `clockCorrection.setServerTimeSource`, and both read the server's time instead. Vela asks once, allows for the request's round trip, and asks again every 30 minutes and after the computer's clock changes or the machine wakes. When the server can't answer, Vela keeps its last answer and tries again after 5 seconds, then less and less often, up to once a minute. A host that already receives the server's time can pass it to `clockCorrection.observeServerTime`. Plugins read the same clock: `clockCorrection` is also exported from `@luxalgo/vela/plugin`. Without a server time, a clock that runs slow is still corrected from live candles, as before.
 - **Custom drawing tools.** An app or a plugin can now add its own tools to the drawing
   toolbar, without forking Vela. `defineDrawing` from `@luxalgo/vela/plugin` registers a tool
   from one description: you say what the tool paints as a list of shapes (lines, paths,
@@ -55,6 +56,7 @@ All notable changes to Vela, newest first.
 
 ### Changed
 
+- **Timeframe shortcuts follow what the active symbol can serve.** The timeframe menu already dimmed the choices a symbol's source can't serve. The favorite chips in the top bar now leave those choices out as well and keep them saved, so they come back on a symbol that serves them. Typing a timeframe the symbol can't serve keeps the quick-entry dialog open with a note, so you can pick another one. That check covers timeframes outside the configured presets too.
 - **Drawings of a tool the page does not have are kept.** A saved document can hold a
   drawing whose tool is not registered on the page that loads it: the plugin that defines
   it loads later, or is not installed there. Such a drawing used to be dropped on load, and
@@ -80,14 +82,34 @@ All notable changes to Vela, newest first.
 
 ### Fixed
 
-- **Timeframe shortcuts respect the active symbol.** Unavailable favorites stay saved
-  and reappear on symbols that support them. Quick entry explains when a valid
-  timeframe is unavailable and stays open so you can choose another.
-
+- **Gann Box and Gann Square numbers follow the ratio you set.** Their levels used to carry the ratio they were created with as a fixed label, and the settings grid edits only the ratio. A level changed from 0.382 to 0.4 kept painting "0.382", and the drawing saved that old number. The painted number now follows the level's own ratio, and a drawing saved with one of those old numbers shows the right one when it loads. A label you typed yourself is kept as it is.
+- **Viewport-aware native indicators draw when added.** They receive the chart's
+  current visible range when they start, including after a timeframe change.
+- **Time ticks stay readable across compressed trading breaks.** The time axis and
+  grid skip clock ticks inside a break. On intraday charts, repeated dates in the
+  same break share one marker, with calendar landmarks and the reopening bar's date
+  given priority. Candle spacing is preserved.
+- **Moving an indicator to another pane no longer leaves an empty legend behind.** When an
+  indicator that lives in its own pane is moved to a different pane, the pane's now-empty
+  legend is removed instead of lingering, so repeated moves no longer accumulate stale
+  legends.
+- **Charts on the same market share one live price feed.** Several charts in a workspace
+  showing the same symbol and timeframe each opened their own live connection, so they
+  used more connections than needed and could briefly show different latest prices. They
+  now share one feed and always show the same price.
+- **A chart no longer reports the start of its history too early.** When a data source
+  that streams its answer returned slightly fewer candles than the chart asked for, Vela
+  reported that the market's history began there, even when older candles existed. It
+  now asks for the older candles, as a deep load does, and reports the start of history
+  only when there are none.
+- **Live candles end on their final values.** Some data sources confirm a candle's final values a few seconds after the next candle has opened. The chart used to ignore them, so a candle kept the values it had when the next one opened: a close a little off, or a high or low reached in its last seconds missing, until the page was reloaded. The chart now replaces the candle with its final values, so a live chart shows what a reload shows. Scripts read the corrected candle on their next update, and `bar` still reports only the newest candle.
+- **Live updates no longer stop for good when one poll hangs.** On a data source without `subscribe`, the chart polls `getBars` for the latest bars every few seconds, and the next poll waited for the previous one to settle. A request that never settled, such as one on a half-open connection, stopped the chart's live updates until you changed the symbol or the timeframe. A poll that takes longer than 10 seconds is now given up and the next one runs as usual; if the slow request answers later, its bars are dropped.
+- **A drawing with a point that is not a finite number is skipped on restore.** `chart.drawings.fromJSON()` already dropped malformed drawings; it now also drops one whose point has a `NaN` or infinite time or price. Such a drawing could never be drawn, yet it stayed in the object tree and the undo history, and `toJSON()` handed it back to be saved again. The other drawings in the document load as before.
 - **Anchored VWAP panning.** Drag inside the shaded band to pan the chart and keep the anchor in
   place. Use the VWAP line, a visible band stroke, or the anchor handle to move the drawing.
 - **An indicator removed while its script is still being prepared leaves nothing behind.** When an indicator came off the chart before its engine finished preparing the script, the chart still put up its legend row, with loading dots that never cleared, and its pane. Nothing ran the script and nothing took the row off again. A host that applies a saved state while the chart is still loading takes its scripts off and puts them back, so every slow script showed twice: the stuck row and the copy that loads. Scripts whose preparation is a network round trip, such as a server-side engine's, were the ones affected. A preparation that fails after its indicator was removed no longer reports an `indicator:error` either.
 - **The measure ruler and the Date & Price Range drawing read moves at the symbol's own precision, in pips or ticks.** The price change used to be rounded to two decimals on every market, so a move on a currency pair or a low-priced coin read `-0.00`. The label now leads with the move and its percent, then a quieter line with the pips (on a currency pair) or the ticks (elsewhere), the bars and the time: `−0.00219 · −0.20%` over `−21.9 pips · 5 bars · 5h`. Large numbers are grouped, a rise on a series below zero reads as a positive percent, the ruler's label stays inside the chart at its edges, and Arabic and Hebrew labels read right to left with every number intact. A data source sets the pip size with `SymbolInfo.pipsize`; on a symbol whose `type` is `'forex'` it defaults to 0.0001, or 0.01 for a pair quoted to two or three decimals. _(Breaking for hosts that reword this label through `messages`: its text now comes from `drawing.measure.headline`, `drawing.measure.pips`, `drawing.measure.ticks` and `drawing.measure.bars`, which replace the `drawing.ruler.*` and `drawing.measure.priceChange` / `barsAndDuration` messages.)_
+- **Indicators and live updates follow the candles when a data provider answers out of order.** A provider that returned its bars newest first, or repeated a bar at a page boundary, drew correct candles, but indicators ran over the bars in the order received, live updates to the newest bar could be dropped, and the cached history could keep the forming bar as closed while losing an older one. The chart now puts every answer in time order and keeps the later of two bars that open at the same time, as the candles always did. Tick charts keep separate bars that open in the same millisecond.
 - **Object tree groups are saved with the chart.** Groups you make in the object tree used to live only as long as the page: a reload, a switch between saved workspaces or `applyState` brought the drawings back ungrouped. The groups now travel in the drawings document (`drawings.toJSON().groups`), so they're saved and restored wherever the drawings are, including a workspace's saved state. `chart.drawings.groups()` and `setGroups()` read and replace them, and the new `drawing:groups` event says when they change. Undo and redo leave the groups as they are.
 
 ## [0.10.19]
