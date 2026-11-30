@@ -4,7 +4,8 @@ Everything importable from **`@luxalgo/vela/plugin`**. Four extension seams: **c
 (data + transform side), **renderer layers** (paint side), **native indicators**
 (core-computed indicators with their own layers), and **drawing tools** (the interactive
 tools a user places from the drawing toolbar) — plus the authoring surface for
-**scripting engines**, which register per chart rather than into a registry. All
+**scripting engines**, which register per chart rather than into a registry, and
+[the page's clock](#the-pages-clock--clockcorrection). All
 registries are id-keyed (re-registering an id replaces it) and read live — charts
 constructed after registration pick the entries up. Drawing tools also reach the charts
 that are already built.
@@ -212,9 +213,11 @@ background. An emitted output is index-aligned to `ctx.bars()` as it stands at t
 call, and the chart keeps it on those bars when older history lands in front of them (or the
 oldest bars are trimmed), so a plot never slides while it waits for its next compute. By
 default an instance starts on the first candles and `onBars()` fires for every part as it
-lands. Set **`waitsForHistory: true`** on the descriptor when the values depend on every
-earlier bar (a moving average's seed, an oscillator's smoothing): the instance then starts
-only once the history is complete — its legend row shows a loading state meanwhile, and
+lands. A native that declares `reactsToViewport: true` receives the current visible
+range through `onViewport()` immediately after `start()`, when a range is available.
+Later viewport changes continue to call the same method. Set **`waitsForHistory: true`**
+on the descriptor when the values depend on every earlier bar, such as a moving average's
+seed or an oscillator's smoothing. The instance then starts only once the history is complete — its legend row shows a loading state meanwhile, and
 `ready` / `indicator:added` wait for its first output — and a history extended later holds
 `onBars()` (live ticks included) until the extension completes, the previous output staying
 on its bars. The built-in classic studies opt in; volume and VPVR, which paint straight from
@@ -1513,6 +1516,32 @@ registerLocale(acmeDe);
   `declare module '@luxalgo/vela/plugin' { interface VelaMessageCatalog { 'acme.flow.title': string } }`.
 - **Identities stay English.** Translate what a user reads, never a value that is stored
   or compared: option values saved in layouts, ids, and anything a script reads.
+
+## The page's clock — `clockCorrection`
+
+The countdown to bar close and the bottom-bar clock read one clock for the whole page: the
+host's server time when the host gave it a source, else the device clock moved forward by
+what live candles prove ([The clock](../user/api-reference.md#the-clock--clockcorrection)).
+A device clock can run seconds or hours off, so a plugin that means the market's current
+time reads the same clock in place of `Date.now()`:
+
+```ts
+import { clockCorrection, SecondClock, timeframeToMs } from '@luxalgo/vela/plugin';
+
+// Which bar is forming right now, on the clock the countdown counts down on.
+const barMs = timeframeToMs(timeframe);
+const formingBar = Math.floor(clockCorrection.now() / barMs) * barMs;
+
+// A time display that changes on the same second as the bottom-bar clock.
+const stop = new SecondClock().onTick((now) => render(now));
+```
+
+- Read `clockCorrection.now()` each time you need it. Its value can step when the server
+  answers or the device clock is set, so don't keep a difference from `Date.now()`.
+- Keep `Date.now()` and `performance.now()` for what is not market time: cache ages, retry
+  waits, animation.
+- Giving the clock its source (`setServerTimeSource`) is the host's call. The clock has one
+  source, so a plugin that set its own would replace the host's.
 
 ## Widget integration
 

@@ -152,6 +152,11 @@ a pane). Tapping the lit stop restores the view.
 
 ### A timeframe the source never serves
 
+Timeframe menus dim choices the active symbol cannot serve. Favorite shortcuts hide
+those choices while keeping them saved for other symbols. Quick entry stays open with
+an explanation when the active symbol cannot serve a typed timeframe, including one
+outside the configured presets.
+
 When a cell's data source refuses the requested timeframe for good — a monthly economic
 series asked for hourly bars, which a provider signals with a `DataUnavailableError` (see
 [Adding a data provider](../contributing/adding-a-data-provider.md#failures-transient-or-permanent))
@@ -633,7 +638,10 @@ they work from the very first keystroke, before any click.
   in UTC — and in a multi-chart grid every cell reads its own market's clock. The bar's
   clock and offset show the active cell's zone. The chart settings' Time zone row (Symbol
   tab) is the same picker, Exchange included; picking a fixed zone anywhere switches the
-  whole workspace back to that zone.
+  whole workspace back to that zone. The clock reads the same time as the price axis's
+  countdown: your server's time once the page passes a source to
+  `clockCorrection.setServerTimeSource`, so a computer clock that runs fast or slow moves
+  neither (see [The clock](./api-reference.md#the-clock--clockcorrection)).
 - **Context menus** — right-click the chart body for reset view, removing all drawings or all
   indicators, and the settings dialog; the price axis for that pane's own scale (autoscale,
   scale price chart only on the main price scale, invert, regular/percent/indexed/logarithmic, and the label and level toggles); the time axis

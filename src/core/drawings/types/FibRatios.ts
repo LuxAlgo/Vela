@@ -123,9 +123,20 @@ export abstract class FibRatios extends Drawing {
         return { levels: this.levels.map((l) => ({ ...l })), numbersSize: this.numbersSize, labelsSize: this.labelsSize };
     }
 
+    /**
+     * Labels this tool used to seed on its default levels and no longer does. A saved level
+     * that still carries one is read without it, so its number follows its ratio. Only these
+     * exact labels are dropped: any other label, a number included, is the user's own.
+     */
+    protected retiredLevelLabels(): ReadonlySet<string> | null {
+        return null;
+    }
+
     protected override readProps(props: Record<string, unknown>): void {
         if (Array.isArray(props.levels)) {
             const parsed = props.levels.map(sanitizeLevel).filter((l): l is FibLevel => l != null);
+            const retired = this.retiredLevelLabels();
+            if (retired) for (const level of parsed) if (level.label !== undefined && retired.has(level.label)) delete level.label;
             if (parsed.length) this.levels = parsed;
         }
         if (isFibSize(props.numbersSize)) this.numbersSize = props.numbersSize;
