@@ -1,13 +1,14 @@
 import type { IChartRenderer, VisibleRange } from '../ports/IChartRenderer';
 import type { MarketDataFeed, BarRange, SymbolFacts, SymbolInfo } from '../ports/MarketDataFeed';
+import { tickDecimals } from '../format/numbers';
 import type { ScriptingEngine, ExecutionMarket, VisibleBarRange, BarsChangeReason, PreparedScript } from '../ports/ScriptingEngine';
 import type { Unsubscribe } from '../util/types';
-import type { OHLCV } from '../model/ohlcv';
+import { closedBarIndex, isSameBar, isNewerBar, sameBarValues, type OHLCV } from '../model/ohlcv';
 import type { IndicatorModel } from '../model/indicator';
 import type { ValuePatch, SeriesValueDelta } from '../model/patch';
 import { isLineLikeSeries } from '../model/series';
 import type { InputSchema, InputValue } from '../model/inputs';
-import type { VelaTheme, MarketConfig, MarketSwitch, MarketSnapshot, AddIndicatorOptions, PriceStyle, MoveTarget, PaneInfo } from '../options';
+import { normalizeSession, type VelaTheme, type MarketConfig, type MarketSwitch, type MarketSnapshot, type AddIndicatorOptions, type PriceStyle, type MoveTarget, type PaneInfo } from '../options';
 import type { PaneController } from '../PanesControl';
 import type { PaneAction } from '../ports/IChartRenderer';
 import type { CodeUpdateResult, IndicatorHandle } from '../IndicatorHandle';
@@ -24,6 +25,7 @@ import {
     type NativeIndicatorContext,
     type NativeIndicatorInfo,
     type NativeIndicatorOutput,
+    type NativeIndicator,
 } from '../native-indicators/NativeIndicator';
 import { LiveSession } from './LiveSession';
 import { IndicatorHandleImpl, type IndicatorController } from './IndicatorHandleImpl';
@@ -34,7 +36,7 @@ import { MarksController } from '../marks/MarksController';
 import { DrawingSeriesService } from './DrawingSeriesService';
 import type { DrawingsOption } from '../drawings/toolbar';
 import type { DataControl } from '../DataControl';
-import { timeframeToMs } from '../../data/timeframe';
+import { isVariableDurationTimeframe, timeframeToMs } from '../../data/timeframe';
 import { parseSymbol } from '../../data/ProviderRegistry';
 import { isDataUnavailableError, type DataUnavailableError } from '../data-unavailable';
 import { barTransformFor, parseExtendedTicker, type BarTransform } from '../price-styles/BarTransform';
@@ -163,6 +165,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private unresolvedUnsub: Unsubscribe | null = null;
     /** Latest chart visible range (left/right bar times), fed to viewport-dependent scripts. */
     private visibleRange: VisibleBarRange | null = null;
+    private viewportRevision = 0;
+    private readonly nativeViewportRevisions = new WeakMap<NativeIndicator, number>();
     private viewportUnsub: Unsubscribe | null = null;
     private viewportTimer: ReturnType<typeof setTimeout> | null = null;
     // ── live gap-heal state (missed bars while a tab was backgrounded/frozen) ──
@@ -216,6 +220,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     /** Invalidates detached async work (backfill loops, in-flight loads, gap heals):
      *  bumped by init(), setMarket() and destroy(). */
     private generation = 0;
+    /** Invalidates the starting native's viewport when the current series is replaced. */
+    private seriesGeneration = 0;
     /** Aborts the in-flight PROGRESSIVE load's source polling on supersession — an
      *  abandoned stream left polling to its own budget starves the browser's per-host
      *  connection pool, and the NEXT symbol's very first fetch with it (measured). */
@@ -344,6 +350,15 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         return r ? { left: r.from, right: r.to } : undefined;
     }
 
+    private notifyNativeViewport(record: IndicatorRecord, range: VisibleRange, revision: number): void {
+        const native = record.native!;
+        if (!native.started) return;
+        const instance = native.instance;
+        if (this.nativeViewportRevisions.get(instance) === revision) return;
+        instance.onViewport(range);
+        this.nativeViewportRevisions.set(instance, revision);
+    }
+
     /** Resolve the engine for a language, defaulting when unspecified. */
     private engineFor(language?: string): ScriptingEngine {
         const lang = language ?? this.defaultLanguage;
@@ -386,13 +401,15 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      */
     private async fetchSeries(symbol: string, timeframe: string, range: BarRange): Promise<OHLCV[]> {
         const parsed = parseExtendedTicker(symbol);
-        const cfg: MarketConfig = { symbol: parsed.symbol, timeframe };
+        const session = normalizeSession(range.session);
+        const cfg: MarketConfig = { symbol: parsed.symbol, timeframe, ...(session ? { session } : {}) };
         const bars = await (this.feed.loadRange ? this.feed.loadRange(cfg, range) : this.feed.load({ ...cfg, bars: range.limit }));
         return parsed.transform ? parsed.transform.full(bars) : bars;
     }
 
     private onViewportChange(range: VisibleRange): void {
         this.visibleRange = { left: range.from, right: range.to };
+        this.viewportRevision += 1;
         this.events.emit('viewport:changed', { from: range.from, to: range.to });
         if (this.viewportTimer != null) clearTimeout(this.viewportTimer);
         this.viewportTimer = setTimeout(() => {
@@ -400,13 +417,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             if (this.switchingMarket) return; // old sessions must not re-run mid-switch
             const window = this.visibleRange;
             if (!window) return;
+            const revision = this.viewportRevision;
             for (const record of this.registry.all()) {
                 if (!record.renderHandle || record.hidden) continue;
                 // range-aware indicators re-run / refetch with the new window
                 if (record.session && record.prepared?.reactsToViewport) {
                     record.pendingCause = 'viewport';
                     record.session.setVisibleRange(window);
-                } else if (record.native?.descriptor.reactsToViewport) record.native.instance.onViewport({ from: window.left, to: window.right });
+                } else if (record.native?.descriptor.reactsToViewport) {
+                    this.notifyNativeViewport(record, { from: window.left, to: window.right }, revision);
+                }
             }
             // An active chart-type data engine streams in newly-visible data as the user scrolls.
             if (this.activeEngineStyle) this.typeEngines.get(this.activeEngineStyle)?.onViewport?.({ from: window.left, to: window.right });
@@ -424,8 +444,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
 
     /** Bump the generation — superseding every detached continuation — and release
      *  superseded setMarket awaiters so their promises resolve instead of hanging. */
-    private bumpGeneration(): number {
+    private bumpGeneration(preserveSeries = false): number {
         const gen = ++this.generation;
+        if (!preserveSeries) this.seriesGeneration = gen;
         this.progressiveAbort?.abort(); // the superseded load's source stops polling promptly
         this.progressiveAbort = null;
         for (const w of this.supersedeWaiters.splice(0)) w();
@@ -579,7 +600,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                         if (full == null) return signal(false); // incapable — classic paths take over
                         if (this.generation !== gen) return signal(true);
                         paint(full, true);
-                        this.completeHistory(full.length >= requested ? 'depth' : 'genesis');
+                        if (full.length > 0 && full.length < requested && this.feed.loadRange && !this.replayQueue) {
+                            // A short answer is no proof that nothing older exists: a source can
+                            // answer a few candles short of the depth asked for. Ask for the older
+                            // candles, as a deep load does; genesis is reported only when a
+                            // chunk brings nothing older.
+                            this.historyState = 'backfill';
+                            void this.backfillHistory(gen, requested);
+                        } else {
+                            this.completeHistory(full.length >= requested ? 'depth' : 'genesis');
+                        }
                         signal(true);
                     })
                     .catch((e: unknown) => {
@@ -630,13 +660,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             if (typeof initialRange === 'string') this.setVisibleRangePreset(initialRange);
             else this.renderer.setVisibleRange(initialRange);
         }
-        // Price-axis precision: try the (already cached) tick size now, then resolve async so the
-        // axis switches from the zoom formula to the symbol's true precision as soon as it lands.
-        this.refreshPriceFormat();
-        void this.ensurePriceFormat();
-        // Backstop for facts the early probe could not reach (the symbol was not resolvable
-        // before the provider indexes settled; a custom feed filling its cache with the bars).
-        if (this.facts === null) this.syncSymbolFacts();
+        // The bar load may have resolved a provider or started refreshing expired metadata.
+        this.syncSymbolFacts({ refresh: true });
     }
 
     /** Start the live tick subscription + the tab-restore catch-up listener — never for a
@@ -700,7 +725,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * Switch the chart's market IN PLACE — no destroy/recreate. The renderer stays
      * mounted (canvases, viewport policy, cosmetic config), panes and indicator records
      * survive, and user drawings are untouched (per-symbol drawing documents are a HOST
-     * policy via `chart.drawings.toJSON()/fromJSON()`, keyed off `market:changed`). The
+     * policy via `chart.drawings.toJSON()/fromJSON()`, keyed off `market:changed`) unless
+     * the chart was told its drawings belong to the symbol (`clearOnSymbolChange`). The
      * bars reload through the shared {@link loadMarket} pipeline, then every consumer
      * restarts over the new market: Pine sessions re-execute, native indicators restart
      * with a fresh context, the active chart-type data engine is rebuilt, and the live
@@ -714,6 +740,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     async setMarket(next: MarketSwitch): Promise<void> {
         const m = this.config.market;
         const identityChanged =
+            next.force === true ||
             (next.symbol !== undefined && next.symbol !== m.symbol) ||
             (next.timeframe !== undefined && next.timeframe !== m.timeframe) ||
             // A session switch changes WHICH bars exist (RTH vs ETH) — a full reload,
@@ -787,6 +814,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             return;
         }
         const prev = { symbol: m.symbol ?? 'TEST', timeframe: m.timeframe ?? '60' };
+        // Drawings that belong to the symbol go as the switch STARTS, not once the new bars
+        // are in: until then they would sit on another instrument's prices. Synchronous, so
+        // a caller that loads the new symbol's document right after this call keeps it.
+        if (next.symbol !== undefined && next.symbol !== m.symbol) this.drawings.onSymbolChange();
         // A SESSION-ONLY flip (RTH↔ETH) changes WHICH bars exist but not the time axis:
         // the user's zoom/position carries over to the reload — captured here, before the
         // quiesce below discards it — unless the caller framed a window of its own. Any
@@ -807,7 +838,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // How many bars the user is LOOKING at — the pixel zoom, in series-neutral form.
         const carriedCount = carried ? this.rawBars.filter((b) => b.time >= carried.left && b.time <= carried.right).length : 0;
 
-        const gen = this.bumpGeneration();
+        const gen = this.bumpGeneration(depthOnly);
         this.switchingMarket = true;
         try {
             // Quiesce the OLD market's inbound flow before touching the config.
@@ -1054,7 +1085,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                     return;
                 }
                 for (let i = 1; i < head.length; i += 1) {
-                    if (head[i]!.time <= head[i - 1]!.time) {
+                    // Ordered as live bars are: by time, then by `seq` within one millisecond.
+                    if (!isNewerBar(head[i]!, head[i - 1]!)) {
                         console.warn('[vela] non-monotonic history chunk — stopping the backfill');
                         this.completeHistory('aborted');
                         return;
@@ -1533,26 +1565,6 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         return market.symbol;
     }
 
-    /** Push the active symbol's tick size to the renderer's price axis. No-op when unknown (formula stays). */
-    private refreshPriceFormat(): void {
-        if (!this.renderer.setPricePrecision) return;
-        const raw = this.feed.symbolInfo?.(this.config.market)?.mintick;
-        this.renderer.setPricePrecision(typeof raw === 'number' && raw > 0 ? raw : undefined);
-    }
-
-    /** Resolve the symbol's tick size asynchronously (warming the sync cache) and push it once it lands. */
-    private async ensurePriceFormat(): Promise<void> {
-        if (!this.renderer.setPricePrecision) return;
-        const symbol = this.qualifiedSymbol();
-        if (!symbol) return;
-        try {
-            await this.dataControl.symbolInfo(symbol); // warms the sync metadata cache
-            this.refreshPriceFormat();
-        } catch {
-            // metadata unavailable — the renderer keeps its zoom-derived decimals
-        }
-    }
-
     /** The user removed the volume indicator — the auto-add must never override that. */
     private volumeOptedOut = false;
     /** The volume auto-add waiting for its symbol's facts (they landed after the first candles). */
@@ -1607,18 +1619,17 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     /**
-     * Hand the renderer the facts about the market's symbol that decide which price styles
-     * can draw it, and announce a change (`symbol:facts`). The feed's metadata cache answers
-     * first, so a symbol seen before switches in one step; otherwise the facts read unknown
-     * (every style applies) until the async answer lands — dropped if the chart has moved
-     * to another symbol or a newer probe has started meanwhile.
+     * Apply cached display facts immediately. After the bar load, also await the provider's
+     * refresh so a cached tick size can change once new metadata lands. Ignore an answer
+     * superseded by a symbol switch or a newer probe.
      */
-    private syncSymbolFacts(): void {
+    private syncSymbolFacts({ refresh = false } = {}): void {
         const probe = ++this.factsProbe;
+        const symbol = this.qualifiedSymbol();
+        this.renderer.setSymbolName?.(symbol ? parseSymbol(symbol).ticker : undefined);
         const known = this.feed.symbolInfo?.(this.config.market);
         this.applySymbolFacts(symbolFactsOf(known));
-        const symbol = this.qualifiedSymbol();
-        if (known !== undefined || !symbol || this.config.market.data?.length) return;
+        if (!symbol || this.config.market.data?.length || (known !== undefined && !refresh)) return;
         void this.dataControl
             .symbolInfo(symbol)
             .catch(() => undefined)
@@ -1630,8 +1641,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
 
     private applySymbolFacts(facts: SymbolFacts | null): void {
         const prev = this.facts;
-        if (prev === facts || (prev && facts && prev.ohlc === facts.ohlc && prev.volume === facts.volume)) return;
+        const mintickChanged = prev?.mintick !== facts?.mintick;
+        if (prev === facts || (prev && facts && prev.ohlc === facts.ohlc && prev.volume === facts.volume && prev.pipsize === facts.pipsize && !mintickChanged)) return;
         this.facts = facts;
+        if (mintickChanged) this.renderer.setPricePrecision?.(facts?.mintick);
         this.renderer.setSymbolFacts?.(facts);
         this.events.emit('symbol:facts', { symbol: this.config.market.symbol ?? 'TEST', facts: this.symbolFacts() });
     }
@@ -1793,7 +1806,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private setBarSeries(raw: OHLCV[], opts?: { preserveView?: boolean; clearing?: boolean }): void {
         this.rawBars = raw;
         this.bars = this.barTransform ? this.barTransform.full(raw) : raw;
-        this.renderer.setBars(this.bars, { preserveView: opts?.preserveView });
+        this.renderer.setBars(this.bars, {
+            preserveView: opts?.preserveView,
+            variableDuration: isVariableDurationTimeframe(this.config.market.timeframe ?? ''),
+        });
         // The first PAINTED batch ends the loading state — on a deep history that is the quick
         // preview, well before the load pipeline completes. Only a non-empty series counts: the
         // switch-time CLEARING call says so explicitly, and an empty COMPLETED load is closed
@@ -1814,7 +1830,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private applyBar(bar: OHLCV, notify = true): void {
         const last = this.rawBars[this.rawBars.length - 1];
         let viewBar = bar;
-        if (last && bar.time === last.time) {
+        if (last && isSameBar(last, bar)) {
             this.rawBars[this.rawBars.length - 1] = bar;
             // The forming candle refined — its values are still provisional.
             this.barCause = 'tick';
@@ -1823,7 +1839,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 viewBar = this.barTransform.next(bar, this.bars[this.bars.length - 2]);
                 this.bars[this.bars.length - 1] = viewBar;
             }
-        } else if (!last || bar.time > last.time) {
+        } else if (!last || isNewerBar(bar, last)) {
             this.rawBars.push(bar);
             // A new bar opened, so the one before it is now FINAL — the distinction
             // `script:run` carries as `cause: 'bar'`.
@@ -1832,13 +1848,39 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 viewBar = this.barTransform.next(bar, this.bars[this.bars.length - 1]);
                 this.bars.push(viewBar);
             }
-        } else return;
+        } else {
+            this.reviseClosedBar(bar);
+            return;
+        }
 
         this.renderer.updateBar(viewBar);
         this.events.emit('bar', bar);
         // During a backfill a tick is tagged 'backfill' too — policy-A sessions hold their
         // run either way, and the eventual 'complete' run reads the tick from the array.
         if (notify) this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : undefined);
+    }
+
+    /**
+     * A bar for a candle that already closed: its final values, which some sources confirm
+     * only after the next candle has opened. It replaces that candle, so the live chart ends
+     * up matching what a reload of the history shows. No `'bar'` event (hosts read the latest
+     * price from it) and no session notification: scripts read the corrected candle from the
+     * canonical array on their next run. A bar that matches no held candle is dropped.
+     */
+    private reviseClosedBar(bar: OHLCV): void {
+        if (isVariableDurationTimeframe(this.config.market.timeframe ?? '')) return;
+        const i = closedBarIndex(this.rawBars, bar);
+        if (i < 0 || sameBarValues(this.rawBars[i]!, bar)) return;
+        this.rawBars[i] = bar;
+        if (!this.barTransform) {
+            this.renderer.updateBar(bar);
+            return;
+        }
+        // A derived bar opens from the one before it: every view bar from the revised one on changes.
+        for (let k = i; k < this.rawBars.length; k += 1) {
+            this.bars[k] = this.barTransform.next(this.rawBars[k]!, this.bars[k - 1]);
+            this.renderer.updateBar(this.bars[k]!);
+        }
     }
 
     /**
@@ -1893,9 +1935,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         }
     }
 
-    /** Gap healing needs a ranged feed and a provider-backed series (offline `data` has no source). */
+    /** Gap healing needs a ranged feed, a provider-backed series (offline `data` has no
+     *  source), and a fixed-duration timeframe (variable-duration series have no fixed
+     *  bar interval to detect missed bars against). */
     private canHeal(): boolean {
-        return !!this.feed.loadRange && !this.config.market.data?.length;
+        return !!this.feed.loadRange && !this.config.market.data?.length && !isVariableDurationTimeframe(this.config.market.timeframe ?? '');
     }
 
     /** Duration of one chart bar in ms (for live-bar continuity checks). */
@@ -2015,14 +2059,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         const symbol = this.qualifiedSymbol();
         const present = new Set(this.presentNativeIndicators());
         return Promise.all(
-            nativeIndicatorEntries().map(async (d) => ({
-                type: d.type,
-                title: textOf(this.i18n, d.title),
-                supported: await this.isNativeSupported(d, symbol),
-                present: present.has(d.type),
-                beta: d.beta,
-                ...(d.multiInstance ? { multiInstance: true } : {}),
-            })),
+            nativeIndicatorEntries()
+                .filter((d) => d.catalog !== false)
+                .map(async (d) => ({
+                    type: d.type,
+                    title: textOf(this.i18n, d.title),
+                    supported: await this.isNativeSupported(d, symbol),
+                    present: present.has(d.type),
+                    beta: d.beta,
+                    ...(d.multiInstance ? { multiInstance: true } : {}),
+                })),
         );
     }
 
@@ -2451,6 +2497,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             record.engine = engine;
 
             const prepared = await engine.prepare(source, id);
+            // Removed while preparing (a host re-applying a saved chart takes its scripts off
+            // and puts them back): a placeholder mounted now would be a loading row no one
+            // owns, never run and never removed. A server-side engine's prepare is a network
+            // round trip, so this window is real.
+            if (this.registry.get(id) !== record) return;
             // An updateCode that landed during this prepare owns the record now — the
             // original source must not overwrite the replacement's schema and session.
             if (record.source !== source) return;
@@ -2470,6 +2521,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.mountLoadingPlaceholder(id, record);
             this.executeIndicator(id, handle);
         } catch (err) {
+            // A removed indicator's failure is nobody's to report.
+            if (this.handles.get(id) !== handle) return;
             this.fail(id, handle, err);
         }
     }
@@ -2576,8 +2629,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             // One context per start: once the instance is stopped, nothing it left in flight
             // may reach the scene (a stopped market's payload, or a removed indicator's).
             let alive = true;
+            const secondaryUnsubs: Unsubscribe[] = [];
             native.revokeContext = () => {
                 alive = false;
+                for (const off of secondaryUnsubs.splice(0)) off();
             };
             const ctx: NativeIndicatorContext = {
                 id,
@@ -2587,6 +2642,27 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 session: this.config.market.session,
                 bars: () => this.bars,
                 data: this.dataControl,
+                fetchSeries: (symbol, timeframe, range) =>
+                    this.fetchSeries(symbol, timeframe, { ...(this.config.market.session ? { session: this.config.market.session } : {}), ...range }),
+                subscribeSeries: (symbol, timeframe, onBar) => {
+                    if (!alive || !this.config.live || this.replayQueue !== null) return () => {};
+                    const parsed = parseExtendedTicker(symbol);
+                    const cfg: MarketConfig = {
+                        symbol: parsed.symbol,
+                        timeframe,
+                        ...(this.config.market.session ? { session: this.config.market.session } : {}),
+                    };
+                    const rawOff = this.feed.subscribe(cfg, (bar) => {
+                        if (alive) onBar(bar);
+                    });
+                    const off: Unsubscribe = () => {
+                        const idx = secondaryUnsubs.indexOf(off);
+                        if (idx >= 0) secondaryUnsubs.splice(idx, 1);
+                        rawOff();
+                    };
+                    secondaryUnsubs.push(off);
+                    return off;
+                },
                 emit: (out) => {
                     if (alive) this.applyModel(id, this.buildNativeModel(record, out, this.bars[0]?.time));
                 },
@@ -2597,8 +2673,18 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                     if (alive && record.renderHandle && !record.hidden) this.renderer.setIndicatorStatus?.(record.renderHandle, status);
                 },
             };
+            const seriesGeneration = this.seriesGeneration;
             native.instance.start(ctx, record.inputValues);
+            // The first emit can call host listeners that remove or replace the instance.
+            if (!alive) return;
             native.started = true;
+            if (!record.hidden && this.seriesGeneration === seriesGeneration && native.descriptor.reactsToViewport) {
+                // A resize or reframe can move the renderer without publishing a viewport event.
+                // This snapshot supersedes any event already queued at this revision.
+                const range = this.renderer.getVisibleRange();
+                if (range) this.notifyNativeViewport(record, range, this.viewportRevision);
+                else this.nativeViewportRevisions.set(native.instance, this.viewportRevision);
+            }
         } catch (err) {
             this.fail(id, handle, err);
         }
@@ -2624,16 +2710,29 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         const d = record.native!.descriptor;
         const type = record.native!.type;
         const channel = this.nativeChannel(record);
-        const displayTitle = messageOnly(d.title);
-        const displayShorttitle = messageOnly(d.shortTitle);
+        const titleSrc = out.title ?? d.title;
+        const shortSrc = out.shortTitle !== undefined ? out.shortTitle : out.title !== undefined ? undefined : d.shortTitle;
+        const title = out.title !== undefined ? textOf(this.i18n, out.title) : record.title;
+        if (out.title !== undefined) {
+            record.title = title;
+            const h = this.handles.get(record.id);
+            if (h) h.title = title;
+        }
+        const displayTitle = messageOnly(titleSrc);
+        const displayShorttitle = messageOnly(shortSrc);
+        const paneHint = out.paneHint ?? d.paneHint;
+        const overlay = out.paneHint !== undefined ? out.paneHint === 'price' : d.overlay;
         return {
             id: record.id,
-            title: record.title,
-            ...(d.shortTitle ? { shorttitle: textOf(this.i18n, d.shortTitle) } : {}),
+            title,
+            ...(shortSrc !== undefined ? { shorttitle: textOf(this.i18n, shortSrc) } : {}),
             ...(displayTitle ? { displayTitle } : {}),
             ...(displayShorttitle ? { displayShorttitle } : {}),
-            overlay: d.overlay,
-            paneHint: d.paneHint,
+            overlay,
+            paneHint,
+            ...(out.ownScale ? { ownScale: true } : {}),
+            ...(out.percentBaseline !== undefined ? { percentBaseline: out.percentBaseline } : {}),
+            ...(out.priceAxisLabel ? { priceAxisLabel: true } : {}),
             native: { type, ...(channel !== type ? { channel } : {}) },
             ...(anchorTime != null ? { anchorTime } : {}),
             ...(d.legend === false ? { legend: false } : {}),
@@ -2795,12 +2894,18 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         for (const r of this.registry.all()) {
             const d = r.native?.descriptor;
             if (!d) continue;
-            r.title = textOf(this.i18n, d.title);
-            const handle = this.handles.get(r.id);
-            if (handle) handle.title = r.title;
+            // Preserve per-instance dynamic string titles (e.g. a compared symbol's ticker)
+            // — only re-translate titles backed by a translatable MessageDescriptor.
+            const titleMsg = r.model ? r.model.displayTitle : d.title;
+            if (titleMsg !== undefined) {
+                r.title = textOf(this.i18n, titleMsg);
+                const handle = this.handles.get(r.id);
+                if (handle) handle.title = r.title;
+                if (r.model) r.model.title = r.title;
+            }
             if (r.model) {
-                r.model.title = r.title;
-                if (d.shortTitle !== undefined) r.model.shorttitle = textOf(this.i18n, d.shortTitle);
+                const shortMsg = r.model.displayShorttitle;
+                if (shortMsg !== undefined) r.model.shorttitle = textOf(this.i18n, shortMsg);
             }
         }
     }
@@ -3075,17 +3180,14 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         }
 
         let paneId = record.model?.paneId ?? 'price';
-        const prevOwnScale = record.model?.ownScale === true;
+        const prevModel = record.model;
+        const prevOwnScale = prevModel?.ownScale === true;
         let rerouted = false;
-        if (record.loading && !record.paneLocked) {
-            // First COMPUTED model after the placeholder. The placeholder's pane came from
-            // the prepare-time overlay guess — if the real model routes differently, move
-            // off the placeholder pane before mounting. (A user-placed indicator is locked,
-            // so its pane is never re-derived here.)
+        if (!record.paneLocked && (record.loading || record.native)) {
+            // Re-derive pane routing when a placeholder resolves, or when a native indicator
+            // changes its emitted paneHint (e.g. compare switching between price pane and new pane).
             const routed = this.routePane(id, model, record.options ?? {});
             if (routed !== paneId) {
-                // A placeholder's pane is its own; after a code update the pane may also hold
-                // indicators merged into it since — those keep it.
                 if (paneId !== 'price' && !this.registry.all().some((r) => r.id !== id && r.model?.paneId === paneId)) {
                     this.renderer.removePane(paneId);
                     this.forgetPane(paneId); // keep core paneOrder in sync (was left stale → desynced list()/anchors/undo)
@@ -3098,6 +3200,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         }
         this.placeModel(model, id, paneId);
         if (record.paneLocked) model.ownScale = prevOwnScale; // carry the merge across the recompute
+        if (
+            prevModel &&
+            (model.title !== prevModel.title ||
+                model.shorttitle !== prevModel.shorttitle ||
+                (model.ownScale === true) !== prevOwnScale ||
+                model.percentBaseline !== prevModel.percentBaseline ||
+                model.priceAxisLabel !== prevModel.priceAxisLabel)
+        ) {
+            record.pendingStructural = true;
+        }
         record.model = model;
         if (record.pendingStructural) {
             // Idempotent-by-id remount: refresh visuals while keeping the legend + open
@@ -3386,15 +3498,30 @@ function modelToValuePatch(model: IndicatorModel): ValuePatch {
         linefills: model.linefills ?? [],
         tables: model.tables ?? [],
         trades: model.trades ?? [],
+        // ALWAYS stated, like the drawings: a re-run arrives as a NEW model object, and the
+        // renderer keeps what a patch omits, so leaving these out froze a Toolkit's fill and
+        // candle colors at its first run once older bars loaded and it ran again.
+        fills: model.fills,
+        backgrounds: model.backgrounds,
+        priceLines: model.priceLines,
+        barColors: model.barColors ?? [],
     };
 }
 
-/** The style-deciding facts in a symbol's info: null while there is no info (unknown), `{}`
- *  for info that states none (every style applies). */
+/** Display facts in a symbol's info: null while unknown, or `{}` for info with no display facts. */
 function symbolFactsOf(info: SymbolInfo | undefined): SymbolFacts | null {
     if (!info) return null;
     const facts: SymbolFacts = {};
+    const { mintick } = info;
+    if (typeof mintick === 'number' && Number.isFinite(mintick) && mintick > 0) facts.mintick = mintick;
     if (typeof info.ohlc === 'boolean') facts.ohlc = info.ohlc;
     if (typeof info.volume === 'boolean') facts.volume = info.volume;
+    const { pipsize } = info;
+    if (typeof pipsize === 'number' && Number.isFinite(pipsize) && pipsize > 0) facts.pipsize = pipsize;
+    else if (typeof info.type === 'string' && info.type.toLowerCase() === 'forex' && facts.mintick) {
+        // a pair quoted to whole units or one decimal has no standard pip: its moves count in ticks
+        const d = tickDecimals(facts.mintick);
+        if (d >= 2) facts.pipsize = d >= 4 ? 0.0001 : 0.01;
+    }
     return facts;
 }

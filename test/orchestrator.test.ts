@@ -113,12 +113,13 @@ class FakeRenderer implements IChartRenderer {
     fireRemove(id: string): void { this.removeCb?.(id); }
     onCrosshairMove(_cb: (e: CrosshairEvent) => void): Unsubscribe { return () => {}; }
     onClick(_cb: (e: ClickEvent) => void): Unsubscribe { return () => {}; }
-    getVisibleRange(): VisibleRange | null { return null; }
+    visibleRange: VisibleRange | null = null;
+    getVisibleRange(): VisibleRange | null { return this.visibleRange; }
     visibleRangeCalls: VisibleRange[] = [];
     setVisibleRange(r: VisibleRange): void { this.visibleRangeCalls.push(r); }
     onViewportChange(cb: (r: VisibleRange) => void): Unsubscribe { this.viewportCb = cb; return () => { this.viewportCb = null; }; }
     /** Test helper: simulate a pan/zoom viewport change. */
-    fireViewport(range: VisibleRange): void { this.viewportCb?.(range); }
+    fireViewport(range: VisibleRange): void { this.visibleRange = range; this.viewportCb?.(range); }
     // Native-layer data: capture each push by type (presence of setNativeData also gates auto-add).
     volumePushes: unknown[] = [];
     vpvrPushes: unknown[] = [];
@@ -349,11 +350,13 @@ class MockEngine implements ScriptingEngine {
 /** A test native indicator: records its lifecycle hook calls + emits one line series from the bars. */
 class TestNativeIndicator implements NativeIndicator {
     calls = { start: 0, onBars: 0, onViewport: 0, setInputs: 0, suspend: 0, resume: 0, stop: 0 };
+    events: Array<'start' | 'viewport'> = [];
+    viewports: VisibleRange[] = [];
     private ctx: NativeIndicatorContext | null = null;
     private suspended = false;
-    start(ctx: NativeIndicatorContext): void { this.calls.start += 1; this.ctx = ctx; this.emit(); }
+    start(ctx: NativeIndicatorContext): void { this.calls.start += 1; this.ctx = ctx; this.emit(); this.events.push('start'); }
     onBars(): void { this.calls.onBars += 1; this.emit(); }
-    onViewport(): void { this.calls.onViewport += 1; this.emit(); }
+    onViewport(range: VisibleRange): void { this.calls.onViewport += 1; this.events.push('viewport'); this.viewports.push(range); this.emit(); }
     setInputs(): void { this.calls.setInputs += 1; if (!this.suspended) this.emit(); }
     suspend(): void { this.calls.suspend += 1; this.suspended = true; }
     resume(): void { this.calls.resume += 1; this.suspended = false; this.emit(); }
@@ -596,6 +599,189 @@ describe('EngineOrchestrator', () => {
             expect(h1.language).toBeUndefined(); // no engine runs a native
         } finally {
             unregisterNativeIndicator('test-native');
+        }
+    });
+
+    it('gives a viewport-aware native the current range after start, then delivers later viewport changes once', async () => {
+        registerNativeIndicator(testNativeDescriptor);
+        try {
+            const renderer = new FakeRenderer();
+            const initial = { from: 1_700_000_036_000, to: 1_700_000_144_000 };
+            const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [], dataFeed: new MockDataFeed() });
+            await chart.ready();
+            renderer.fireViewport({ from: initial.from - 36_000, to: initial.to });
+            renderer.visibleRange = initial; // horizontal resize can update the range without another event
+            chart.addNativeIndicator('test-native');
+            await flush();
+
+            expect(lastNative.events).toEqual(['start', 'viewport']);
+            expect(lastNative.viewports).toEqual([initial]);
+
+            await new Promise((r) => setTimeout(r, 220));
+            expect(lastNative.viewports).toEqual([initial]); // the queued pre-resize range is stale
+
+            const later = { from: 1_700_000_072_000, to: 1_700_000_180_000 };
+            renderer.fireViewport(later);
+            await new Promise((r) => setTimeout(r, 220));
+            await flush();
+
+            expect(lastNative.events).toEqual(['start', 'viewport', 'viewport']);
+            expect(lastNative.viewports).toEqual([initial, later]);
+        } finally {
+            unregisterNativeIndicator('test-native');
+        }
+    });
+
+    it('does not repeat a pending viewport event after delivering that range on native start', async () => {
+        registerNativeIndicator(testNativeDescriptor);
+        try {
+            const renderer = new FakeRenderer();
+            const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [], dataFeed: new MockDataFeed() });
+            await chart.ready();
+            await flush();
+
+            const pending = { from: 1_700_000_036_000, to: 1_700_000_144_000 };
+            chart.on('viewport:changed', ({ from }) => {
+                if (from < pending.from) renderer.fireViewport(pending);
+            });
+            renderer.fireViewport({ from: pending.from - 36_000, to: pending.to });
+            chart.addNativeIndicator('test-native');
+            await flush();
+            expect(lastNative.events).toEqual(['start', 'viewport']);
+            expect(lastNative.viewports).toEqual([pending]);
+
+            await new Promise((r) => setTimeout(r, 220));
+            await flush();
+            expect(lastNative.events).toEqual(['start', 'viewport']);
+            expect(lastNative.viewports).toEqual([pending]);
+
+            const later = { from: 1_700_000_072_000, to: 1_700_000_180_000 };
+            renderer.fireViewport(later);
+            await new Promise((r) => setTimeout(r, 220));
+            await flush();
+            expect(lastNative.events).toEqual(['start', 'viewport', 'viewport']);
+            expect(lastNative.viewports).toEqual([pending, later]);
+        } finally {
+            unregisterNativeIndicator('test-native');
+        }
+    });
+
+    it('does not deliver an initial viewport after an added listener removes the native', async () => {
+        registerNativeIndicator(testNativeDescriptor);
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [], dataFeed: new MockDataFeed() });
+        try {
+            await chart.ready();
+            renderer.visibleRange = { from: 1_700_000_036_000, to: 1_700_000_144_000 };
+            const handle = chart.addNativeIndicator('test-native');
+            chart.on('indicator:added', ({ id }) => { if (id === handle.id) handle.remove(); });
+            await flush();
+            expect(lastNative.events).toEqual(['start']);
+            expect(chart.indicators()).toHaveLength(0);
+        } finally {
+            chart.destroy();
+            unregisterNativeIndicator('test-native');
+        }
+    });
+
+    it('delivers the initial viewport once when an added listener changes only history depth', async () => {
+        registerNativeIndicator(testNativeDescriptor);
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [], dataFeed: new MockDataFeed() });
+        try {
+            await chart.ready();
+            expect(renderer.bars).toHaveLength(50);
+            const initial = { from: renderer.bars[0]!.time, to: renderer.bars[10]!.time };
+            renderer.visibleRange = initial;
+            let depthChange: ReturnType<Vela['setMarket']> | undefined;
+            const handle = chart.addNativeIndicator('test-native');
+            chart.on('indicator:added', ({ id }) => {
+                if (id === handle.id) depthChange = chart.setMarket({ bars: 50 });
+            });
+            await flush();
+            expect(depthChange).toBeDefined();
+            await depthChange;
+            expect(lastNative.events).toEqual(['start', 'viewport']);
+            expect(lastNative.viewports).toEqual([initial]);
+        } finally {
+            chart.destroy();
+            unregisterNativeIndicator('test-native');
+        }
+    });
+
+    it('starts a replacement native when the first output enters replay', async () => {
+        const instances: TestNativeIndicator[] = [];
+        registerNativeIndicator({
+            ...testNativeDescriptor,
+            create: () => {
+                const instance = new TestNativeIndicator();
+                instances.push(instance);
+                return instance;
+            },
+        });
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [], dataFeed: new MockDataFeed() });
+        try {
+            await chart.ready();
+            const from = renderer.bars[10]!.time;
+            renderer.visibleRange = { from: renderer.bars[0]!.time, to: from };
+            chart.on('indicator:added', () => { void chart.replay.start({ from }); });
+            chart.addNativeIndicator('test-native');
+            await flush();
+
+            expect(chart.replay.state.active).toBe(true);
+            expect(instances.map((instance) => instance.events)).toEqual([['start'], ['start', 'viewport']]);
+        } finally {
+            chart.destroy();
+            unregisterNativeIndicator('test-native');
+        }
+    });
+
+    it('does not invent an initial native viewport or notify a native that is not viewport-aware', async () => {
+        let withoutRange: TestNativeIndicator | undefined;
+        let notViewportAware: TestNativeIndicator | undefined;
+        const staticDescriptor: NativeIndicatorDescriptor = {
+            type: 'test-native-static',
+            title: 'Static Native',
+            paneHint: 'price',
+            overlay: true,
+            inputsSchema: () => [],
+            defaultInputs: () => ({}),
+            create: () => (notViewportAware = new TestNativeIndicator()),
+        };
+        registerNativeIndicator({
+            ...testNativeDescriptor,
+            type: 'test-native-no-range',
+            create: () => (withoutRange = new TestNativeIndicator()),
+        });
+        registerNativeIndicator(staticDescriptor);
+        try {
+            const noRangeRenderer = new FakeRenderer();
+            const noRangeChart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer: noRangeRenderer, engines: [], dataFeed: new MockDataFeed() });
+            await noRangeChart.ready();
+            noRangeRenderer.fireViewport({ from: 100, to: 200 });
+            noRangeRenderer.visibleRange = null; // resize leaves only whitespace before the event runs
+            noRangeChart.addNativeIndicator('test-native-no-range');
+
+            const staticRenderer = new FakeRenderer();
+            staticRenderer.visibleRange = { from: 100, to: 200 };
+            const staticChart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer: staticRenderer, engines: [], dataFeed: new MockDataFeed() });
+            staticChart.addNativeIndicator('test-native-static');
+
+            await Promise.all([noRangeChart.ready(), staticChart.ready()]);
+            await flush();
+
+            expect(withoutRange?.events).toEqual(['start']);
+            expect(withoutRange?.viewports).toEqual([]);
+            await new Promise((r) => setTimeout(r, 220));
+            expect(withoutRange?.events).toEqual(['start']);
+            expect(notViewportAware?.events).toEqual(['start']);
+            noRangeChart.destroy();
+            staticChart.destroy();
+            expect(notViewportAware?.viewports).toEqual([]);
+        } finally {
+            unregisterNativeIndicator('test-native-no-range');
+            unregisterNativeIndicator('test-native-static');
         }
     });
 
@@ -1181,6 +1367,53 @@ describe('EngineOrchestrator', () => {
         expect(renderer.setBarsCalls).toEqual([{ n: 15, preserveView: false }]);
     });
 
+    it('a progressive first load that comes back short is not the start of history when older candles exist', async () => {
+        // The source answers a few candles short of the depth asked for while older history
+        // exists (a server can do this on some markets): the chart asks for the older
+        // candles, reaches the requested depth, and reports depth, not genesis.
+        const all = makeBars(300);
+        const ranges: BarRange[] = [];
+        const feed: MarketDataFeed = {
+            load: () => Promise.resolve([]),
+            subscribe: () => () => {},
+            loadProgressive: () => Promise.resolve(all.slice(-95)),
+            loadRange: (_cfg, range) => {
+                ranges.push(range);
+                const older = all.filter((b) => b.time <= (range.to ?? Infinity));
+                return Promise.resolve(range.limit != null ? older.slice(-range.limit) : older);
+            },
+        };
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { bars: 100 }, { renderer, engines: [new MockEngine()], dataFeed: feed });
+        const completes: { reason: string; barsLoaded: number }[] = [];
+        chart.on('history:complete', (e) => completes.push(e));
+        await chart.ready();
+        await chart.historyComplete();
+
+        expect(ranges).toHaveLength(1);
+        expect(renderer.bars.length).toBe(100);
+        expect(completes).toEqual([{ reason: 'depth', oldestTime: renderer.bars[0]!.time, barsLoaded: 100 }]);
+    });
+
+    it('a progressive first load that comes back short is the start of history when nothing older exists', async () => {
+        const all = makeBars(95);
+        const feed: MarketDataFeed = {
+            load: () => Promise.resolve([]),
+            subscribe: () => () => {},
+            loadProgressive: () => Promise.resolve(all),
+            loadRange: (_cfg, range) => Promise.resolve(all.filter((b) => b.time <= (range.to ?? Infinity)).slice(-(range.limit ?? 500))),
+        };
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { bars: 100 }, { renderer, engines: [new MockEngine()], dataFeed: feed });
+        const completes: { reason: string; barsLoaded: number }[] = [];
+        chart.on('history:complete', (e) => completes.push(e));
+        await chart.ready();
+        await chart.historyComplete();
+
+        expect(renderer.bars.length).toBe(95);
+        expect(completes).toEqual([{ reason: 'genesis', oldestTime: renderer.bars[0]!.time, barsLoaded: 95 }]);
+    });
+
     it('switching markets ABORTS the in-flight progressive stream — the source stops polling', async () => {
         // An abandoned stream left polling its budget out starves the browser's per-host
         // connection pool — and the NEXT symbol's very first fetch with it (measured on a
@@ -1743,6 +1976,93 @@ function realOverlayModel(id: string, overlay: boolean, title = 'My Overlay'): I
         fills: [], backgrounds: [], priceLines: [], inputs: [], inputValues: {},
     };
 }
+
+/** Holds every prepare until released: a server-side engine whose prepare is a network round trip. */
+class SlowPrepareEngine extends MockEngine {
+    private held: Array<() => void> = [];
+    executed: string[] = [];
+    override prepare(source: string, instanceId: string): Promise<PreparedScript> {
+        return new Promise((resolve, reject) => {
+            this.held.push(() => { super.prepare(source, instanceId).then(resolve, reject); });
+        });
+    }
+    override execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+        this.executed.push((req.prepared.token as { instanceId: string }).instanceId);
+        return super.execute(req, handlers);
+    }
+    /** Let every held prepare answer. */
+    release(): void {
+        const run = this.held;
+        this.held = [];
+        for (const answer of run) answer();
+    }
+}
+
+describe('EngineOrchestrator — an indicator removed while its script is being prepared', () => {
+    it('leaves nothing behind: no loading row, no pane, no run', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new SlowPrepareEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+
+        const ind = chart.addIndicator('//@version=5\nindicator("Server toolkit")\nplot(close)');
+        await chart.ready();
+        await flush();
+        expect(renderer.mountedModels).toHaveLength(0); // still preparing
+
+        ind.remove();
+        engine.release();
+        await flush();
+
+        expect(renderer.mountedModels.filter((m) => m.id === ind.id)).toHaveLength(0);
+        expect(renderer.statuses.filter((s) => s.id === ind.id)).toHaveLength(0);
+        expect(renderer.panes.filter((p) => p.id !== 'price')).toHaveLength(0);
+        expect(engine.executed).not.toContain(ind.id);
+        expect(chart.indicators()).toHaveLength(0);
+    });
+
+    it('lets the copy added in its place load as the only one', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new SlowPrepareEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+        const source = '//@version=5\nindicator("Server toolkit")\nplot(close)';
+
+        // A saved workspace applied twice before its script answered: the first copy comes
+        // off the chart and the same script goes back on.
+        const first = chart.addIndicator(source);
+        await chart.ready();
+        await flush();
+        first.remove();
+        const second = chart.addIndicator(source);
+        await flush();
+        engine.release();
+        await flush();
+
+        const rows = new Set(renderer.mountedModels.map((m) => m.id));
+        expect([...rows]).toEqual([second.id]);
+        expect(engine.executed).toEqual([second.id]);
+        expect(chart.indicators().map((h) => h.id)).toEqual([second.id]);
+    });
+
+    it('reports no error for a removed indicator whose prepare then fails', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new SlowPrepareEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+        const errors: string[] = [];
+        chart.on('indicator:error', (e) => errors.push(e.id));
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        const ind = chart.addIndicator('//@version=5\nindicator("Server toolkit")\nplot(close) // broken');
+        await chart.ready();
+        await flush();
+        ind.remove();
+        engine.release();
+        await flush();
+
+        expect(errors).toHaveLength(0);
+        expect(consoleError).not.toHaveBeenCalled();
+        consoleError.mockRestore();
+    });
+});
 
 describe('EngineOrchestrator — a no-output first model never finalizes routing', () => {
     it('keeps the prepared pane + loading state when the first run produced no output on a bar-less chart; the later real model lands normally', async () => {

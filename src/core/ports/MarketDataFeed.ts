@@ -43,6 +43,8 @@ export interface SymbolInfo {
         default?: string;
         /** When present, the EXHAUSTIVE list of timeframes served. */
         list?: readonly string[];
+        /** True when the source serves tick-based timeframes (`nT`) for this symbol. */
+        ticks?: boolean;
     };
     /**
      * `false` when the source has no volume data for this symbol: the chart then does not
@@ -59,20 +61,29 @@ export interface SymbolInfo {
      * bars. State it here: the chart never guesses it from the symbol's type or its bars.
      */
     ohlc?: boolean;
+    /**
+     * One pip, for a symbol quoted in pips: the measure tools then count a move in pips
+     * instead of ticks. Absent on a symbol whose `type` is `'forex'` ⇒ derived from
+     * `mintick`: 0.0001, or 0.01 for a pair quoted to two or three decimals; a pair quoted to
+     * fewer decimals gets none and counts in ticks.
+     */
+    pipsize?: number;
     [key: string]: unknown;
 }
 
 /**
- * The facts about the chart's symbol that decide which price styles can draw it: the
- * neutral subset of {@link SymbolInfo} the chart applies once the symbol's info lands
- * (`chart.symbolFacts()`) and hands to a chart type's `supports` predicate. Each key
- * mirrors the `SymbolInfo` field of the same name; an absent key means the usual.
+ * The subset of {@link SymbolInfo} that controls chart display once the symbol's info
+ * lands (`chart.symbolFacts()`) and that chart types can read in their `supports` predicate.
  */
 export interface SymbolFacts {
+    /** Smallest price increment, when the source provides it. */
+    mintick?: number;
     /** `false`: one value per bar — open, high and low carry no information. */
     ohlc?: boolean;
     /** `false`: the source has no volume for this symbol. */
     volume?: boolean;
+    /** One pip, for a symbol quoted in pips (see {@link SymbolInfo.pipsize}). */
+    pipsize?: number;
 }
 
 /**

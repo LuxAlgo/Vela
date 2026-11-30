@@ -66,7 +66,7 @@ chart.data.registerProvider('binance', new BinanceProvider());
 | `upColor` | string | the theme's up color (`#089981`, green, in the built-in themes) | Bullish candle color (native renderer). Set, it stays through theme switches. |
 | `downColor` | string | the theme's down color (`#f23645`, red, in the built-in themes) | Bearish candle color (native renderer). Set, it stays through theme switches. |
 | `priceStyle` | `'candles' \| 'bars' \| 'line' \| 'linemarkers' \| 'stepline' \| 'area' \| 'baseline' \| 'columns' \| 'heikinashi'`, or a registered chart-type id | `'candles'` | How the base price series is drawn (native renderer). See [Price styles](./renderer-features.md#appearance). A symbol whose source has one value per bar (`SymbolInfo.ohlc: false`) is drawn as a line with markers instead of candles, bars or Heikin Ashi; the chosen style stays and comes back on the next symbol. |
-| `drawings` | `boolean \| { toolbar?, tools?, groups? }` | **toolbar shown** | Interactive [drawing tools](./drawing-tools.md). `true`/omitted ⇒ toolbar visible; `false` ⇒ toolbar hidden (the `chart.drawings` API still works headlessly); object customizes it (see below). Capability-gated (native renderer only). |
+| `drawings` | `boolean \| { toolbar?, tools?, groups?, clearOnSymbolChange? }` | **toolbar shown** | Interactive [drawing tools](./drawing-tools.md). `true`/omitted ⇒ toolbar visible; `false` ⇒ toolbar hidden (the `chart.drawings` API still works headlessly); object customizes it (see below). Capability-gated (native renderer only). |
 | `settings` | `{ hidden?: string[] }` | **all visible** | Chart-settings dialog visibility policy: setting ids to hide — a whole tab, a group, or a single row (see below). |
 | `priceAxis` | `{ ticks?: (ctx) => PriceAxisTick[] \| null }` | built-in ticks | Your own price-axis ladder (native renderer): `ticks` returns each pane's ticks, and the axis labels and horizontal gridlines both follow them (see below). |
 | `freePan` | `boolean \| 'drag' \| 'alt' \| 'shift' \| 'mod' \| ((e) => boolean)` | `false` | Free panning (native renderer): dragging an auto-scaled pane unlocks manual scaling once the drag starts so one gesture pans time and price together (`true` / `'drag'` for plain left-drag, `'alt'` / `'shift'` / `'mod'` for modifier + left-drag, or a custom predicate). Seeds the `freePan` feature and `priceScale.freePan`. |
@@ -104,16 +104,20 @@ the bar while still driving drawings from code, or an object to customize which 
 | Field | Type | Effect |
 |---|---|---|
 | `toolbar` | boolean | Show/hide the bar (default `true`). |
-| `tools` | `DrawingTypeKey[]` | Allow-list of tools; each is bucketed into its own group. |
-| `groups` | `{ id, label, tools }[]` | Explicit, custom-labelled groups (unregistered/empty groups are dropped). |
+| `tools` | `DrawingTypeKey[]` | Allow-list of tools; each is bucketed into its own group. The key of a [custom tool](./drawing-tools.md#custom-tools) works here like a built-in one, and a custom tool the list leaves out stays off the toolbar. |
+| `groups` | `{ id, label, tools }[]` | Explicit, custom-labelled groups (a tool that is not registered is left out, and a group left empty is dropped). Custom tool keys work here too. |
+| `clearOnSymbolChange` | boolean | The drawings belong to the chart's symbol: switching to another symbol removes them all (default `false`: they stay). See [Drawings per symbol](./drawing-tools.md#drawings-per-symbol). |
 
 ```js
 // hide the bar but keep the programmatic API:
 new Vela('#chart', { data: bars, drawings: false });
 
-// only a few tools:
-new Vela('#chart', { data: bars, drawings: { tools: ['trendline', 'hline', 'box'] } });
+// only a few tools, one of them registered by your app:
+new Vela('#chart', { data: bars, drawings: { tools: ['trendline', 'hline', 'box', 'acme.spiral'] } });
 ```
+
+A key in `tools` or `groups` whose tool is not registered yet is left out, and joins the toolbar
+when the tool registers.
 
 See [Drawing tools](./drawing-tools.md) for the full catalogue and the `chart.drawings` API.
 
@@ -237,6 +241,8 @@ new VelaWorkspace('#chart', {
       'scales.price-scale.last-price-line',  //     Last price line
       'scales.price-scale.last-price-label', //     Last price label
       'scales.price-scale.countdown',        //     Countdown to bar close
+      'scales.price-scale.indicator-value-labels', //     Indicator value labels
+      'scales.price-scale.indicator-name-labels',  //     Indicator name labels
       'scales.price-scale.axis-labels',      //     Axis labels
       'scales.price-scale.border-color',     //     Scale border color
       'scales.crosshair',                    //   Crosshair group
