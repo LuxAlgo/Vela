@@ -1110,6 +1110,44 @@ describe('EngineOrchestrator', () => {
         }
     });
 
+    it('a streamed first load that failed gets the volume indicator with its history, like a load that worked', async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            // A provider that streams its history (`getBarsProgressive`); `failFirst` makes its first answer a 503.
+            const run = async (failFirst: boolean): Promise<{ bars: number; natives: string[] }> => {
+                const series = makeBars(50);
+                let streamed = 0;
+                const provider: DataProvider = {
+                    getBars: (_ticker, _tf, range) => Promise.resolve(series.slice(-(range.limit ?? series.length))),
+                    getBarsProgressive: (_ticker, _tf, range) => {
+                        streamed += 1;
+                        if (failFirst && streamed === 1) return Promise.reject(new Error('503 Service Unavailable'));
+                        return Promise.resolve(series.slice(-(range.limit ?? series.length)));
+                    },
+                    listSymbols: () => Promise.resolve([{ ticker: 'BTCUSDT' }]),
+                };
+                const feed = new MultiProviderFeed(new BarStore());
+                void feed.registerProvider('lux', provider);
+                const renderer = new FakeRenderer();
+                const chart = new Vela({} as unknown as HTMLElement, { symbol: 'LUX:BTCUSDT', bars: 50, live: true }, { renderer, engines: [], dataFeed: feed });
+                await chart.ready();
+                await vi.advanceTimersByTimeAsync(3_000); // the live poll delivers a bar
+                const natives = chart.inspect().indicators.map((s) => s.title);
+                const bars = renderer.bars.length;
+                chart.destroy();
+                return { bars, natives };
+            };
+            const worked = await run(false);
+            const failed = await run(true);
+            expect(worked.natives).toEqual(['Volume']);
+            expect(failed).toEqual(worked); // the same candles and the same volume indicator, once
+        } finally {
+            warn.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
     it('native indicator lifecycle: live tick + settings recompute; hide suspends, show resumes + re-mounts; remove stops it', async () => {
         registerNativeIndicator(testNativeDescriptor);
         try {
