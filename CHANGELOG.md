@@ -56,6 +56,7 @@ All notable changes to Vela, newest first.
 
 ### Changed
 
+- **Timeframe shortcuts follow what the active symbol can serve.** The timeframe menu already dimmed the choices a symbol's source can't serve. The favorite chips in the top bar now leave those choices out as well and keep them saved, so they come back on a symbol that serves them. Typing a timeframe the symbol can't serve keeps the quick-entry dialog open with a note, so you can pick another one. That check covers timeframes outside the configured presets too.
 - **Drawings of a tool the page does not have are kept.** A saved document can hold a
   drawing whose tool is not registered on the page that loads it: the plugin that defines
   it loads later, or is not installed there. Such a drawing used to be dropped on load, and
