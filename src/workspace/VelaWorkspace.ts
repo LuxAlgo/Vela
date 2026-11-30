@@ -737,7 +737,8 @@ export class VelaWorkspace {
             i18n: this.localeState,
             onApply: (tf) => this.setActiveTimeframe(tf),
             onOpenChange: (open) => this.trackDialog(open),
-        }, this.validateTimeframeSelection);
+            isAvailable: this.validateTimeframeSelection,
+        });
 
         // ── topbar (shared) — reflects the active cell; the layout dropdown reads the registry live ──
         this.topbar = new Topbar(this.root, {
@@ -760,6 +761,9 @@ export class VelaWorkspace {
             priceStyle: 'candles',
             onTimeframe: (tf) => this.setActiveTimeframe(tf),
             onTimeframeFavorite: (tf, on) => this.setTimeframeFavorite(tf, on),
+            onTimeframeChip: async (tf) => {
+                if (await this.validateTimeframeSelection(tf)) this.setActiveTimeframe(tf);
+            },
             onPriceStyle: (style) => this.active.setPriceStyle(style),
             // Single-chart mode: no layout block at all — the topbar renders no layout
             // button and no sync switches (see TopbarOptions.layout).
@@ -782,8 +786,6 @@ export class VelaWorkspace {
                 glyph: () => layoutGlyph(this.def),
             },
             getContext: () => this.context(),
-        }, async (tf) => {
-            if (await this.validateTimeframeSelection(tf)) this.setActiveTimeframe(tf);
         });
 
         // ── main row: the shared drawing toolbar + the grid + the docked side panels ──

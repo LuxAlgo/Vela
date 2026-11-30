@@ -188,6 +188,9 @@ export interface TopbarOptions {
     /** A dropdown star was toggled. Omitted, the dropdown carries no stars and the
      *  chips never render — the host owns (and persists) the favorite set. */
     onTimeframeFavorite?: (tf: string, on: boolean) => void;
+    /** A quick-switch chip was clicked. Omitted, a chip calls {@link onTimeframe} as a menu
+     *  row does; a host that checks the choice against the active symbol first takes it here. */
+    onTimeframeChip?: (tf: string) => void;
     onPriceStyle: (style: string) => void;
     /** Optional workspace LAYOUT dropdown (rendered after the style dropdown when
      *  given) — the grid-canvas picker composing uniform grids, with the workspace
@@ -318,7 +321,7 @@ export class Topbar {
         return textOf(this.i18n, m, values);
     }
 
-    constructor(host: HTMLElement, opts: TopbarOptions, private readonly onFavoriteTimeframe?: TopbarOptions['onTimeframe']) {
+    constructor(host: HTMLElement, opts: TopbarOptions) {
         this.opts = opts;
         this.host = host;
         this.timeframe = opts.timeframe;
@@ -595,7 +598,7 @@ export class Topbar {
                 b.setAttribute('aria-current', 'true');
             } else {
                 b.setAttribute('aria-label', this.t(TEXT.switchTimeframe, { timeframe: label }));
-                b.addEventListener('click', () => (this.onFavoriteTimeframe ?? this.opts.onTimeframe)(tf));
+                b.addEventListener('click', () => (this.opts.onTimeframeChip ?? this.opts.onTimeframe)(tf));
             }
             this.tfChipsHost.appendChild(b);
         }
