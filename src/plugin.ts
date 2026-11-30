@@ -290,6 +290,12 @@ export {
     type SeriesAdapterContext,
 } from './data/series-adapters';
 export { timeframeToMs, parseTickTimeframe, isTickTimeframe, isVariableDurationTimeframe } from './data/timeframe';
+// THE PAGE'S CLOCK: the time the countdown to bar close and the bottom-bar clock read — the
+// host's server time when the page gave a source, else the device clock with what live
+// candles prove about it. A plugin reads `clockCorrection.now()` where it means the market's
+// current time (which bar is forming, whether a session is open), and ticks a time display
+// on a `SecondClock`. Giving the clock its server time source is the host's call.
+export { clockCorrection, ClockCorrection, SecondClock, type WallClock, type ServerTimeSource } from './core/util/wall-clock';
 export { isSameBar, isNewerBar } from './core/model/ohlcv';
 // A provider's PERMANENT refusal of a series (a timeframe finer than the series' own): throw
 // it from `getBars`; engines detect it on a rejected `fetchSeries` with the guard, which reads
