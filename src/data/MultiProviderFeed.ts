@@ -8,6 +8,7 @@ import { ProviderRegistry, parseSymbol, type Resolved } from './ProviderRegistry
 import { CachingDataFeed } from './CachingDataFeed';
 import { BarStore, sharedBarStore } from './BarStore';
 import { matchSeriesAdapter, type SeriesAdapter, type SeriesAdapterContext } from './series-adapters';
+import { isVariableDurationTimeframe } from './timeframe';
 import { DataUnavailableError, dataUnavailableMessage, isDataUnavailableError } from '../core/data-unavailable';
 
 
@@ -267,12 +268,42 @@ const POLL_FETCH_TIMEOUT_MS = 10_000;
  */
 async function safeBars(provider: DataProvider, ticker: string, tf: string, range: BarRange): Promise<OHLCV[]> {
     try {
-        return await provider.getBars(ticker, tf, range);
+        return orderBars(await provider.getBars(ticker, tf, range), tf);
     } catch (e) {
         if (isDataUnavailableError(e)) throw refusalOf(e, ticker, tf);
         console.warn(`[vela] data fetch failed for ${ticker} ${tf} — ${e instanceof Error ? e.message : String(e)}`);
         return [];
     }
+}
+
+/**
+ * A source's bars as the chart needs them: ascending by open-time, one bar per open-time
+ * (the later one wins). The cache, the engines and live merging all read the newest bar
+ * as the LAST one, so this holds the `getBars` contract at the boundary instead of
+ * trusting every source with it. Variable-duration series (tick bars) keep distinct bars
+ * that open in the same millisecond and collapse only a repeated `(time, seq)`. An
+ * already-ordered answer — the normal case — is returned as is after one linear check.
+ */
+function orderBars(bars: OHLCV[], tf: string): OHLCV[] {
+    const sameMsAllowed = isVariableDurationTimeframe(tf);
+    let ordered = true;
+    for (let i = 1; i < bars.length && ordered; i += 1) ordered = isAfter(bars[i]!, bars[i - 1]!, sameMsAllowed);
+    if (ordered) return bars;
+    const sorted = [...bars].sort((a, b) => a.time - b.time || (a.seq ?? 0) - (b.seq ?? 0));
+    const out: OHLCV[] = [];
+    for (const bar of sorted) {
+        const last = out[out.length - 1];
+        if (last && !isAfter(bar, last, sameMsAllowed)) out[out.length - 1] = bar;
+        else out.push(bar);
+    }
+    return out;
+}
+
+/** Whether `bar` may follow `prev` in an ordered series. */
+function isAfter(bar: OHLCV, prev: OHLCV, sameMsAllowed: boolean): boolean {
+    if (bar.time !== prev.time) return bar.time > prev.time;
+    if (!sameMsAllowed) return false;
+    return bar.seq === undefined || prev.seq === undefined || bar.seq > prev.seq;
 }
 
 /**
@@ -288,7 +319,7 @@ function refusalOf(e: DataUnavailableError, ticker: string, tf: string): DataUna
 
 async function safeAdapterBars(adapter: SeriesAdapter, ctx: SeriesAdapterContext, range: BarRange): Promise<OHLCV[]> {
     try {
-        return await adapter.getBars(ctx, range);
+        return orderBars(await adapter.getBars(ctx, range), ctx.timeframe);
     } catch (e) {
         if (isDataUnavailableError(e)) throw refusalOf(e, ctx.ticker, ctx.timeframe);
         console.warn(`[vela] series adapter "${adapter.id}" fetch failed for ${ctx.ticker} ${ctx.timeframe} — ${e instanceof Error ? e.message : String(e)}`);
@@ -339,7 +370,14 @@ class RegistryFetchFeed implements MarketDataFeed {
         if (matchSeriesAdapter(tf, provider, name ?? '')) return null;
         if (!provider.getBarsProgressive) return null; // incapable — the caller keeps its own paths
         try {
-            return await provider.getBarsProgressive(ticker, tf, { limit: cfg.bars ?? 500, session: cfg.session }, onBatch, opts);
+            const bars = await provider.getBarsProgressive(
+                ticker,
+                tf,
+                { limit: cfg.bars ?? 500, session: cfg.session },
+                (batch) => onBatch(orderBars(batch, tf)),
+                opts,
+            );
+            return orderBars(bars, tf);
         } catch (e) {
             // Same fault posture as `safeBars`: a throwing provider empties the chart,
             // never rejects the load — batches already painted stay painted. A permanent
@@ -370,10 +408,10 @@ class RegistryFetchFeed implements MarketDataFeed {
         if (adapter) {
             const ctx = this.adapterContext(name ?? '', provider, ticker, tf, cfg.session);
             if (adapter.subscribe) return adapter.subscribe(ctx, onBar);
-            return this.poll(() => adapter.getBars(ctx, { limit: 2, session: cfg.session }), onBar);
+            return this.poll(async () => orderBars(await adapter.getBars(ctx, { limit: 2, session: cfg.session }), tf), onBar);
         }
         if (provider.subscribe) return provider.subscribe(ticker, tf, onBar, cfg.session ? { session: cfg.session } : undefined);
-        return this.poll(() => provider.getBars(ticker, tf, { limit: 2, session: cfg.session }), onBar);
+        return this.poll(async () => orderBars(await provider.getBars(ticker, tf, { limit: 2, session: cfg.session }), tf), onBar);
     }
 
     private poll(fetchLatest: () => Promise<OHLCV[]>, onBar: (bar: OHLCV) => void): Unsubscribe {
