@@ -67,7 +67,7 @@ function fakeElement() {
     };
 }
 
-function touchHarness() {
+function touchHarness(ownerDocument?: ReturnType<typeof fakeElement>) {
     const cs = new CoordinateSystem();
     cs.setSize(800, 200, 1); // data area 800×200; price axis right of x=800, time axis below y=200
     cs.setBars([1000, 2000, 3000, 4000, 5000]);
@@ -93,7 +93,7 @@ function touchHarness() {
     } satisfies InputControllerDeps;
     const ctl = new InputController(deps);
     ctl.axisDrag = true; // axis strips classify as 'price'/'time' regions
-    const el = fakeElement();
+    const el = Object.assign(fakeElement(), ownerDocument ? { ownerDocument } : {});
     ctl.attach(el as unknown as HTMLElement);
     const tap = (x: number, y: number, t: number): void => {
         const base = { button: 0, pointerId: 1, pointerType: 'touch', clientX: x, clientY: y };
@@ -260,5 +260,89 @@ describe('touch crosshair', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+/** The viewport the last `apply` call asked for. */
+function lastApplied(deps: { apply: { mock: { calls: unknown[][] } } }): unknown {
+    const calls = deps.apply.mock.calls;
+    return calls[calls.length - 1]?.[0];
+}
+
+// ── stale contacts: a lifted finger the browser never reported (lost pointerup) ──
+
+describe('touch contacts the browser lost track of', () => {
+    it('a finger landing with the id of a contact whose lift was never reported starts a fresh pan, never a one-finger pinch', () => {
+        const { deps, el } = touchHarness();
+        const base = { button: 0, pointerId: 1, pointerType: 'touch' };
+        el.fire('pointerdown', { ...base, clientX: 400, clientY: 100, timeStamp: 0 });
+        // No pointerup: the platform dropped the lift. The next touch reuses the same id.
+        expect(() => el.fire('pointerdown', { ...base, clientX: 300, clientY: 120, timeStamp: 1000 })).not.toThrow();
+        deps.apply.mockClear();
+        el.fire('pointermove', { ...base, clientX: 350, clientY: 120, timeStamp: 1020 });
+        // A plain pan: the spacing is untouched and the view follows the finger.
+        const panned = lastApplied(deps) as { barSpacing: number; rightOffset: number };
+        expect(panned.barSpacing).toBe(50);
+        expect(panned.rightOffset).toBeLessThan(2);
+    });
+
+    it('a new first finger drops contacts whose lift was never reported, so the chart keeps answering touch', () => {
+        const { deps, el } = touchHarness();
+        el.fire('pointerdown', { button: 0, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 400, clientY: 100, timeStamp: 0 });
+        // Lost lift for pointer 1. A brand-new first finger (primary) lands with another id.
+        el.fire('pointerdown', { button: 0, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 300, clientY: 120, timeStamp: 1000 });
+        deps.apply.mockClear();
+        el.fire('pointermove', { button: 0, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 360, clientY: 120, timeStamp: 1020 });
+        const panned = lastApplied(deps) as { barSpacing: number; rightOffset: number };
+        expect(panned.barSpacing).toBe(50); // a pan, not a pinch against the ghost contact
+        el.fire('pointerup', { button: 0, pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 360, clientY: 120, timeStamp: 1040 });
+        // The next tap on the plot still lands as a click.
+        el.fire('pointerdown', { button: 0, pointerId: 8, pointerType: 'touch', isPrimary: true, clientX: 200, clientY: 80, timeStamp: 3000 });
+        el.fire('pointerup', { button: 0, pointerId: 8, pointerType: 'touch', isPrimary: true, clientX: 200, clientY: 80, timeStamp: 3040 });
+        expect(deps.onClick).toHaveBeenCalledWith(200, 80);
+    });
+
+    it('a second finger still pinches while the first is down', () => {
+        const { deps, el } = touchHarness();
+        el.fire('pointerdown', { button: 0, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 300, clientY: 100, timeStamp: 0 });
+        el.fire('pointerdown', { button: 0, pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 500, clientY: 100, timeStamp: 10 });
+        deps.apply.mockClear();
+        el.fire('pointermove', { button: 0, pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 700, clientY: 100, timeStamp: 30 });
+        const zoomed = lastApplied(deps) as { barSpacing: number };
+        expect(zoomed.barSpacing).toBeCloseTo(100); // fingers spread 2× ⇒ spacing doubles
+    });
+
+    it('losing pointer capture without a lift ends that finger, so the next touch is not ignored', () => {
+        const { deps, el } = touchHarness();
+        el.fire('pointerdown', { button: 0, pointerId: 1, pointerType: 'touch', clientX: 400, clientY: 100, timeStamp: 0 });
+        el.fire('lostpointercapture', { pointerId: 1, pointerType: 'touch', target: el });
+        el.fire('pointerdown', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 80, timeStamp: 1000 });
+        el.fire('pointerup', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 80, timeStamp: 1040 });
+        expect(deps.onClick).toHaveBeenCalledWith(200, 80);
+    });
+
+    it('a capture handed from a child to the chart itself does not end the finger', () => {
+        const { deps, el } = touchHarness();
+        el.fire('pointerdown', { button: 0, pointerId: 1, pointerType: 'touch', clientX: 300, clientY: 100, timeStamp: 0 });
+        el.fire('lostpointercapture', { pointerId: 1, pointerType: 'touch', target: {} }); // bubbled up from a child
+        el.fire('pointerdown', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 500, clientY: 100, timeStamp: 10 });
+        deps.apply.mockClear();
+        el.fire('pointermove', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 700, clientY: 100, timeStamp: 30 });
+        const zoomed = lastApplied(deps) as { barSpacing: number };
+        expect(zoomed.barSpacing).toBeCloseTo(100); // still a two-finger pinch
+    });
+
+    it('hiding the page drops every finger, so touch works when the page comes back', () => {
+        const doc = fakeElement();
+        const { deps, el } = touchHarness(doc);
+        el.fire('pointerdown', { button: 0, pointerId: 1, pointerType: 'touch', clientX: 400, clientY: 100, timeStamp: 0 });
+        el.fire('pointerdown', { button: 0, pointerId: 2, pointerType: 'touch', clientX: 500, clientY: 100, timeStamp: 10 });
+        (doc as unknown as { visibilityState: string }).visibilityState = 'hidden';
+        doc.fire('visibilitychange', {});
+        (doc as unknown as { visibilityState: string }).visibilityState = 'visible';
+        doc.fire('visibilitychange', {});
+        el.fire('pointerdown', { button: 0, pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 80, timeStamp: 5000 });
+        el.fire('pointerup', { button: 0, pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 80, timeStamp: 5040 });
+        expect(deps.onClick).toHaveBeenCalledWith(200, 80);
     });
 });

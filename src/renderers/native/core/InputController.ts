@@ -284,6 +284,7 @@ export class InputController {
         el.addEventListener('pointerup', this.onUp);
         el.addEventListener('pointerleave', this.onLeave);
         el.addEventListener('pointercancel', this.onCancel);
+        el.addEventListener('lostpointercapture', this.onLostCapture);
         el.addEventListener('dblclick', this.onDblClick);
         el.addEventListener('wheel', this.onWheel, { passive: false });
         // Middle-press companions: autoscroll starts on mousedown and Linux paste on
@@ -305,6 +306,8 @@ export class InputController {
         // means crosshair): swallow the synthesized event at the window capture phase,
         // BEFORE any host/plugin contextmenu listener, while a touch gesture is live.
         win?.addEventListener('contextmenu', this.onTouchContextMenu, true);
+        // A hidden page gets no pointerup for the fingers that were down when it hid.
+        el.ownerDocument?.addEventListener?.('visibilitychange', this.onVisibility);
     }
 
     detach(): void {
@@ -314,11 +317,13 @@ export class InputController {
         win?.removeEventListener('keydown', this.onModifier);
         win?.removeEventListener('keyup', this.onModifier);
         win?.removeEventListener('contextmenu', this.onTouchContextMenu, true);
+        el.ownerDocument?.removeEventListener?.('visibilitychange', this.onVisibility);
         el.removeEventListener('pointerdown', this.onDown);
         el.removeEventListener('pointermove', this.onMove);
         el.removeEventListener('pointerup', this.onUp);
         el.removeEventListener('pointerleave', this.onLeave);
         el.removeEventListener('pointercancel', this.onCancel);
+        el.removeEventListener('lostpointercapture', this.onLostCapture);
         el.removeEventListener('dblclick', this.onDblClick);
         el.removeEventListener('wheel', this.onWheel);
         el.removeEventListener('mousedown', this.onMiddleGuard);
@@ -408,6 +413,10 @@ export class InputController {
             e.preventDefault();
         }
         if (e.pointerType === 'touch') {
+            // A press for a contact still held, or a new first finger while any is held, means
+            // the platform never reported those lifts (Android WebViews drop them): those
+            // contacts are gone, and a pinch against them would zoom with one finger.
+            if (this.touches.has(e.pointerId) || (e.isPrimary === true && this.touches.size > 0)) this.dropTouches(e);
             // A second finger during a pan (or long-press crosshair) escalates to a
             // pinch; during a claimed drawing/axis gesture — and beyond two contacts —
             // extra fingers are ignored so they can't corrupt the gesture in flight.
@@ -503,6 +512,7 @@ export class InputController {
 
     /** Two fingers down: freeze the view and re-base the gesture as an anchored pinch. */
     private beginPinch(e: PointerEvent): void {
+        if (this.touches.size < 2) return; // a pinch needs two live contacts
         this.cancelLongPress();
         if (this.region === 'crosshair') this.deps.onPointerMove(null, null); // inspection ends; the pinch owns the gesture
         const coords = this.deps.getCoords();
@@ -726,11 +736,38 @@ export class InputController {
         if (e.pointerType === 'touch') this.touches.delete(e.pointerId);
         this.cancelLongPress();
         if (!this.dragging) return;
+        this.abandonGesture(e, e.pointerType === 'touch');
+    };
+
+    /** Drop the gesture in flight where it is: no click, no fling, no stuck `dragging`. */
+    private abandonGesture(e: PointerEvent, touch: boolean): void {
         if (this.region === 'drawing' && !Number.isNaN(this.cursorX)) this.deps.drawingsPointerUp?.(this.cursorX, this.cursorY, this.snapMode(e));
         // A cancelled separator drag keeps the sizes it reached, so it still reports them.
         if (this.region === 'separator') this.deps.endPaneResize?.();
-        if (this.region === 'crosshair' || e.pointerType === 'touch') this.deps.onPointerMove(null, null);
+        if (this.region === 'crosshair' || touch) this.deps.onPointerMove(null, null);
         this.endGesture(e);
+    }
+
+    /** Forget every touch contact and end the touch gesture they drove. */
+    private dropTouches(e: PointerEvent): void {
+        this.touches.clear();
+        this.cancelLongPress();
+        if (this.dragging) this.abandonGesture(e, true);
+    }
+
+    /** The chart lost a finger's capture without its lift (another element took it, or the
+     *  platform dropped the contact): its pointerup will never reach the chart. A capture
+     *  handed from a child to the chart bubbles here too, with the child as its target. */
+    private readonly onLostCapture = (e: PointerEvent): void => {
+        if (e.pointerType !== 'touch' || e.target !== this.el || !this.touches.has(e.pointerId)) return;
+        this.onCancel(e);
+    };
+
+    private readonly onVisibility = (): void => {
+        const doc = this.el?.ownerDocument;
+        if (!doc || doc.visibilityState !== 'hidden' || this.touches.size === 0) return;
+        const pointerId = this.touches.keys().next().value!;
+        this.dropTouches({ pointerId, pointerType: 'touch', ctrlKey: false, metaKey: false } as PointerEvent);
     };
 
     private readonly onLeave = (): void => {
