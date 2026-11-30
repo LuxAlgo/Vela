@@ -51,7 +51,7 @@ Every bar you return — from `getBars` or a live `onBar` — follows the same n
 
 ### Failures: transient or permanent
 
-A `getBars` that throws an ordinary error is read as a **transient** failure: the feed logs a warning and treats the call as an empty answer, and the live poll keeps trying. Retry network blips inside the provider before giving up.
+A `getBars` that throws an ordinary error is read as a **transient** failure: the feed logs a warning and treats the call as an empty answer, and the live poll keeps trying. Retry network blips inside the provider before giving up. The live poll gives up a call that has not settled after 10 seconds and moves on to the next one; whatever that call returns later is ignored.
 
 Some series are **never** served at some timeframes: a monthly economic series has no hourly bars, however often the chart asks. Say so with a `DataUnavailableError` instead of returning an empty list:
 

@@ -519,6 +519,88 @@ describe('MultiProviderFeed — unregister, secondary series, symbolInfo, resili
     });
 });
 
+describe('MultiProviderFeed — live poll fallback with a request that never settles', () => {
+    /** A provider without `subscribe` whose `getBars` answers are handed out one call at a time. */
+    function scriptedProvider(answers: Array<() => Promise<OHLCV[]>>) {
+        let calls = 0;
+        const provider: DataProvider = {
+            getBars() {
+                const answer = answers[Math.min(calls, answers.length - 1)];
+                calls += 1;
+                if (!answer) throw new Error('no scripted answer');
+                return answer();
+            },
+        };
+        return { provider, count: () => calls };
+    }
+    const never = (): Promise<OHLCV[]> => new Promise<OHLCV[]>(() => {});
+    const bar = (time: number, close: number): OHLCV => ({ time, open: close, high: close, low: close, close, volume: 1 });
+
+    it('keeps polling after one fetch hangs', async () => {
+        vi.useFakeTimers();
+        try {
+            const feed = new MultiProviderFeed(new BarStore());
+            const fresh = bar(1_700_000_000_000, 101);
+            const src = scriptedProvider([never, () => Promise.resolve([fresh])]);
+            await feed.registerProvider('hang', src.provider);
+            const got: OHLCV[] = [];
+            const off = feed.subscribe({ symbol: 'hang:AAA', timeframe: '60' }, (b) => got.push(b));
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(src.count()).toBeGreaterThan(1);
+            expect(got).toContainEqual(fresh);
+            off();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('drops the answer of a fetch that settles after it was given up', async () => {
+        vi.useFakeTimers();
+        try {
+            const feed = new MultiProviderFeed(new BarStore());
+            let settleLate: (bars: OHLCV[]) => void = () => {};
+            const late = (): Promise<OHLCV[]> =>
+                new Promise<OHLCV[]>((resolve) => {
+                    settleLate = resolve;
+                });
+            const stale = bar(1_700_000_000_000, 1);
+            const fresh = bar(1_700_000_000_000, 101);
+            const src = scriptedProvider([late, () => Promise.resolve([fresh])]);
+            await feed.registerProvider('hang', src.provider);
+            const got: OHLCV[] = [];
+            const off = feed.subscribe({ symbol: 'hang:AAA', timeframe: '60' }, (b) => got.push(b));
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(got).toContainEqual(fresh);
+            const before = got.length;
+            settleLate([stale]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(got).not.toContainEqual(stale);
+            expect(got.slice(before)).toEqual([]);
+            off();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('leaves no timer behind when unsubscribed while a fetch hangs', async () => {
+        vi.useFakeTimers();
+        try {
+            const feed = new MultiProviderFeed(new BarStore());
+            const src = scriptedProvider([never]);
+            await feed.registerProvider('hang', src.provider);
+            const off = feed.subscribe({ symbol: 'hang:AAA', timeframe: '60' }, () => {});
+            await vi.advanceTimersByTimeAsync(3_000); // the first poll is now in flight
+            expect(src.count()).toBe(1);
+            off();
+            expect(vi.getTimerCount()).toBe(0);
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(src.count()).toBe(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe('ProviderRegistry — dotted provider prefixes', () => {
     it('routes a dotted-qualifier prefix (regional venue) and keeps the market suffix on the ticker', async () => {
         const feed = new MultiProviderFeed(new BarStore());

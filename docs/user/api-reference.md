@@ -306,7 +306,7 @@ chart is never left half-changed.
 | `setExternalCrosshair(time, price?)` | Show (or clear, with `null`) a **ghost crosshair** at a data-space position driven from OUTSIDE this chart — the multi-chart crosshair-sync seam ([the workspace](./workspace.md) drives it from the linked cells' pointers). A ghost never re-emits `onCrosshairMove` (one-way by contract — no echo loops). A [`crosshairOverride`](./renderer-features.md) applies to the ghost too — its line style and its `shadeRight` veil, which covers every bar in view when the ghost lies left of the window. Silent no-op on a renderer without the optional port seam; feature-detect with `supportsExternalCrosshair`. |
 | `set('dialogHost', el)` | Where the renderer mounts its MODAL dialogs (chart settings, indicator settings). Multi-chart shells pass their root element so dialogs center over the whole grid instead of clipping inside one cell — the workspace does this automatically for every cell. Runtime-only; never part of the config template. |
 | `supportsExternalCrosshair` (getter) | Whether the active renderer implements the optional `setExternalCrosshair` seam (the native renderer does). |
-| `setWallClock(clock)` | Drive the renderer's time-of-day chrome (the price-axis countdown to bar close) from the host's own second pulse — a `WallClock` (`SecondClock` is the exported second-aligned implementation) — so it ticks in step with a host clock display instead of on a separate timer that can read a different second. `null` hands the pulse back to the renderer. [The workspace](./workspace.md) does this for every cell with its bottom-bar clock. The countdown reads `clockCorrection.now()` (exported): this device's clock plus the lag live candles prove it runs behind, since a candle that arrives before the clock reaches its open time shows the clock is slow. A host clock display reads the same to stay in step. Silent no-op on a renderer without time-of-day chrome. |
+| `setWallClock(clock)` | Drive the renderer's time-of-day chrome (the price-axis countdown to bar close) from the host's own second pulse — a `WallClock` (`SecondClock` is the exported second-aligned implementation) — so it ticks in step with a host clock display instead of on a separate timer that can read a different second. `null` hands the pulse back to the renderer. [The workspace](./workspace.md) does this for every cell with its bottom-bar clock. The countdown reads `clockCorrection.now()`, [the page's clock](#the-clock--clockcorrection): your server's time once you give it a source, else this device's clock moved forward by what live candles prove. A host clock display reads the same to stay in step. Silent no-op on a renderer without time-of-day chrome. |
 | `focus()` | Move keyboard focus back onto the chart's interactive surface — call after a host control (e.g. a shared toolbar button) stole focus, so chart/drawing shortcuts keep working. Silent no-op on a renderer without a focusable surface. |
 
 Feature-detect, read, and change how the chart is drawn at runtime — with no indicator re-run:
@@ -466,7 +466,7 @@ can't paint drawings — `chart.drawings.supported` reports this), while the **m
 | `showToolbar(visible?)` | yes | Show/hide the on-chart toolbar. |
 | `setToolbar(option)` | yes | Reconfigure the toolbar groups/tools live. |
 | `setToolShortcuts(map)` | yes | Show per-tool shortcut hints in the toolbar flyouts — `{ trendline: 'Alt+T', … }`. Values are pre-formatted display strings: the host owns the keymap and the platform formatting. The widget/workspace push their own bindings automatically. |
-| `add(type, init?)` | yes | Create a drawing from code; returns the `Drawing` (or `null` if unsupported). |
+| `add(type, init?)` | yes | Create a drawing from code; returns the `Drawing`, or `null` when the renderer is unsupported or `type` is not a registered tool. `type` is a built-in key or the key of a [custom tool](./drawing-tools.md#custom-tools). |
 | `remove(id)` · `removeMany(ids)` | no | Delete drawings (one undo step for `removeMany`). A locked drawing is deleted too: the lock only protects it from the user's gestures. |
 | `clear()` | no | Delete every drawing, locked ones included, as one undo step. |
 | `setClearOnSymbolChange(on)` · `getClearOnSymbolChange()` | no | Whether the drawings belong to the chart's symbol: on, a switch to another symbol removes them all as it starts, with the undo history and without a `drawing:*` event (a timeframe or session change keeps them). Off by default; the `drawings` option's `clearOnSymbolChange` sets it at construction. See [Drawings per symbol](./drawing-tools.md#drawings-per-symbol). |
@@ -480,15 +480,26 @@ can't paint drawings — `chart.drawings.supported` reports this), while the **m
 | `copyToClipboard(ids)` · `paste()` | yes | In-memory, per-chart clipboard. |
 | `all()` | no | Every drawing as plain JSON, in paint order. |
 | `groups()` / `setGroups(groups)` | no | Read / replace the drawings' groups (the object tree's bundles): `{ id, name, ids, pane? }`, one group per drawing at most. They persist in `toJSON()` (`groups`, absent when there is none) and come back with `fromJSON`. `setGroups` leaves out members that are not drawings on the chart and raises `drawing:groups` when the groups changed; it is not an undo step. |
-| `toJSON()` / `fromJSON(doc)` | no | Snapshot / restore a versioned `DrawingsDocument` (untrusted-safe). `fromJSON` replaces every drawing, keeps their ids, clears the undo history and raises `drawing:replaced` in place of a `drawing:created` / `edited` / `removed` per drawing; a missing or invalid document restores an empty chart. |
+| `valueAt(id, time)` | no | A drawing's price at a time (epoch ms): a line's level there, a curve's value. This is what an alert on a drawing compares the price with. `null` where the drawing has no value (past the ends of a segment), for an unknown id, and for a tool that reports none. The trend line, ray, extended line, horizontal line and horizontal ray report theirs, and so does a custom tool that defines `valueAt`. Without renderer support the answer comes from the model alone: a line reads straight in time and price, and a tool that computes from the chart's bars has no value. |
+| `readout(id)` | no | The values a drawing reports, the ones the data window lists for it: rows of `{ label, value, key?, color? }`. `label` is a string or a message; `chart.i18n.t(label)` gives its text. `[]` for an unknown id and for a tool that reports none. |
+| `at(x, y)` | no | The drawing under a plot pixel and the named part of it there: `{ id, part }`, with `part` `null` over the drawing's plain body. `null` when no drawing is there, and always `null` without renderer support. |
+| `hovered()` | no | The drawing the pointer is over right now, as `{ id, part }`, or `null`. Follow changes on `drawing:hover`. Always `null` without renderer support. |
+| `addSnapSource(source)` | no | Give the magnet more to snap to. While a drawing is placed or reshaped, `source({ paneId, time, price })` is asked for targets near the pointer and returns a list of points (`{ time, price }`), price levels (`{ price }`) or times (`{ time }`). A target takes the point only from within a few pixels, in weak and strong mode alike; with the magnet off nothing snaps. Returns the function that removes the source. Without renderer support the source is kept and never asked. |
+| `toJSON()` / `fromJSON(doc)` | no | Snapshot / restore a versioned `DrawingsDocument` (untrusted-safe). `fromJSON` replaces every drawing, keeps their ids, clears the undo history and raises `drawing:replaced` in place of a `drawing:created` / `edited` / `removed` per drawing; a missing or invalid document restores an empty chart. A drawing whose type is not registered on the page is kept as a placeholder and saved back unchanged by `toJSON` (see [Custom tools](./drawing-tools.md#custom-tools)). |
 | `getConfig()` / `applyConfig(doc)` | no | Aliases of `toJSON` / `fromJSON`, mirroring `chart.renderer`. |
-| `toolDefaults()` · `setToolDefaults(map)` · `resetToolDefaults(type?)` | no | Each tool's remembered settings, by type: the style, text styling and per-type settings (fib levels, position sizing…) its next drawing starts from. Plain JSON — save `toolDefaults()` and hand it back to `setToolDefaults` on the next load (malformed entries and unknown types are dropped). Changes land on `drawing:defaults`. The workspace and widget keep them in their state document for you. |
-| `toolTemplates()` · `setToolTemplates(map)` | no | Each tool's saved styles, by type (`{ trendline: [{ name, settings }] }`): named sets of the same settings `toolDefaults()` holds, offered in the settings panel's style menu. Plain JSON, restored leniently like `setToolDefaults`. Changes land on `drawing:templates`; the workspace and widget keep them with the tool settings. |
+| `toolDefaults()` · `setToolDefaults(map)` · `resetToolDefaults(type?)` | no | Each tool's remembered settings, by type: the style, text styling and per-type settings (fib levels, position sizing…) its next drawing starts from. Plain JSON — save `toolDefaults()` and hand it back to `setToolDefaults` on the next load (malformed entries are dropped; the entry of a type that is not registered is kept, for when it is). Changes land on `drawing:defaults`. The workspace and widget keep them in their state document for you. |
+| `toolTemplates()` · `setToolTemplates(map)` | no | Each tool's saved styles, by type (`{ trendline: [{ name, settings }] }`): named sets of the same settings `toolDefaults()` holds, offered in the settings panel's style menu. Plain JSON, restored leniently like `setToolDefaults`: malformed entries are dropped, and the styles of a type that is not registered are kept. Changes land on `drawing:templates`; the workspace and widget keep them with the tool settings. |
 
 Drawing lifecycle is also surfaced as chart events (`drawing:created` / `drawing:edited` /
 `drawing:removed` / `drawing:selected` / `drawing:settings` — `drawing:selected` carries the
 primary `id` plus `ids`, every member of a multi-selection), and the tool/mode state as
 `drawing:tool` / `drawing:snap` / `drawing:stay` / `drawing:mode` — the seam an external toolbar mirrors.
+`drawing:hover` (`{ id, part }`) fires when the pointer moves onto a drawing, onto another
+part of it, or off the drawings (`id` is then `null`), and `drawing:click`
+(`{ id, part, time, price }`) on a press and release on a drawing without a drag. `part` names
+the part of a tool that has named parts, and is `null` over a plain body.
+`drawing:types` fires when a drawing tool was registered, replaced or unregistered, once the
+toolbar and the placed drawings have followed.
 An undo or a redo raises `drawing:history` (`{ action: 'undo' | 'redo' }`) and none of the
 created / edited / removed events, so a host that stores the drawings saves on it too.
 `drawing:replaced` (`{ cause: 'load' | 'symbol' }`) fires when the drawings change as a whole:
@@ -660,6 +671,65 @@ chart.on('replay:tick', ({ index, count }) => showProgress(index / count));
 
 The price-axis countdown to bar close reads the real clock, so it stays hidden while replaying —
 every bar on screen closed long ago.
+
+---
+
+## The clock — `clockCorrection`
+
+The countdown to bar close and the workspace's bottom-bar clock read one clock for the whole
+page: `clockCorrection`, exported from `@luxalgo/vela` and from `@luxalgo/vela/plugin`. Candles
+open on the exchange's clock, so a device clock that runs off shows a countdown that is off by
+as much. A clock 22 seconds fast ends every countdown 22 seconds before the candle closes and
+hides it until the next candle arrives.
+
+Without any setup, the clock is the device's, moved forward by what live candles prove. A
+candle can't arrive before it opens, so one that arrives while the clock still reads before
+its open time shows the clock is slow by at least that gap. Candles can't show a clock that
+runs fast. For that, give the clock your server's time:
+
+```ts
+import { clockCorrection } from '@luxalgo/vela';
+
+clockCorrection.setServerTimeSource(async () => {
+    const response = await fetch('/api/time', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error(`The server time is unavailable (${response.status}).`);
+    return (await response.json()).now; // the server's Date.now(): epoch milliseconds
+});
+```
+
+| Member | Description |
+|---|---|
+| `now()` | The corrected time, in epoch milliseconds. Read it in place of `Date.now()` wherever you show or compute the market's current time, so your display agrees with the countdown. |
+| `offsetMs` (getter) | The corrected time minus the device's: positive when the device clock runs slow, negative when it runs fast, `0` when nothing is known. |
+| `setServerTimeSource(source)` | Read the time from your server. `source` is a function that resolves with the server's time in epoch milliseconds and rejects when it can't. `null` goes back to the device clock. The returned promise settles when the source has answered the first ask. Don't make the page wait on it: it stays pending for as long as your source's own promise does. |
+| `observeServerTime(serverMs, roundTripMs)` | Hand over one answer yourself, for a page that already receives the server's time (in a socket's greeting, say). Call it the moment the answer arrives, with how long the exchange took. Returns `false` for an answer that can't be trusted. |
+| `reset()` | Forget everything learned. The next read asks the source again. |
+
+How the clock uses a source:
+
+- **When it asks.** Right away, then 30 minutes after each answer, and again when the device
+  clock is set or the machine wakes from sleep. No timer drives this: an ask that is due goes
+  out the next time something reads the clock, so a page that shows no time asks nothing.
+- **What an ask is.** Up to three requests. An answer gives the server's time to within half
+  its round trip, so the clock keeps the most precise answer and stops asking once a round
+  trip takes under 100 ms. A less precise answer replaces the one in use only when the two
+  can't both be right, which means the device clock has moved.
+- **When an ask fails.** A source that rejects, takes more than 5 seconds, or resolves with
+  something other than a time in milliseconds ends the ask. The next one goes out 5 seconds
+  later, then after 10, 20 and 40 seconds, then once a minute. Meanwhile the last answer
+  stays in use; before a first answer, the device clock stands in.
+- **A cached answer is a stale time.** Read the time from the server on every request: send
+  `Cache-Control: no-store` from the endpoint and pass `cache: 'no-store'` to `fetch`. A
+  cached response arrives at once, so it looks like the most precise answer there is. Live
+  candles catch the worst of it: when a candle that is forming on the device's clock opens
+  more than two minutes after the time the server gave, the clock drops that answer and logs
+  a warning.
+- **When the device clock changes.** The clock forgets what it learned, reads the device
+  clock, and asks again.
+
+Your server's clock stands in for the exchange's, so keep it synchronized. The clock moves
+only the countdown, the bottom-bar clock and what you read from `now()`. Candle times, prices,
+drawings and the market open or closed badge don't depend on it.
 
 ---
 

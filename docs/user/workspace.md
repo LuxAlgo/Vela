@@ -613,7 +613,8 @@ they work from the very first keystroke, before any click.
   row it covers, and a pick made in the panel selects the same drawings on the chart.
 - **Data window** — the other docked panel: the date and time of the bar under the crosshair,
   its OHLCV tinted with the bar's direction, then one section per indicator showing each plot's
-  value in its own color. It follows the crosshair and falls back to the latest bar when the
+  value in its own color, and one per drawing that reports values (a
+  [custom drawing tool](./drawing-tools.md#custom-tools) can). It follows the crosshair and falls back to the latest bar when the
   pointer leaves the chart. The two panels share the dock, so opening one closes the other.
 - **The dock** — the column both panels live in, and the one plugins extend
   ([`registerSidePanel`](../contributing/plugin-sdk.md#side-panels--registersidepanel)): every
@@ -632,7 +633,10 @@ they work from the very first keystroke, before any click.
   in UTC — and in a multi-chart grid every cell reads its own market's clock. The bar's
   clock and offset show the active cell's zone. The chart settings' Time zone row (Symbol
   tab) is the same picker, Exchange included; picking a fixed zone anywhere switches the
-  whole workspace back to that zone.
+  whole workspace back to that zone. The clock reads the same time as the price axis's
+  countdown: your server's time once the page passes a source to
+  `clockCorrection.setServerTimeSource`, so a computer clock that runs fast or slow moves
+  neither (see [The clock](./api-reference.md#the-clock--clockcorrection)).
 - **Context menus** — right-click the chart body for reset view, removing all drawings or all
   indicators, and the settings dialog; the price axis for that pane's own scale (autoscale,
   scale price chart only on the main price scale, invert, regular/percent/indexed/logarithmic, and the label and level toggles); the time axis
