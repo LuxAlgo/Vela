@@ -23,7 +23,7 @@ new Vela('#chart', { data: myBars, timeframe: '1h' });
 
 ## How does live mode work?
 
-Set `live: true`. On top of the loaded history, the chart subscribes to ticks: the forming (last) candle updates in place, and a new bar is appended when the interval rolls over. Indicators recompute as bars change, and you can observe ticks with `chart.on('bar', …)`. The forming bar is never cached as closed history. Live updates come from a data provider: bars you pass as `data` have no source of ticks, so they stay exactly as given even with `live: true`. To stream real updates onto your own bars, register a [data provider](./data-providers.md) that implements `subscribe`.
+Set `live: true`. On top of the loaded history, the chart subscribes to ticks: the forming (last) candle updates in place, and a new bar is appended when the interval rolls over. A candle whose final values the source confirms after the next one opened is replaced with them. Indicators recompute as bars change, and you can observe ticks with `chart.on('bar', …)`. The forming bar is never cached as closed history. Live updates come from a data provider: bars you pass as `data` have no source of ticks, so they stay exactly as given even with `live: true`. To stream real updates onto your own bars, register a [data provider](./data-providers.md) that implements `subscribe`.
 
 ## How do I turn off caching?
 
@@ -81,6 +81,11 @@ Pick the route by who owns the shape:
   polygon, `'text'` for a label, and `'position'` for a risk/reward box with entry, stop and
   target. Lock one with `chart.drawings.lock(id)` to keep it from being edited. See
   [driving drawings from code](./drawing-tools.md#driving-drawings-from-code).
+- **A shape of your own that the user places and edits** — register a drawing tool with
+  `defineDrawing` from `@luxalgo/vela/plugin`. You describe the tool as a list of shapes (lines,
+  paths, filled areas, text, markers, axis tags), and it joins the toolbar with its own
+  placement, handles, settings, undo and saving. See
+  [custom tools](./drawing-tools.md#custom-tools).
 - **Shapes your script computes** — an indicator script draws boxes, polylines, labels, lines
   and fills through its engine (Pine Script's `box.new`, `polyline.new`, `label.new`, …), and
   they follow the indicator through recomputes, replays and pane moves.

@@ -230,6 +230,25 @@ describe('DrawingController (disabled / LwC)', () => {
     });
 });
 
+describe('DrawingController — loading a document', () => {
+    it('skips drawings with a non-finite anchor and keeps the rest', () => {
+        const { port, ctrl } = setup();
+        ctrl.fromJSON({
+            version: 1,
+            drawings: [
+                { ...HLINE_DOC, id: 'dw-1' },
+                { ...HLINE_DOC, id: 'dw-2', anchors: [{ time: NaN, price: 25000 }] },
+                { ...HLINE_DOC, id: 'dw-3', anchors: [{ time: 1000, price: Infinity }] },
+                { ...HLINE_DOC, id: 'dw-4', anchors: [{ time: -Infinity, price: 25000 }] },
+                { ...HLINE_DOC, id: 'dw-5' },
+            ],
+        });
+        expect(ctrl.all().map((d) => d.id)).toEqual(['dw-1', 'dw-5']);
+        expect(port.synced.map((d) => d.id)).toEqual(['dw-1', 'dw-5']);
+        expect(ctrl.toJSON().drawings.map((d) => d.id)).toEqual(['dw-1', 'dw-5']);
+    });
+});
+
 describe('DrawingsControl facade (warn-and-no-op)', () => {
     it('warns on interactive methods when unsupported, still round-trips JSON', () => {
         const { ctrl } = setup(false);
