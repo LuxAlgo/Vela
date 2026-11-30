@@ -1242,6 +1242,60 @@ describe('EngineOrchestrator', () => {
         }
     });
 
+    it('a source that streams bars and serves no history is asked eight more times, then left alone', async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const { feed, limits } = flakyProvider((range) => range.limit !== 2); // the history never comes; live bars do
+            const renderer = new FakeRenderer();
+            const chart = new Vela({} as unknown as HTMLElement, { symbol: 'LUX:BTCUSDT', bars: 50, live: true, volume: false }, { renderer, engines: [], dataFeed: feed });
+            await chart.ready();
+            const historyAsks = (): number => limits.filter((l) => l === 50).length - 1; // past the load itself
+
+            await vi.advanceTimersByTimeAsync(6 * 60_000); // the attempts span about five minutes
+            expect(historyAsks()).toBe(8);
+
+            const polls = limits.filter((l) => l === 2).length;
+            await vi.advanceTimersByTimeAsync(60 * 60_000); // an hour on: not once a minute forever
+            expect(historyAsks()).toBe(8);
+            expect(limits.filter((l) => l === 2).length).toBeGreaterThan(polls); // the live poll goes on
+            chart.destroy();
+        } finally {
+            warn.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
+    it('a history that arrives after an empty load is reported to the host as a load', async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const { feed } = flakyProvider((_range, call) => call === 1); // only the first request fails
+            const renderer = new FakeRenderer();
+            const chart = new Vela({} as unknown as HTMLElement, { symbol: 'LUX:BTCUSDT', bars: 50, live: true, volume: false }, { renderer, engines: [], dataFeed: feed });
+            const told: string[] = [];
+            chart.on('load:start', () => told.push('load:start'));
+            chart.on('load:end', (e) => told.push(`load:end ${e.bars}`));
+            chart.on('history:complete', (e) => told.push(`history:complete ${e.reason} ${e.barsLoaded}`));
+            await chart.ready();
+            // What the failed load said: no bars, and a complete history of none.
+            expect(told).toEqual(['history:complete depth 0', 'load:end 0']);
+
+            told.length = 0;
+            await vi.advanceTimersByTimeAsync(3_000); // the live poll delivers a bar; the history is fetched again
+            expect(renderer.bars).toHaveLength(50);
+            expect(told).toEqual(['load:start', 'load:end 50', 'history:complete depth 50']);
+
+            told.length = 0;
+            await vi.advanceTimersByTimeAsync(60_000); // once only
+            expect(told).toEqual([]);
+            chart.destroy();
+        } finally {
+            warn.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
     it('native indicator lifecycle: live tick + settings recompute; hide suspends, show resumes + re-mounts; remove stops it', async () => {
         registerNativeIndicator(testNativeDescriptor);
         try {

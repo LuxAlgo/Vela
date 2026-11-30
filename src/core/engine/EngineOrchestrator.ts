@@ -116,6 +116,12 @@ const HEAL_COOLDOWN_MS = 5_000;
  */
 const REFILL_MIN_MS = 5_000;
 const REFILL_MAX_MS = 60_000;
+/**
+ * How many times an empty history is asked for again before the chart takes the answer for
+ * what it is: a source that streams live bars and serves no history. About five minutes of
+ * attempts, which outlasts a brief outage without asking such a source once a minute forever.
+ */
+const REFILL_MAX_ATTEMPTS = 8;
 
 /** Floor between two intrabar updates of a replayed bar (~one frame) — at a faster pace,
  *  ticks are folded into one update rather than painted faster than the screen refreshes. */
@@ -189,6 +195,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private refillBuffer: OHLCV[] = [];
     private lastRefillAt = 0;
     private refillDelayMs = REFILL_MIN_MS;
+    private refillAttempts = 0;
     /** The `visibilitychange` catch-up listener (removed on destroy). */
     private onVisible: (() => void) | null = null;
     // ── bar replay: `rawBars` holds the history up to the cursor, the rest waits here ──
@@ -717,6 +724,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.refillBuffer = [];
         this.lastRefillAt = 0;
         this.refillDelayMs = REFILL_MIN_MS;
+        this.refillAttempts = 0;
     }
 
     /** Re-arm per-load history tracking: resolve the PREVIOUS load's promise (awaiters must
@@ -2016,27 +2024,39 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * Fetch the history again after a load that came back empty while live bars arrive. On
      * success the history replaces the bars streamed so far (those received meanwhile are
      * re-applied on top) and every consumer re-runs over it, as after a load. An answer that
-     * is still empty leaves the live bars in place and doubles the wait before the next try.
+     * is still empty leaves the live bars in place and doubles the wait before the next try;
+     * after {@link REFILL_MAX_ATTEMPTS} of them the source is taken to have no history.
      */
     private async refillHistory(): Promise<void> {
         const gen = this.generation;
         this.refilling = true;
         this.lastRefillAt = Date.now();
+        this.refillAttempts += 1;
         try {
-            const bars = await this.feed.load(this.config.market);
+            let bars: OHLCV[] = [];
+            try {
+                bars = await this.feed.load(this.config.market);
+            } catch (e) {
+                if (isDataUnavailableError(e)) return this.marketUnavailable(gen, e);
+                // Any other failure is one more empty answer.
+            }
             // A switch, destroy, replay or refusal meanwhile owns the chart now.
             if (this.generation !== gen || !this.refilling || this.replayQueue) return;
             if (bars.length === 0) {
-                this.refillDelayMs = Math.min(this.refillDelayMs * 2, REFILL_MAX_MS);
+                if (this.refillAttempts >= REFILL_MAX_ATTEMPTS) this.historyMissing = false;
+                else this.refillDelayMs = Math.min(this.refillDelayMs * 2, REFILL_MAX_MS);
                 return;
             }
             this.historyMissing = false;
             const streamed = this.refillBuffer;
+            // The host was told this load ended with no bars and a complete, empty history.
+            // The same market loads again here, so it is told again: a `load:start` /
+            // `load:end` pair around the new series, then a second `history:complete`.
+            this.beginLoad(false);
             this.setBarSeries(bars);
             for (const b of streamed) this.applyBar(b, false);
             this.restartBarConsumers({ blank: false });
-        } catch (e) {
-            if (isDataUnavailableError(e)) this.marketUnavailable(gen, e);
+            this.events.emit('history:complete', { reason: 'depth', oldestTime: this.rawBars[0]?.time ?? 0, barsLoaded: this.rawBars.length });
         } finally {
             if (this.generation === gen) {
                 this.refilling = false;
