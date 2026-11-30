@@ -522,7 +522,8 @@ is: a [custom tool](#custom-tools) registered after the restore still comes back
 
 - **Save / restore.** `chart.drawings.toJSON()` returns a versioned `DrawingsDocument`; pass it
   back to `chart.drawings.fromJSON(doc)` to restore. The restore path is lenient with untrusted
-  input — malformed entries are dropped, never thrown. A drawing whose type is not registered on
+  input — malformed entries are dropped, never thrown. A drawing with a point whose time or price
+  is not a finite number (`NaN`, `Infinity`) counts as malformed. A drawing whose type is not registered on
   the page is **kept**, as a [placeholder](#custom-tools) that saves back unchanged, so a
   document survives a page that lacks one of its tools. Drawings are **not** auto-persisted;
   storing the document is up to your app.

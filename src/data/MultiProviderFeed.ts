@@ -252,6 +252,11 @@ function symKey(resolved: Resolved): string {
 
 /** How long a symbol-metadata answer stays fresh (see {@link MultiProviderFeed.fetchSymbolInfo}). */
 const SYMBOL_INFO_TTL_MS = 10 * 60_000;
+/**
+ * How long one live-poll fetch may take before that round is given up. A request that
+ * never settles (a half-open connection, a stalled upstream) must not stop the poll.
+ */
+const POLL_FETCH_TIMEOUT_MS = 10_000;
 
 /**
  * Call a provider's getBars defensively: a throwing provider yields an empty result + a
@@ -412,12 +417,23 @@ class RegistryFetchFeed implements MarketDataFeed {
     private poll(fetchLatest: () => Promise<OHLCV[]>, onBar: (bar: OHLCV) => void): Unsubscribe {
         let stopped = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
+        let fetchTimer: ReturnType<typeof setTimeout> | null = null;
         const poll = async (): Promise<void> => {
             if (stopped) return;
             try {
                 // Last two bars: the (possibly just-closed) previous bar and the forming
-                // one. onBar dedupes by time/seq, so the older one is harmless.
-                const bars = await fetchLatest();
+                // one. onBar dedupes by time/seq, so the older one is harmless. A fetch
+                // that outlives the limit counts as a transient failure; whatever it
+                // settles with later is dropped, as the race has already settled.
+                const bars = await Promise.race([
+                    fetchLatest(),
+                    new Promise<never>((_, reject) => {
+                        fetchTimer = setTimeout(() => reject(new Error('live poll fetch timed out')), POLL_FETCH_TIMEOUT_MS);
+                    }),
+                ]).finally(() => {
+                    if (fetchTimer) clearTimeout(fetchTimer);
+                    fetchTimer = null;
+                });
                 // Re-check AFTER the await: an unsubscribe during the fetch (a market
                 // switch) must not push the OLD market's bars into the new series — on the
                 // same timeframe the forming bar shares its open time, so a stale bar would
@@ -439,6 +455,7 @@ class RegistryFetchFeed implements MarketDataFeed {
         return () => {
             stopped = true;
             if (timer) clearTimeout(timer);
+            if (fetchTimer) clearTimeout(fetchTimer);
         };
     }
 }
