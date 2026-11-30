@@ -81,6 +81,7 @@ All notable changes to Vela, newest first.
 
 ### Fixed
 
+- **Live updates no longer stop for good when one poll hangs.** On a data source without `subscribe`, the chart polls `getBars` for the latest bars every few seconds, and the next poll waited for the previous one to settle. A request that never settled, such as one on a half-open connection, stopped the chart's live updates until you changed the symbol or the timeframe. A poll that takes longer than 10 seconds is now given up and the next one runs as usual; if the slow request answers later, its bars are dropped.
 - **A drawing with a point that is not a finite number is skipped on restore.** `chart.drawings.fromJSON()` already dropped malformed drawings; it now also drops one whose point has a `NaN` or infinite time or price. Such a drawing could never be drawn, yet it stayed in the object tree and the undo history, and `toJSON()` handed it back to be saved again. The other drawings in the document load as before.
 - **Anchored VWAP panning.** Drag inside the shaded band to pan the chart and keep the anchor in
   place. Use the VWAP line, a visible band stroke, or the anchor handle to move the drawing.
