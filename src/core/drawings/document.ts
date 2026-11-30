@@ -28,7 +28,9 @@ export function clonePlain<T>(value: T): T {
     return sc ? sc(value) : (JSON.parse(JSON.stringify(value)) as T);
 }
 
-/** Whether a raw value is a structurally valid serialized drawing (defensive). */
+/** Whether a raw value is a structurally valid serialized drawing (defensive). Anchors must
+ *  be finite: a NaN or infinite time or price cannot be placed on the chart, so a drawing
+ *  holding one would never render yet stay in the store and be saved back. */
 export function isValidSerialized(v: unknown): v is SerializedDrawing {
     if (!v || typeof v !== 'object') return false;
     const d = v as Partial<SerializedDrawing>;
@@ -37,7 +39,7 @@ export function isValidSerialized(v: unknown): v is SerializedDrawing {
         typeof d.type === 'string' &&
         typeof d.paneId === 'string' &&
         Array.isArray(d.anchors) &&
-        d.anchors.every((p) => p && typeof p.time === 'number' && typeof p.price === 'number') &&
+        d.anchors.every((p) => p && Number.isFinite(p.time) && Number.isFinite(p.price)) &&
         !!d.style &&
         typeof d.style === 'object'
     );
