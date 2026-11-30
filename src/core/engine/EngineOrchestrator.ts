@@ -193,6 +193,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private lastRefillAt = 0;
     private refillDelayMs = REFILL_MIN_MS;
     private refillAttempts = 0;
+    /** The layers that start on the chart's first candles have started (see {@link activateBarLayers}).
+     *  A streamed first load that ends with no candle never starts them. */
+    private barLayersActive = false;
     /** The `visibilitychange` catch-up listener (removed on destroy). */
     private onVisible: (() => void) | null = null;
     // ── bar replay: `rawBars` holds the history up to the cursor, the rest waits here ──
@@ -1031,6 +1034,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * cycle — waiting for the deep chunk (as the end of init() used to) only delayed them.
      */
     private activateBarLayers(): void {
+        this.barLayersActive = true;
         // Auto-add the built-in volume indicator (default on).
         this.maybeAutoAddVolume();
         // The initial price style may already carry a data requirement (a chart constructed
@@ -2036,6 +2040,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.beginLoad(false);
             this.setBarSeries(bars);
             for (const b of streamed) this.applyBar(b, false);
+            // These are the chart's first candles when the load that failed was a streamed one.
+            if (!this.barLayersActive) this.activateBarLayers();
             this.restartBarConsumers({ blank: false });
             this.events.emit('history:complete', { reason: 'depth', oldestTime: this.rawBars[0]?.time ?? 0, barsLoaded: this.rawBars.length });
         } finally {
