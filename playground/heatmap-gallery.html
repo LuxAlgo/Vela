@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Vela — heatmap gallery</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                background: #131722;
+                color: #d1d4dc;
+                font-family: -apple-system, system-ui, sans-serif;
+            }
+            body.light {
+                background: #ffffff;
+            }
+            #chart {
+                position: absolute;
+                inset: 0;
+            }
+            body.index #chart {
+                position: static;
+                padding: 32px 40px;
+            }
+            a {
+                color: #7aa2ff;
+                line-height: 2;
+                text-decoration: none;
+            }
+            a:hover {
+                text-decoration: underline;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="chart"></div>
+        <script type="module" src="./heatmap-gallery.ts"></script>
+    </body>
+</html>

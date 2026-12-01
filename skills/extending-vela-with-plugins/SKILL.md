@@ -1,6 +1,6 @@
 ---
 name: extending-vela-with-plugins
-description: Extends Vela charts through the public plugin SDK (@luxalgo/vela/plugin) - topbar buttons and right-click menu rows (registerWidgetAction), overlays and per-chart behavior (registerWidgetAttachment), docked side panels (registerSidePanel), custom chart types, renderer layers, native indicators, custom drawing tools (defineDrawing), legend actions, drawing actions, saved state and shell defaults. Use when adding a feature, button, menu entry, panel, overlay, chart style or drawing tool to a Vela chart or VelaWorkspace, or packaging such features as a plugin, instead of forking Vela or reaching into its DOM.
+description: Extends Vela charts through the public plugin SDK (@luxalgo/vela/plugin) - topbar buttons and right-click menu rows (registerWidgetAction), overlays and per-chart behavior (registerWidgetAttachment), docked side panels (registerSidePanel), custom chart types, renderer layers, native indicators, heatmaps (defineHeatmap), custom drawing tools (defineDrawing), legend actions, drawing actions, saved state and shell defaults. Use when adding a feature, button, menu entry, panel, overlay, chart style or drawing tool to a Vela chart or VelaWorkspace, or packaging such features as a plugin, instead of forking Vela or reaching into its DOM.
 license: Apache-2.0
 ---
 
@@ -21,6 +21,7 @@ and Vela projects them into its chrome; it never edits Vela's DOM.
 | A new chart style (in the style menu) | `registerChartType` (`supports(facts)` greys it on a symbol it cannot draw) |
 | Drawing on the chart canvas | `registerRendererLayer` |
 | A computed study without a script | `registerNativeIndicator` |
+| A heatmap: values over time and price as colored cells (an order book, liquidation levels) | `defineHeatmap` (`source(ctx)` fills `ctx.grid`; `view.scale` maps values to colors; add it with `chart.addNativeIndicator(type)`) |
 | Buttons or badges on legend rows | `registerLegendAction`, `registerLegendCallout` |
 | A drawing tool the user places from the drawing toolbar | `defineDrawing` (`shapes(ctx)` returns what to paint; the `using-vela-drawing-tools` skill has a full example) |
 | A button on a selected drawing's toolbar and settings dialog, or a row in its menus | `registerDrawingAction` (`when(drawing)`, `run(ctx, drawing)`; list `'menu'` in `surfaces` for a row in the toolbar's overflow menu and in the right-click menu over a drawing) |
@@ -116,8 +117,9 @@ registerSidePanel({
 ## Further reading
 
 - `node_modules/@luxalgo/vela/docs/contributing/plugin-sdk.md`: every hook with its full
-  descriptor, drawing tools (`defineDrawing`), the right-click menu ranks, layout regions, the
-  sidebar and keyboard bindings.
+  descriptor, heatmaps (`defineHeatmap`: the data grid, the color scale, the look), drawing
+  tools (`defineDrawing`), the right-click menu ranks, layout regions, the sidebar and
+  keyboard bindings.
 - `node_modules/@luxalgo/vela/docs/user/workspace.md`: composing the topbar and the sidebar
   from the host.
 - The `using-vela-ui-components` skill (shipped with `@luxalgo/vela-ui`) for the components a
