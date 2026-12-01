@@ -52,6 +52,7 @@ To find a component, its props, parts and an example, search
 | A panel or tile of figures, a chart with its title | `card` (`inset` for tiles inside a card; `onSelect` makes it clickable) |
 | Rows of a list (a watchlist, alerts, results) | `item`, stacked by `createItemGroup` |
 | A form | `input`, `input-group`, `text-area`, `number-input`, `select`, `checkbox`, `switch`, `slider`, `date-picker`, `color-picker` |
+| A chat with a model | `ai-conversation`, `ai-message`, `ai-response`, `ai-prompt-input`, `ai-model-selector`, `ai-reasoning`, `ai-tool`, `ai-sources` and the rest of the `ai-*` components: read `node_modules/@luxalgo/vela-ui/docs/ai-components.md` first |
 | Data | `data-table`, `sort-button` (sorts a list that is not a table), `month-grid` (a figure per day), `sparkline`, `line-chart`, `bar-chart`, `scatter-chart`, `donut`, `treemap` (weighted tiles tinted by a value, in groups that can zoom), `empty` |
 
 ## Rules that prevent the common bugs
