@@ -816,7 +816,8 @@ export class DrawingSettingsPopup {
                 actions,
                 align: 'start',
                 focusFirst: e.detail === 0,
-                onApplied: () => this.rebuildInPlace(bar, at),
+                onApplied: (restoreFocus) => this.rebuildInPlace(bar, at, restoreFocus),
+                onSavedChange: () => this.panel.sync(),
                 onClose: () => {
                     if (this.menuPop === pop) {
                         this.menuPop = null;
@@ -833,11 +834,11 @@ export class DrawingSettingsPopup {
     /** After a style change, show the bar for the drawing as it is now at `at`, where `was` stood:
      *  rebuilt so its controls show the new look, unless the change already rebuilt it (a reset
      *  reopens the bar). The keyboard stays on the styles button. */
-    private rebuildInPlace(was: HTMLElement, at: { left: string; top: string }): void {
+    private rebuildInPlace(was: HTMLElement, at: { left: string; top: string }, restoreFocus: boolean): void {
         const cur = this.current;
         const drawing = cur?.actions.resolve();
         if (!cur || !drawing) return;
-        const focused = was.contains(document.activeElement);
+        const focused = restoreFocus || was.contains(document.activeElement);
         if (this.el === was) this.open([drawing], cur.anchor, cur.actions, this.onClose ?? undefined);
         const el = this.el;
         if (!el) return;

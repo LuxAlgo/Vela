@@ -276,4 +276,81 @@ describe("styles on a drawing's toolbar", () => {
         expect(document.activeElement).toBe(s.row('Reset to default'));
         s.popup.destroy();
     });
+
+    it('resetting to default from the keyboard leaves focus on the rebuilt styles button', () => {
+        const s = setup(make('trendline'));
+        const reset = s.actions.resetSettings;
+        s.actions.resetSettings = () => {
+            reset();
+            s.popup.open([s.live()], { x: 100, y: 200, w: 80, h: 40 }, s.actions);
+        };
+        s.stylesButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        const old = s.stylesButton();
+        const resetRow = s.row('Reset to default');
+        resetRow.focus();
+        resetRow.click();
+        expect(s.stylesButton()).not.toBe(old);
+        expect(document.activeElement).toBe(s.stylesButton());
+        s.popup.destroy();
+    });
+
+    it('saving or deleting a style from the toolbar refreshes an open settings panel', () => {
+        const s = setup(make('trendline'));
+        s.popup.openPanel();
+        const panelStyleBtn = s.$<HTMLButtonElement>('.vela-dsp-style')!;
+        expect(panelStyleBtn.textContent).toBe('Style');
+        s.openMenu();
+        s.row('Save as style…').click();
+        const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+        input.value = 'My look';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(panelStyleBtn.textContent).toBe('My look');
+        s.row('My look').querySelector<HTMLElement>('.vela-dsp-mi-x')!.click();
+        expect(panelStyleBtn.textContent).toBe('Style');
+        s.popup.destroy();
+    });
+
+    it('saving a second style with identical settings focuses the newly saved style', () => {
+        const s = setup(make('trendline'));
+        s.actions.saveTemplate!('First');
+        s.openMenu();
+        s.row('Save as style…').click();
+        const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+        input.value = 'Second';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(document.activeElement).toBe(s.row('Second'));
+        s.popup.destroy();
+    });
+
+    it('saving a style repositions the menu when growing past the host edge', () => {
+        const s = setup(make('trendline'));
+        const btn = s.stylesButton()!;
+        btn.getBoundingClientRect = () => ({ x: 100, y: 550, left: 100, top: 550, right: 130, bottom: 580, width: 30, height: 30, toJSON: () => ({}) });
+        s.openMenu();
+        const menu = s.$<HTMLElement>('.vela-dsp-menu')!;
+        let height = 70;
+        Object.defineProperty(menu, 'offsetHeight', { get: () => height });
+        Object.defineProperty(menu, 'offsetWidth', { get: () => 220 });
+        s.row('Save as style…').click();
+        height = 110;
+        const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+        input.value = 'Weekly';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(menu.dataset.side).toBe('top');
+        expect(parseFloat(menu.style.top)).toBeLessThan(550);
+        s.popup.destroy();
+    });
+
+    it('dismissing the menu by clicking outside does not pull focus back onto the trigger', async () => {
+        const s = setup(make('trendline'));
+        s.stylesButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        await new Promise((r) => setTimeout(r, 10));
+        expect(s.$('.vela-dsp-menu')!.contains(document.activeElement)).toBe(true);
+        const outside = document.createElement('div');
+        s.host.appendChild(outside);
+        outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        expect(s.$('.vela-dsp-menu')).toBeNull();
+        expect(document.activeElement).not.toBe(s.stylesButton());
+        s.popup.destroy();
+    });
 });

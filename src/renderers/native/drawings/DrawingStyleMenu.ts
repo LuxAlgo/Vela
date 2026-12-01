@@ -62,8 +62,9 @@ export interface StyleMenuOptions {
     align: 'start' | 'end';
     /** Put the keyboard on the first row (the menu was opened from the keyboard). */
     focusFirst?: boolean;
-    /** A style was applied or the drawing went back to its defaults (the menu is closed by then). */
-    onApplied(): void;
+    /** A style was applied or the drawing went back to its defaults (the menu is closed by then).
+     *  `restoreFocus` is true when keyboard focus was inside the menu before it closed. */
+    onApplied(restoreFocus: boolean): void;
     /** The saved styles changed (one saved or deleted); the menu stays open. */
     onSavedChange?(): void;
     onClose?(): void;
@@ -88,6 +89,12 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
     closeOpenPopovers();
     ensureStyles();
     const th = o.theme;
+    const doc = anchor.ownerDocument;
+    let outsideDismiss = false;
+    const onDown = (e: Event): void => {
+        const target = e.target as Node | null;
+        outsideDismiss = target != null && !el.contains(target) && !anchor.contains(target);
+    };
     const pop = new Popover({
         trigger: anchor,
         host: o.host,
@@ -100,11 +107,13 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
         align: o.align,
         zIndex: 6000,
         onClose: () => {
+            doc.removeEventListener('pointerdown', onDown, true);
             o.actions.preview?.(null);
             anchor.setAttribute('aria-expanded', 'false');
-            // The menu may already be gone, dropping the keyboard onto the page: hand it back.
-            const at = document.activeElement;
-            if (!at || at === document.body || el.contains(at)) anchor.focus();
+            // The menu may already be gone (Escape, or a pick): hand focus back unless the user
+            // clicked outside to move elsewhere.
+            const at = doc.activeElement;
+            if (!outsideDismiss && (!at || at === doc.body || el.contains(at))) anchor.focus();
             o.onClose?.();
         },
     });
@@ -115,20 +124,23 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
     applyChromeTokens(el, th);
     // Arrow keys walk the rows; the name field keeps its own keys.
     el.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         const rows = [...el.querySelectorAll<HTMLElement>('.vela-dsp-mi')];
         if (rows.length === 0) return;
         e.preventDefault();
-        const at = rows.indexOf(document.activeElement as HTMLElement);
+        e.stopPropagation();
+        const at = rows.indexOf(doc.activeElement as HTMLElement);
         const next = e.key === 'ArrowDown' ? (at + 1) % rows.length : (at <= 0 ? rows.length : at) - 1;
         rows[next]!.focus();
     });
 
-    /** Lay the rows out again, then put the keyboard on the drawing's current style or on the
+    /** Lay the rows out again, then put the keyboard on the newly saved style (by name) or on the
      *  row now at `focus` (the one after a deleted style). */
-    const fill = (focus?: 'current' | number): void => {
+    const fill = (focus?: string | number): void => {
         el.replaceChildren();
         const saved = toolStyles(o.actions);
+        let namedRow: HTMLElement | null = null;
         const item = (tpl: DrawingToolTemplate): HTMLElement => {
             const row = document.createElement('button');
             row.type = 'button';
@@ -137,6 +149,7 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
             row.setAttribute('role', 'menuitemradio');
             row.setAttribute('aria-checked', String(matchesTemplate(o.live(), tpl.settings)));
             row.setAttribute('aria-keyshortcuts', 'Delete');
+            if (typeof focus === 'string' && tpl.name === focus) namedRow = row;
             const name = document.createElement('span');
             name.className = 'vela-dsp-mi-t';
             name.textContent = styleName(tpl, o.t);
@@ -159,48 +172,54 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
             });
             // The × is for the pointer; from the keyboard, Delete removes the focused style.
             row.addEventListener('keydown', (e) => {
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
                 if (e.key !== 'Delete' && e.key !== 'Backspace') return;
                 e.preventDefault();
+                e.stopPropagation();
                 remove();
             });
             row.appendChild(x);
             row.addEventListener('pointerenter', () => o.actions.preview?.(tpl.settings));
             row.addEventListener('pointerleave', () => o.actions.preview?.(null));
             row.addEventListener('click', () => {
+                const restoreFocus = el.contains(doc.activeElement);
                 o.actions.preview?.(null);
                 pop.hide();
                 o.actions.applyToolSettings?.(tpl.settings);
-                o.onApplied();
+                o.onApplied(restoreFocus);
             });
             return row;
         };
         for (const tpl of saved) el.appendChild(item(tpl));
         if (saved.length) el.appendChild(separator());
-        if (o.actions.saveTemplate) el.appendChild(saveRow(o, fill));
+        if (o.actions.saveTemplate) el.appendChild(saveRow(o, fill, () => pop.reposition()));
         const reset = document.createElement('button');
         reset.type = 'button';
         reset.className = 'vela-dsp-mi';
         reset.setAttribute('role', 'menuitem');
         reset.appendChild(menuText(o.t(TEXT.resetToDefault)));
         reset.addEventListener('click', () => {
+            const restoreFocus = el.contains(doc.activeElement);
             pop.hide();
             o.actions.resetSettings();
-            o.onApplied();
+            o.onApplied(restoreFocus);
         });
         el.appendChild(reset);
+        if (pop.open) pop.reposition();
         const rows = [...el.querySelectorAll<HTMLElement>('.vela-dsp-mi')];
-        const target = focus === 'current' ? el.querySelector<HTMLElement>('[aria-checked="true"]') : focus == null ? null : rows[Math.min(focus, rows.length - 1)];
+        const target = typeof focus === 'string' ? (namedRow ?? el.querySelector<HTMLElement>('[aria-checked="true"]')) : focus == null ? null : rows[Math.min(focus, rows.length - 1)];
         target?.focus();
     };
     fill();
     anchor.setAttribute('aria-expanded', 'true');
+    doc.addEventListener('pointerdown', onDown, true);
     pop.show();
     if (o.focusFirst) el.querySelector<HTMLElement>('.vela-dsp-mi')?.focus();
     return pop;
 }
 
 /** "Save as style…": a menu row that turns into a name field. */
-function saveRow(o: StyleMenuOptions, refill: (focus: 'current') => void): HTMLElement {
+function saveRow(o: StyleMenuOptions, refill: (savedName: string) => void, reposition: () => void): HTMLElement {
     const wrap = document.createElement('div');
     const start = document.createElement('button');
     start.type = 'button';
@@ -222,7 +241,7 @@ function saveRow(o: StyleMenuOptions, refill: (focus: 'current') => void): HTMLE
             const name = input.value.trim();
             if (!name) return;
             o.actions.saveTemplate?.(name);
-            refill('current');
+            refill(name);
             o.onSavedChange?.();
         };
         input.addEventListener('keydown', (ev) => {
@@ -231,6 +250,7 @@ function saveRow(o: StyleMenuOptions, refill: (focus: 'current') => void): HTMLE
         });
         form.append(input, save);
         wrap.replaceChildren(form);
+        reposition();
         input.focus();
     });
     wrap.appendChild(start);
