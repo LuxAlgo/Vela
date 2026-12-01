@@ -25,6 +25,7 @@ const TEXT = {
     showTargetLabel: msg('drawing.section.showTargetLabel', 'Show target label'),
     showStopLabel: msg('drawing.section.showStopLabel', 'Show stop label'),
     showLevelPrices: msg('drawing.section.showLevelPrices', 'Show level prices'),
+    showProgress: msg('drawing.position.showProgress', 'Show trade progress'),
     rows: msg('drawing.section.rows', 'Rows'),
     valueArea: msg('drawing.section.valueArea', 'Value Area'),
     widthPct: msg('drawing.section.widthPct', 'Width %'),
@@ -153,13 +154,14 @@ export function buildPositionSection(grid: HTMLElement, drawing: PositionTool, a
     levelRow(t(TEXT.target), 'targetPrice', 'target');
 
     grid.appendChild(fieldSection(t(TEXT.display), { variant: 'inputs' }));
-    const toggles: Array<[string, 'showText' | 'showHeader' | 'showLossSize' | 'showTargetLabel' | 'showStopLabel' | 'showPrices']> = [
+    const toggles: Array<[string, 'showText' | 'showHeader' | 'showLossSize' | 'showTargetLabel' | 'showStopLabel' | 'showPrices' | 'showProgress']> = [
         [t(TEXT.showText), 'showText'],
         [t(TEXT.showDirectionAndRatio), 'showHeader'],
         [t(TEXT.showLossAndSize), 'showLossSize'],
         [t(TEXT.showTargetLabel), 'showTargetLabel'],
         [t(TEXT.showStopLabel), 'showStopLabel'],
         [t(TEXT.showLevelPrices), 'showPrices'],
+        [t(TEXT.showProgress), 'showProgress'],
     ];
     for (const [label, path] of toggles) {
         grid.appendChild(fieldRow({

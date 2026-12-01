@@ -2,7 +2,7 @@ import type { VelaTheme } from '../../../core/options';
 import { msg } from '../../../core/i18n/message';
 import { textOf } from '../../../core/i18n/text';
 import type { MessageLike, Translator } from '../../../core/i18n/types';
-import type { Drawing, DrawingToolDefaults, DrawingToolTemplate, PriceUnit, SerializedDrawing, SettingsField } from '../../../core/drawings';
+import type { Drawing, PriceUnit, SerializedDrawing, SettingsField } from '../../../core/drawings';
 import {
     DEFAULT_DRAWING_COLOR,
     FIB_PRESETS,
@@ -15,7 +15,6 @@ import {
     PositionTool,
     TEXT_SIZE_OPTIONS,
     TIMEFRAME_BANDS,
-    builtinToolTemplates,
     clonePlain,
     effectiveFillColor,
     getDrawingType,
@@ -29,11 +28,12 @@ import {
 import { applyChromeTokens } from '../../shared/theme-tokens';
 import { Dialog } from '@luxalgo/vela-ui/dialog';
 import { createButton } from '@luxalgo/vela-ui/button';
-import { Popover, closeOpenPopovers } from '@luxalgo/vela-ui/popover';
+import type { Popover } from '@luxalgo/vela-ui/popover';
 import { buildFieldControl, fieldGrid } from '@luxalgo/vela-ui/field';
 import { TextArea } from '@luxalgo/vela-ui/text-area';
 import { formatTimeStamp, valueDecimals } from '../chrome/ticks';
 import { buildPositionSection, buildProfileSection } from './DrawingSettingsSections';
+import { STYLE_MENU_TEXT, matchesTemplate, openStyleMenu, styleName, toolStyles } from './DrawingStyleMenu';
 import type { PopupAnchor, SettingsActions, SettingsPatch } from './DrawingSettingsPopup';
 import { withKitTranslator } from '@luxalgo/vela-ui/kit-text';
 import { css } from '@luxalgo/vela-ui/css';
@@ -103,11 +103,6 @@ const TEXT = {
     chartTimeframe: msg('drawing.settings.chartTimeframe', "The chart's timeframe"),
     hiddenOnEveryTimeframe: msg('drawing.settings.hiddenOnEveryTimeframe', 'Hidden on every timeframe.'),
     hiddenOnThisTimeframe: msg('drawing.settings.hiddenOnThisTimeframe', "Hidden on this chart's timeframe."),
-    styles: msg('drawing.settings.styles', 'Styles'),
-    presets: msg('drawing.settings.presets', 'Presets'),
-    saved: msg('drawing.settings.saved', 'Saved'),
-    resetToDefault: msg('drawing.settings.resetToDefault', 'Reset to default'),
-    saveAsStyle: msg('drawing.settings.saveAsStyle', 'Save as style…'),
     pointCount: msg('drawing.settings.pointCount', '{count, plural, one {# point} other {# points}}'),
     pointTime: msg('drawing.settings.pointTime', 'Time'),
     pointPrice: msg('drawing.settings.pointPrice', 'Price'),
@@ -115,9 +110,6 @@ const TEXT = {
     level: msg('drawing.settings.level', 'Level {n}'),
     levelColor: msg('drawing.settings.levelColor', 'Level {n} color'),
     styleTitle: msg('drawing.settings.styleTitle', 'Style: {name}'),
-    deleteStyle: msg('drawing.settings.deleteStyle', 'Delete {name}'),
-    styleName: msg('drawing.settings.styleName', 'Style name'),
-    save: msg('drawing.settings.save', 'Save'),
     normal: msg('drawing.settings.normal', 'Normal'),
     unit: msg('drawing.settings.unit', '{field} unit'),
     unitPrice: msg('drawing.settings.unitPrice', 'Price'),
@@ -152,7 +144,7 @@ const MAX_POINTS = 8;
 /** The least height (px) the panel takes beside the toolbar; with less it sits over it. */
 const MIN_ROOM = 200;
 /** Paths the rich sections own, kept out of the generic rows. */
-const POSITION_PATHS = new Set(['riskPercent', 'accountBalance', 'quantity', 'direction', 'entryPrice', 'stopPrice', 'targetPrice', 'showText', 'showHeader', 'showLossSize', 'showTargetLabel', 'showStopLabel', 'showPrices']);
+const POSITION_PATHS = new Set(['riskPercent', 'accountBalance', 'quantity', 'direction', 'entryPrice', 'stopPrice', 'targetPrice', 'showText', 'showHeader', 'showLossSize', 'showTargetLabel', 'showStopLabel', 'showPrices', 'showProgress']);
 const LEVEL_PATHS = new Set(['showRatios']);
 /** The built-in levelled tools, whose levels block carries options of its own. A levelled
  *  tool registered from outside has only the grid: its fields all stay generic rows. */
@@ -167,11 +159,10 @@ type ShowMode = 'all' | 'intraday' | 'higher' | 'custom';
 const openFolds = new Map<string, Set<string>>();
 
 const STYLE_ID = 'vela-dsp-styles';
-const STYLE_REV = '2';
+const STYLE_REV = '3';
 
 const CHEVRON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 2.5 3.5 3.5-3.5 3.5"/></svg>';
 const CHEVRON_DOWN = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>';
-const CROSS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>';
 const EXTEND_ICONS: Record<string, string> = {
     none: '<svg viewBox="0 0 18 14" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 7h8"/><circle cx="5" cy="7" r="1.5" fill="currentColor"/><circle cx="13" cy="7" r="1.5" fill="currentColor"/></svg>',
     left: '<svg viewBox="0 0 18 14" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1 7h12"/><path d="m3.5 4.5-2.5 2.5 2.5 2.5"/><circle cx="13" cy="7" r="1.5" fill="currentColor"/></svg>',
@@ -248,19 +239,6 @@ function ensureStyles(): void {
 .vela-dsp-style { all: unset; box-sizing: border-box; cursor: pointer; flex: none; height: 28px; max-width: 150px; padding: 0 6px 0 10px; border-radius: ${t.radius.md}; border: 1px solid ${t.border.strong}; display: inline-flex; align-items: center; gap: 4px; color: ${t.fg}; font-size: 12px; }
 .vela-dsp-style > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-dsp-style:hover, .vela-dsp-style[aria-expanded='true'] { background: ${t.hover}; color: ${t.fg.bright}; }
-.vela-dsp-menu { min-width: 220px; max-height: 320px; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
-.vela-dsp-mh { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: ${t.fg.muted}; }
-.vela-dsp-mi { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; height: 30px; border-radius: 5px; color: inherit; }
-.vela-dsp-mi:hover, .vela-dsp-mi:focus-visible { background: ${t.hover.strong}; }
-.vela-dsp-mi[data-current] { color: ${t.fg.bright}; font-weight: 600; }
-.vela-dsp-mi > .vela-dsp-mi-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vela-dsp-mi-dot { flex: none; width: 14px; height: 14px; border-radius: ${t.radius.sm}; border: 1px solid ${t.border.strong}; }
-.vela-dsp-mi-x { all: unset; cursor: pointer; flex: none; width: 24px; height: 24px; border-radius: ${t.radius.sm}; display: flex; align-items: center; justify-content: center; color: ${t.fg.muted}; }
-.vela-dsp-mi-x:hover { background: ${t.hover}; color: ${t.danger}; }
-.vela-dsp-msep { height: 1px; background: ${t.border}; margin: 4px 0; }
-.vela-dsp-mname { display: flex; gap: 6px; padding: 4px; }
-.vela-dsp-mname > input { flex: 1; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; border-radius: ${t.radius.md}; border: 1px solid ${t.border.strong}; background: transparent; color: inherit; font: inherit; outline: none; }
-.vela-dsp-mname > input:focus { border-color: ${t.selected.bg}; }
 }`;
     if (!existing) document.head.appendChild(s);
 }
@@ -1028,7 +1006,7 @@ export class DrawingSettingsPanel {
 
     // ── the style menu ──
 
-    /** The header's style menu: the tool's ready-made and saved looks (hover to preview, click
+    /** The header's style menu: the looks saved for the tool (hover to preview, click
      *  to apply), saving the current look, and going back to the tool's defaults. */
     private styleMenuButton(b: Build): { el: HTMLElement; refresh(): void } {
         const btn = document.createElement('button');
@@ -1041,11 +1019,11 @@ export class DrawingSettingsPanel {
         chev.style.display = 'flex';
         chev.innerHTML = CHEVRON_DOWN;
         btn.append(label, chev);
-        const all = (): DrawingToolTemplate[] => [...builtinToolTemplates(b.live().type), ...(b.actions.templates?.() ?? [])];
         const refresh = (): void => {
-            const match = all().filter((t) => matchesTemplate(b.live(), t.settings)).pop();
-            label.textContent = match ? this.templateName(match) : this.t(TEXT.style);
-            btn.title = match ? this.t(TEXT.styleTitle, { name: this.templateName(match) }) : this.t(TEXT.styles);
+            const match = toolStyles(b.actions).filter((t) => matchesTemplate(b.live(), t.settings)).pop();
+            const name = match ? styleName(match, (m, v) => this.t(m, v)) : null;
+            label.textContent = name ?? this.t(TEXT.style);
+            btn.title = name ? this.t(TEXT.styleTitle, { name }) : this.t(STYLE_MENU_TEXT.styles);
         };
         btn.addEventListener('pointerdown', (e) => e.stopPropagation());
         btn.addEventListener('click', (e) => {
@@ -1054,150 +1032,27 @@ export class DrawingSettingsPanel {
                 this.menu.hide();
                 return;
             }
-            this.openStyleMenu(btn, b, all, refresh);
+            this.openStyleMenu(btn, b, refresh, e.detail === 0);
         });
         refresh();
         return { el: btn, refresh };
     }
 
-    private openStyleMenu(anchor: HTMLElement, b: Build, all: () => DrawingToolTemplate[], refresh: () => void): void {
-        closeOpenPopovers();
-        const t = this.theme;
-        const pop = new Popover({
-            trigger: anchor,
+    private openStyleMenu(anchor: HTMLElement, b: Build, refresh: () => void, focusFirst: boolean): void {
+        this.menu = openStyleMenu(anchor, {
             host: this.host,
-            theme: t,
-            position: 'absolute',
-            collisionBoundary: this.host,
-            boundaryInset: 4,
-            viewportInset: 0,
-            sideOffset: 6,
+            theme: this.theme,
+            t: (m, values) => this.t(m, values),
+            live: () => b.live(),
+            actions: b.actions,
             align: 'end',
-            zIndex: 6000,
+            focusFirst,
+            onApplied: () => b.rebuild(),
+            onSavedChange: refresh,
             onClose: () => {
-                b.actions.preview?.(null);
-                anchor.setAttribute('aria-expanded', 'false');
-                if (this.menu === pop) this.menu = null;
+                this.menu = null;
             },
         });
-        const el = pop.el;
-        el.classList.add('vela-dsp-menu');
-        el.setAttribute('role', 'menu');
-        el.style.cssText += `background:${t.background};border:1px solid var(--vela-border);border-radius:var(--vela-radius-lg);box-shadow:var(--vela-shadow);color:${t.textColor};font:13px ${t.fontFamily};pointer-events:auto;`;
-        applyChromeTokens(el, t);
-
-        const fill = (): void => {
-            el.replaceChildren();
-            const builtins = builtinToolTemplates(b.live().type);
-            const saved = b.actions.templates?.() ?? [];
-            const item = (tpl: DrawingToolTemplate, removable: boolean): HTMLElement => {
-                const row = document.createElement('button');
-                row.type = 'button';
-                row.className = 'vela-dsp-mi';
-                row.setAttribute('role', 'menuitem');
-                if (matchesTemplate(b.live(), tpl.settings)) row.dataset.current = '';
-                const dot = document.createElement('span');
-                dot.className = 'vela-dsp-mi-dot';
-                dot.style.background = templateColor(tpl.settings) ?? 'transparent';
-                const name = document.createElement('span');
-                name.className = 'vela-dsp-mi-t';
-                name.textContent = this.templateName(tpl);
-                row.append(dot, name);
-                if (removable) {
-                    const x = document.createElement('span');
-                    x.className = 'vela-dsp-mi-x';
-                    x.setAttribute('role', 'button');
-                    x.setAttribute('aria-label', this.t(TEXT.deleteStyle, { name: this.templateName(tpl) }));
-                    x.innerHTML = CROSS;
-                    x.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        b.actions.preview?.(null);
-                        b.actions.removeTemplate?.(tpl.name);
-                        fill();
-                        refresh();
-                    });
-                    row.appendChild(x);
-                }
-                row.addEventListener('pointerenter', () => b.actions.preview?.(tpl.settings));
-                row.addEventListener('pointerleave', () => b.actions.preview?.(null));
-                row.addEventListener('click', () => {
-                    b.actions.preview?.(null);
-                    b.actions.applyToolSettings?.(tpl.settings);
-                    pop.hide();
-                    b.rebuild();
-                });
-                return row;
-            };
-            if (builtins.length) {
-                el.appendChild(menuHeading(this.t(TEXT.presets)));
-                for (const tpl of builtins) el.appendChild(item(tpl, false));
-            }
-            if (saved.length) {
-                el.appendChild(menuHeading(this.t(TEXT.saved)));
-                for (const tpl of saved) el.appendChild(item(tpl, true));
-            }
-            if (builtins.length || saved.length) el.appendChild(separator());
-            if (b.actions.saveTemplate) el.appendChild(this.saveRow(b, fill, refresh));
-            const reset = document.createElement('button');
-            reset.type = 'button';
-            reset.className = 'vela-dsp-mi';
-            reset.setAttribute('role', 'menuitem');
-            reset.appendChild(menuText(this.t(TEXT.resetToDefault)));
-            reset.addEventListener('click', () => {
-                b.actions.resetSettings();
-                pop.hide();
-                b.rebuild();
-            });
-            el.appendChild(reset);
-        };
-        fill();
-        anchor.setAttribute('aria-expanded', 'true');
-        this.menu = pop;
-        pop.show();
-    }
-
-    /** A style's name as the menu shows it: a built-in reads translated, a saved one as typed. */
-    private templateName(tpl: DrawingToolTemplate): string {
-        return tpl.label ? this.t(tpl.label) : tpl.name;
-    }
-
-    /** "Save as style…": a menu row that turns into a name field. */
-    private saveRow(b: Build, refill: () => void, refresh: () => void): HTMLElement {
-        const wrap = document.createElement('div');
-        const start = document.createElement('button');
-        start.type = 'button';
-        start.className = 'vela-dsp-mi';
-        start.setAttribute('role', 'menuitem');
-        start.appendChild(menuText(this.t(TEXT.saveAsStyle)));
-        start.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const form = document.createElement('div');
-            form.className = 'vela-dsp-mname';
-            const input = document.createElement('input');
-            input.type = 'text';
-            input.placeholder = this.t(TEXT.styleName);
-            input.maxLength = 60;
-            input.setAttribute('aria-label', this.t(TEXT.styleName));
-            const save = button(this.t(TEXT.save), true, () => commit());
-            save.style.height = '28px';
-            const commit = (): void => {
-                const name = input.value.trim();
-                if (!name) return;
-                b.actions.saveTemplate?.(name);
-                refill();
-                refresh();
-            };
-            input.addEventListener('keydown', (ev) => {
-                ev.stopPropagation();
-                if (ev.key === 'Enter') commit();
-                if (ev.key === 'Escape') refill();
-            });
-            form.append(input, save);
-            wrap.replaceChildren(form);
-            input.focus();
-        });
-        wrap.appendChild(start);
-        return wrap;
     }
 
     // ── controls ──
@@ -1432,30 +1287,12 @@ function chips(...items: HTMLElement[]): HTMLElement {
     return el;
 }
 
-function menuHeading(text: string): HTMLElement {
-    const el = document.createElement('div');
-    el.className = 'vela-dsp-mh';
-    el.textContent = text;
-    return el;
-}
 
-function separator(): HTMLElement {
-    const el = document.createElement('div');
-    el.className = 'vela-dsp-msep';
-    return el;
-}
 
 function button(label: string, primary: boolean, onClick: () => void): HTMLButtonElement {
     return createButton({ text: label, variant: primary ? 'default' : 'outline', size: 'sm', onClick }).el;
 }
 
-/** A menu row's text, in the row's text slot. */
-function menuText(text: string): HTMLElement {
-    const span = document.createElement('span');
-    span.className = 'vela-dsp-mi-t';
-    span.textContent = text;
-    return span;
-}
 
 function sizeLabel(size: string | undefined): MessageLike {
     return TEXT_SIZE_OPTIONS.find((o) => o.value === (size ?? 'normal'))?.label ?? TEXT.normal;
@@ -1496,21 +1333,4 @@ function modeOf(showOn: readonly string[] | undefined): ShowMode {
     if (same(INTRADAY)) return 'intraday';
     if (same(HIGHER)) return 'higher';
     return 'custom';
-}
-
-/** Whether a drawing already wears a style: every setting the style names matches. */
-function matchesTemplate(d: Drawing, s: DrawingToolDefaults): boolean {
-    const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    const style = d.style as unknown as Record<string, unknown>;
-    for (const [k, v] of Object.entries(s.style ?? {})) if (!same(style[k], v)) return false;
-    const text = (d.text ?? {}) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(s.text ?? {})) if (!same(text[k], v)) return false;
-    const props = d.serialize().props ?? {};
-    for (const [k, v] of Object.entries(s.props ?? {})) if (!same(props[k], v)) return false;
-    return Object.keys(s.style ?? {}).length + Object.keys(s.text ?? {}).length + Object.keys(s.props ?? {}).length > 0;
-}
-
-/** The color a style is best recognized by, for its menu swatch. */
-function templateColor(s: DrawingToolDefaults): string | undefined {
-    return s.style?.lineColor ?? s.style?.fillColor ?? s.text?.color;
 }

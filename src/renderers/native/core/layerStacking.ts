@@ -12,7 +12,7 @@ export interface LayerStackEntry {
     /** The layer id (= its data channel). */
     id: string;
     /** The definition's declared placement (default 'above-data'). */
-    placement: 'below-data' | 'above-data';
+    placement: 'below-data' | 'above-data' | 'top';
     /** z key of the owning indicator, or null when no mounted indicator owns this layer. */
     ownerZ: number | null;
 }
@@ -22,14 +22,15 @@ export interface LayerStackEntry {
  * layer sits by its owner's z against `candleZ` (below the data canvas when z < candleZ,
  * else above — matching how a model series at that z would paint against the candles).
  * Unowned 'below-data' layers stay at the very back; unowned 'above-data' layers sit
- * directly over the data canvas, under any owned layer raised above it. Ties keep
+ * directly over the data canvas, under any owned layer raised above it; unowned 'top'
+ * layers sit over every other layer, owned ones included. Ties keep
  * registration order (the sort is stable). "The very back" is still above the grid:
  * the backdrop canvas (highlights + gridlines) sits below every layer this orders.
  */
 export function stackLayers(entries: readonly LayerStackEntry[], candleZ: number): { below: string[]; above: string[] } {
     const keyed = entries.map((e) => ({
         id: e.id,
-        key: e.ownerZ ?? (e.placement === 'below-data' ? -Infinity : candleZ),
+        key: e.ownerZ ?? (e.placement === 'below-data' ? -Infinity : e.placement === 'top' ? Infinity : candleZ),
     }));
     keyed.sort((a, b) => a.key - b.key);
     const below: string[] = [];

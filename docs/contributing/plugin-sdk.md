@@ -3,7 +3,8 @@
 Everything importable from **`@luxalgo/vela/plugin`**. Four extension seams: **chart types**
 (data + transform side), **renderer layers** (paint side), **native indicators**
 (core-computed indicators with their own layers), and **drawing tools** (the interactive
-tools a user places from the drawing toolbar) — plus the authoring surface for
+tools a user places from the drawing toolbar) — plus [**heatmaps**](#heatmaps--defineheatmap),
+built on the layer and indicator seams, the authoring surface for
 **scripting engines**, which register per chart rather than into a registry, and
 [the page's clock](#the-pages-clock--clockcorrection). All
 registries are id-keyed (re-registering an id replaces it) and read live — charts
@@ -107,7 +108,7 @@ import { registerRendererLayer } from '@luxalgo/vela/plugin';
 
 registerRendererLayer({
     id: 'mytype',                    // = the `setNativeData` channel it receives
-    placement: 'above-data',         // or 'below-data' (behind the candles)
+    placement: 'above-data',         // or 'below-data' (behind the candles), or 'top' (over every layer)
     repaintOnCursor: true,           // opt-in: pointer moves repaint this layer too
     create: () => ({                 // once per mounted renderer (+ once per instance of a multi-instance owner)
         mount(canvas) { /* keep the canvas reference */ },
@@ -140,7 +141,9 @@ normal object model instead of sitting outside it:
   tree's drag/bring-to-front/send-to-back) against the candles' `candleZOrder` — restack
   the indicator below the candles and its layer paints behind them. Such an indicator
   mounts at the top of the stack (that is where an `above-data` canvas actually paints),
-  so the recorded order is honest from the first frame. Granularity is the data canvas:
+  so the recorded order is honest from the first frame. A layer declared `'below-data'`
+  starts its indicator behind the candles instead, like any other new indicator: the
+  placement says where it starts, and the user restacks it from there. Granularity is the data canvas:
   model series composite inside ONE canvas, so an owned layer sits below or above that
   whole canvas, never between two individual plots. The gridlines are the floor: they
   paint on the backdrop canvas below every layer, so an indicator sent to the very back
@@ -159,7 +162,9 @@ normal object model instead of sitting outside it:
   has its own channel) and paints nothing.
 
 Chart-type channels (no owning indicator) keep the declared `placement` and the price
-pane, exactly as before.
+pane, exactly as before. Among them, `'above-data'` sits directly over the candles, under
+any owned layer raised above them, and `'top'` sits over every layer, owned ones included:
+use it for a readout or a legend that must stay readable whatever the user stacks under it.
 
 Two per-frame levers beyond the basic contract:
 
@@ -247,6 +252,254 @@ Either way the pane draws no price ticks, no horizontal gridlines, and no crossh
 value chip. The override is emitted per compute, so it can follow the inputs (toggling a
 row off relabels the axis). It only holds while overriding natives are the pane's sole
 content; merging any real series into the pane brings the price axis back.
+
+## Heatmaps — `defineHeatmap`
+
+A **heatmap** is a grid of values over time and price, painted as colored cells: resting
+orders in a book, estimated liquidation levels, exposure by strike, or any other value you
+have per moment and per price. `defineHeatmap` registers a heatmap type from one object. You
+say where the data comes from and how values become colors; the chart paints the cells, keeps
+them in step with pan, zoom and the price scale, and gives the heatmap a legend row, a
+settings dialog, a place in the object tree and in saved layouts, like any indicator.
+
+```ts
+import { defineHeatmap } from '@luxalgo/vela/plugin';
+
+defineHeatmap({
+    type: 'acme.depth',              // the type key: namespace it
+    title: 'Order book depth',
+    inputs: [{ key: 'threshold', title: 'Threshold', type: 'float', defval: 5, min: 0, step: 1 }],
+    grid: { rows: { step: 10 }, maxColumns: 5000 },
+    view: (inputs) => ({
+        mark: 'beads',
+        scale: { palette: 'viridis', transform: 'sqrt', min: inputs.threshold as number, below: 'hide' },
+        colorbar: true,
+    }),
+    source: (ctx) => {
+        // Fill ctx.grid, then keep it current. A snapshot is alternating price, size pairs.
+        const stop = acmeBook.subscribe(ctx.symbol, (snapshot) => ctx.grid.add({ time: snapshot.time, levels: snapshot.levels }));
+        return { stop };
+    },
+});
+
+chart.addNativeIndicator('acme.depth');
+```
+
+Register before the charts are built. `defineHeatmap` returns the function that unregisters
+the type. The repository's `playground/heatmap-demos.ts` holds three complete heatmaps written
+against this entry alone: liquidation levels estimated from the chart's bars, a live order
+book with two color ramps, and signed values on irregular rows.
+
+### The definition
+
+| Member | What it does |
+|---|---|
+| `type` | The type key that `chart.addNativeIndicator(type)` takes. Namespace it (`'acme.depth'`). |
+| `title`, `shortTitle` | The name in the indicator picker, the legend and the settings dialog. A string, or a `msg()`. |
+| `source(ctx)` | **Required.** Called when the heatmap starts on a chart. Fill `ctx.grid` and return the hooks that follow the chart (see [The data source](#the-data-source)). |
+| `grid` | The rows and how values combine (see [The data](#the-data)). An object, or a function of the settings. |
+| `view` | The look (see [The look](#the-look)). An object, or a function of the settings, so that a setting can pick a palette or a mark. |
+| `inputs` | The settings the dialog shows, as for any native indicator. |
+| `pane` | `'price'` (default) paints over the price pane; `'new'` gives the heatmap a pane of its own, scaled to the visible bars' prices. |
+| `placement` | Where a new heatmap sits against the candles: `'behind'` (default) or `'front'`. The user can restack it afterwards from the object tree. |
+| `multiInstance`, `catalog`, `isSupported` | As on a [native indicator](#native-indicators--registernativeindicator): several instances per chart, staying out of the picker, and whether the type applies to a symbol. |
+
+### The data
+
+A heatmap's data is a `HeatmapGrid`: **columns** keyed by time, on a lattice of price **rows**.
+
+**Rows.** `rows: { step, origin? }` makes rows of equal height: row `r` covers
+`[origin + r * step, origin + (r + 1) * step)`. The lattice is unbounded, and each column
+stores only the rows it has values for, so a book that follows the price costs its depth, not
+the whole price range it ever visited. `rows: { edges }` makes rows of any height, for values
+that sit at irregular prices: `edges` is ascending, one entry more than there are rows.
+Changing the rows empties the grid.
+
+**Columns.** A column is the values at one moment. Its `time` is when it starts (epoch
+milliseconds), and it lasts until the next column starts, or until its own `end`. Columns
+are independent of the chart's bars: several per bar, one per bar or one per several all
+work, and each lands on the time it covers. Give the values in one of three forms:
+
+| Form | Shape |
+|---|---|
+| `values` | One value per row, lowest price first. With stepped rows, `from` is the price of the first value's row. With `edges`, the values line up with the rows. |
+| `levels` | Alternating `price, value, price, value, …`. |
+| `prices` + `sizes` | The same pairs as two arrays. |
+
+Sparse values are put in their rows for you. Several values in one row combine as the grid's
+`bucket` says: `'sum'` (default), `'max'` or `'last'`. `NaN`, or a row you give no value for,
+is an **empty** cell: it paints nothing and the pointer reads it as empty, which is different
+from a zero.
+
+**Writing.**
+
+| Call | What it does |
+|---|---|
+| `grid.set(columns)` | Replaces every column. |
+| `grid.add(column)` or `grid.add(columns)` | Puts each column at its place by `time`: a later one is appended, an earlier one joins the history, and one whose `time` is already held replaces that column. A live feed calls it for every snapshot. |
+| `grid.trimBefore(time)`, `grid.clear()` | Drops the columns before a time, or all of them. |
+| `grid.setRows(rows)` | Sets the rows from the data side, when the right step depends on the price. |
+
+`maxColumns` keeps at most that many columns: the oldest are dropped as newer ones arrive.
+`columnMs` says how long the newest column lasts when it has no `end` (default: the gap
+between the two newest columns, else one chart bar).
+
+**Write only what changed.** After a live tick, `add` the one column that moved: the chart
+then re-reads one column. `set` makes it re-read everything on screen.
+
+**Reading.** `grid.valueAt(time, price)` and `grid.cellAt(time, price)` answer for one cell.
+`grid.histogram(bins)` returns the distribution of the values, for a control that lets the
+user pick the scale's bounds. `grid.onChange(cb)` follows the writes.
+
+### The color scale
+
+`view.scale` says how a value becomes a color.
+
+| Member | Meaning |
+|---|---|
+| `palette` | The color ramp, low values first: a built-in name, a list of colors, or stops (`{ at, color }`, `at` from 0 to 1). Colors are hex or `rgb()`/`rgba()`; an alpha fades the ramp. Default `'viridis'`. |
+| `reverse` | Read the ramp from its high end. |
+| `min`, `max` | The values at the two ends of the ramp. A bound you leave out is read from the data. |
+| `robust` | Where an automatic bound is read, as quantiles: default `[0.02, 0.98]`, so a few extreme values do not flatten every other color. `false` uses the smallest and the largest value. |
+| `transform` | `'linear'` (default), `'sqrt'`, `'log'` or `{ pow }`: how a value is curved before it meets the ramp. `'sqrt'` and `'log'` give small values more of the ramp, and keep the sign of a negative value. |
+| `below`, `above` | What a value outside the bounds does: `'clamp'` (default) takes the end color, `'hide'` paints nothing. `below: 'hide'` makes `min` a threshold. |
+| `steps` | Cut the ramp into this many flat color classes. Default: continuous. |
+| `mid` | Makes the scale **diverging**, for signed values: `mid` (usually 0) sits at the middle of the ramp, `max` is the distance from `mid` that reaches either end, and `min` the distance under which a value stays at the middle. The default palette is then `'redblue'`. |
+| `split` | Two ramps split at a price: `{ at, below }`. Cells above the price use `palette`, cells below it use `below`. `at: 'last'` follows the chart's latest price, which colors the two sides of a book apart. |
+
+The built-in ramps are `viridis`, `magma`, `inferno`, `plasma`, `cividis`, `turbo`, `ice`,
+`fire` and `mono`, and the diverging `redblue`, `redgreen`, `coolwarm` and `spectral`
+(`HEATMAP_PALETTES` lists them). `redgreen` uses the library's default falling and rising
+colors and fades to nothing at its middle. It does not follow a theme that changes those: pass
+your own colors as a custom ramp for that.
+
+Automatic bounds follow the data, but not on every write: while the data keeps changing they
+are read again at most once a second, so a live feed does not make every color drift.
+
+### The look
+
+| Member | Meaning |
+|---|---|
+| `mark` | How a cell is drawn (see [Marks](#marks)): `'tiles'` (default), `'smooth'`, `'surface'`, `'beads'` or `'dots'`. |
+| `contours` | Lines where the values cross a level, drawn over the cells: `{ levels }` for up to 8 values, or `{ step }` for a line at every multiple of it, with an optional `color` and `width` (1 to 3 pixels, the same on every screen density). A single level of `0` on signed values draws the line where they change sign. |
+| `opacity` | 0 to 1. |
+| `gap` | Space between cells in pixels: one number, or `[between columns, between rows]`. It applies where cells are large enough to keep most of their area. |
+| `extendLast` | Run the newest column on to the right edge, for levels that are still waiting. |
+| `labels` | Print each cell's value inside it, where the cell has room. `true`, or `{ color }`. |
+| `profile` | Bars of the newest column against the right edge. `true`, or `{ width }`: the share of the plot's width the largest value takes. |
+| `colorbar` | A legend of the scale in a corner of the pane. `true`, or `{ position, title }`. |
+| `hover` | What the pointer shows over a cell: `'readout'` (default) for its value and price span, `'magnifier'` for an enlarged card of the cells around it, `'none'`. |
+| `format` | How a value reads in labels, the readout and the color bar. Default: an abbreviated number in the chart's locale. |
+| `backend` | The painter: `'auto'` (default), `'webgl2'` or `'canvas2d'` (see [How it paints](#how-it-paints)). |
+
+### Marks
+
+| Mark | What it draws | Use it for |
+|---|---|---|
+| `'tiles'` | Each cell filled with its color. | Order books, liquidation levels, any grid whose cells are the data. |
+| `'smooth'` | Each row blended into the next; columns stay distinct. | Values at a few prices (strikes) sampled over time. |
+| `'surface'` | Cells blended in both directions: a continuous field. | A quantity that varies smoothly over price and time, such as exposure. Pair it with `contours`. |
+| `'beads'` | A dash across the cell whose thickness grows with the value. | Resting orders: large ones stand out by size as well as color. |
+| `'dots'` | A disc whose size grows with the value. In cells under 3 pixels it fills the cell. | Sparse values, or one bubble per bar and price. |
+
+The size of a bead or a dot follows the value's place on the scale: its distance from `mid`
+on a signed scale. `labels` print on tiles, beads and dots; a blended mark has no single
+value per cell to print.
+
+### Lines with the cells
+
+A heatmap is an indicator, so it can also draw what an indicator draws: series, price lines
+and levels. `ctx.emit(output)` takes the same output a native indicator emits. Use it for a
+line that follows the cells, such as the price of each column's largest value:
+
+```ts
+source: (ctx) => {
+    const bars = ctx.bars();
+    ctx.grid.set(columns(bars));
+    ctx.emit({
+        series: [
+            {
+                id: stableSeriesId({ instanceId: 'acme.exposure', kind: 'line', title: 'Peak', ordinal: 0 }),
+                title: 'Peak',
+                paneId: '',
+                kind: 'line',
+                points: bars.map((b, i) => ({ time: b.time, value: peakPrice(i) })), // one per bar
+                style: { color: '#22c55e', width: 2, lineStyle: 'solid' },
+            },
+        ],
+    });
+},
+```
+
+Series are index-aligned to `ctx.bars()`, like any indicator's. Call `emit` inside
+`source()` with every series the heatmap will have, their values `null` while the data is on
+its way: the first output decides which series exist, and later calls update their values.
+
+### The data source
+
+`source(ctx)` runs when the heatmap starts: when it is added, and again after a symbol or
+timeframe switch, which starts a fresh heatmap with an empty grid.
+
+`ctx` carries `grid`, the chart's `symbol`, `timeframe`, `live` and `bars()`, the current
+`inputs`, the chart's market-data access (`data`, `fetchSeries`, `subscribeSeries`), and three
+calls: `setStatus('loading' | 'live' | 'idle')` for the legend row, `setView(patch)` to
+change part of the look from the data side (a scale bound a server sent; a `scale` patch
+changes the members it names and keeps the others), and `emit(output)`
+for [lines drawn with the cells](#lines-with-the-cells).
+
+Return any of these hooks:
+
+| Hook | When it runs |
+|---|---|
+| `onBars()` | The chart's bars changed: a tick, a new bar, older history. |
+| `onViewport(range)` | The visible time range changed (debounced): load what scrolled into view, then `grid.add` it. |
+| `onInputs(inputs)` | The user changed a setting. |
+| `suspend()`, `resume()` | The heatmap was hidden or shown again: pause and resume timers and streams. |
+| `stop()` | The heatmap was removed or the market switched: release everything. |
+
+`ctx.live` is `false` during a bar replay: do not open a live feed then.
+
+### How it paints
+
+- **What is on screen sets the cost, not the size of the data.** The chart keeps a block of
+  cells around the viewport, and combines cells that share a pixel before it paints, so a
+  frame reads about one cell per pixel whatever the history length. That holds for columns
+  that fill only part of the view too: they are combined by the pixels they cover. Columns
+  combine as the grid's `aggregate` says: `'max'` (default) keeps the value farthest from
+  zero, so a thin wall stays visible; `'mean'` averages; `'last'` keeps the newest. Rows
+  of a `step` that share a pixel show the value farthest from zero.
+- **A pan or a zoom moves no data** while the view stays inside that block, and a live tick
+  re-reads one column. The block reaches half a view past each edge. Where the view alone
+  holds millions of cells (one cell per pixel on a large high-density screen) it reaches
+  less, and a long pan rebuilds it a few times.
+- **Two painters draw the same picture.** On a device with a GPU and WebGL2 the cells are
+  colored on the GPU, so a change of the scale costs nothing per cell. Elsewhere, and while a
+  GPU context is lost, a plain canvas painter takes over. It also takes over where WebGL2
+  runs on the CPU (a software rasterizer), which is slower than the canvas painter.
+  `backend` forces one of them.
+- **The canvas painter draws the same pixels, with one exception.** On a pane of more than
+  250,000 device pixels it works the `'surface'` mark out on a coarser grid (every second to
+  fourth pixel each way, every second at most under contour lines) and lets the browser
+  smooth it up to size. On a blended field the difference is hard to see, and the cost stays
+  that of a small pane.
+- **Every heatmap on the page shares one GPU context.** Browsers keep a limited number per
+  page, and a layout of many charts would use them up with one each.
+- **The price scale is followed exactly**: logarithmic and inverted scales, and gaps between
+  bars, land each cell where the candles are.
+
+### Limits
+
+- A heatmap is painted by the native renderer. A custom renderer does not paint it.
+- The pointer readout shows a cell's value and price span. Its time is the crosshair's, on
+  the time axis.
+- `'smooth'` blends between rows only: columns are samples in time and stay distinct. Use
+  `'surface'` to blend between columns too.
+- Contour lines follow the pixels: a line is 1 to 3 pixels wide, and on tiles, beads and dots
+  it runs along cell edges.
+- Rows given as `edges` are not combined when several share a pixel: each pixel shows the
+  row under its center. Keep such rows fewer than the pane's pixels, or use a `step`.
+- The pointer readout and the color bars are drawn with the price pane. While that pane is
+  collapsed, a heatmap in a pane of its own shows neither.
 
 ## Widget actions — `registerWidgetAction`
 
