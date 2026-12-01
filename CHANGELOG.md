@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **The `height` option sizes the chart.** `new Vela(container, { height })` used to accept a height and ignore it, so a container with no height of its own showed a blank chart. A number now sets the container's height in pixels, and a string sets any CSS length, such as `'60vh'`. Without the option, the container keeps the height your CSS gives it.
+
 ## [0.10.21]
 
 ### Added

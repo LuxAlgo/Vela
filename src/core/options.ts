@@ -116,6 +116,9 @@ export interface VelaOptions extends MarketConfig, LocalizationOptions {
     /** A built-in or registered theme by id, the chart's seven colors and font (with `ui`
      *  settings), or a whole theme from `createTheme`. */
     theme?: ThemeId | VelaTheme | UiTheme;
+    /** The container's height, set once at creation: a number is pixels, a string any CSS
+     *  length (`'60vh'`). Omit it to size the container from your own CSS; either way the
+     *  container needs a height, or the chart has none. */
     height?: number | string;
     /** Rendering backend as a renderer **class** that Vela instantiates (with the
      *  resolved display options). Omit for the built-in native renderer (default); for
