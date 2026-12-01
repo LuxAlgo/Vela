@@ -422,6 +422,17 @@ plot on the dark theme), the derived inks — text, grid, axis border — re-bas
 automatically so legends and axis labels stay readable, while any explicitly chosen
 text color wins.
 
+The plot's surface colors follow the same rule as the candles on a theme switch: a
+background, text, grid or border color left to the theme takes the new theme's, and one
+chosen in the chart settings (or with `applyConfig`, or restored from a saved config)
+stays. A chosen background is kept even when it doesn't match the new theme (a dark plot
+on the light theme); its text, grid and border then come from the built-in theme that
+reads on it. A chosen text color shows wherever it reads on the background; where it
+would vanish (light text on the light theme's white plot) the theme's text stands in,
+and the chosen color comes back on a background it reads on. Choosing the theme's own
+background hands the background back to the theme. `getConfig()` reports the colors on
+screen, so a config saved after a switch restores what the user sees.
+
 #### Themes from a few choices
 
 `createTheme` builds a whole theme, the chart's colors and every UI token, from a few

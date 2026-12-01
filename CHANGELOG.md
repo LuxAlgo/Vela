@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **A background you chose stays when you switch between light and dark.** Switching the theme used to put the chart back on the theme's background, so a background set in the chart settings was lost, and an app that saves on a theme switch saved it lost too. The theme now moves only the colors left to it: a background, text color, grid color or axis border color you chose stays, as candle colors already did. A dark background kept on the light theme (or a light one on the dark theme) gets text, grid lines and borders that read on it, and a text color you chose that would vanish on the new background (light text on a white chart) gives way to the theme's text until you switch back. Choosing the theme's own background in the settings hands the background back to the theme. **Reset defaults** after a switch now gives the current theme's colors, where it used to give the colors of the theme the chart opened with.
+
 ## [0.10.21]
 
 ### Added

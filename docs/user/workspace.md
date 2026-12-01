@@ -881,7 +881,9 @@ The `theme` option (`'dark'`, `'light'`, or a full theme object) skins the whole
 charts, topbar, menus, panels. Swap it at runtime with `ws.setTheme(...)`: every chart
 re-skins live and the chrome follows, no rebuild. Users reach the same switch in chart
 settings → Canvas → Theme. The built-in themes share the same candle colors, so
-switching never recolors the series.
+switching never recolors the series. A background, text, grid or border color a user
+chose for one chart stays through the switch; the colors left to the theme follow it
+(see [Options](./options.md#non-obvious-defaults-called-out)).
 
 ## Localization
 

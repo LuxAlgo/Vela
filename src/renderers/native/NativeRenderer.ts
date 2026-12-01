@@ -197,6 +197,14 @@ export class NativeRenderer implements IChartRenderer {
     /** The app theme as given, before the config's candle colors: what the settings
      *  dialog's theme choice identifies. */
     private appTheme: VelaTheme = DARK_THEME;
+    /** The plot background someone chose (settings dialog, `applyConfig`, a restored config);
+     *  `null` follows the app theme. Kept through theme switches (see {@link plotTheme}). */
+    private chosenBackground: string | null = null;
+    /** The text color someone chose, with the background it was chosen on; `null` follows
+     *  the theme. Shown while it reads on the background (see {@link plotTheme}). */
+    private chosenText: { color: string; on: string } | null = null;
+    /** The font someone chose; `null` follows the app theme. */
+    private chosenFontFamily: string | null = null;
     private surfaceBackground = DARK_THEME.background;
     private surfaceTextColor = DARK_THEME.textColor;
     private wrapper!: HTMLDivElement; // outer root: holds the left toolbar gutter + the plot sub-container
@@ -985,25 +993,30 @@ export class NativeRenderer implements IChartRenderer {
         // owned by the app theme (mount/setTheme) alone, so background edits — whether typed
         // live in the settings dialog or replayed from a persisted config — recolor only the
         // plot and never bleed into the chrome.
-        // layout → theme (mutate our copy; mount/setTheme own the canonical one).
-        // A background edit that lands the plot in the OTHER luminance class (a dark theme
-        // with a white background typed into the settings dialog) would leave the derived
-        // inks unreadable — light-gray legends and axis text on white. When the resulting
-        // text/background pair falls in the SAME luminance class and the patch itself did
-        // not choose a text color, re-base the derived inks (text/grid/border) from the
-        // built-in theme of the new class. An explicit `layout.textColor` in the same
-        // patch always wins (this also keeps full persisted configs, which serialize every
-        // value, byte-exact on restore).
+        // layout → the plot theme. A background, text color or font the patch names becomes a
+        // choice that outlives theme switches — unless it is just the theme's own value, which
+        // keeps following the theme (see plotTheme). The derived inks (text/grid/border) are
+        // re-based from the background: a background edit that lands the plot in the OTHER
+        // luminance class (a dark theme with a white background typed into the settings
+        // dialog) takes the built-in theme's inks of the new class, never light-gray legends
+        // and axis text on white. An explicit `layout.textColor` in the same patch always wins
+        // (this also keeps full persisted configs, which serialize every value, byte-exact on
+        // restore).
         const layoutPatch = config && typeof config === 'object' ? (config as { layout?: unknown }).layout : undefined;
-        const patchTextColor = layoutPatch && typeof layoutPatch === 'object' ? (layoutPatch as { textColor?: unknown }).textColor : undefined;
-        const explicitTextColor = typeof patchTextColor === 'string' && patchTextColor.trim().length > 0;
+        const named = (key: 'background' | 'textColor' | 'fontFamily'): boolean => {
+            const v = layoutPatch && typeof layoutPatch === 'object' ? (layoutPatch as Record<string, unknown>)[key] : undefined;
+            return typeof v === 'string' && v.trim().length > 0;
+        };
         const prevTheme = this.theme;
-        let inks = { textColor: next.layout.textColor, gridColor: prevTheme.gridColor, borderColor: prevTheme.borderColor };
-        if (!explicitTextColor && isDarkColor(next.layout.textColor) === isDarkColor(next.layout.background)) {
-            const rebase = isDarkColor(next.layout.background) ? DARK_THEME : LIGHT_THEME;
-            inks = { textColor: rebase.textColor, gridColor: rebase.gridColor, borderColor: rebase.borderColor };
+        const app = this.appTheme;
+        if (named('background')) this.chosenBackground = next.layout.background === app.background ? null : next.layout.background;
+        if (named('fontFamily')) this.chosenFontFamily = next.layout.fontFamily === app.fontFamily ? null : next.layout.fontFamily;
+        if (named('textColor')) {
+            const background = this.chosenBackground ?? app.background;
+            const ink = NativeRenderer.inksFor(background, app).textColor;
+            this.chosenText = next.layout.textColor === ink ? null : { color: next.layout.textColor, on: background };
         }
-        this.theme = { ...this.theme, background: next.layout.background, textColor: inks.textColor, gridColor: inks.gridColor, borderColor: inks.borderColor, fontFamily: next.layout.fontFamily };
+        this.theme = this.plotTheme(app);
         s.fontSize = next.layout.fontSize;
         // `mergeConfig` runs over the RESOLVED getConfig(), so a live "inherit the theme"
         // sentinel (null) comes back as its concrete value even when the patch never named
@@ -1258,7 +1271,7 @@ export class NativeRenderer implements IChartRenderer {
      */
     private factoryResetDocument(factory: ChartConfig): ChartConfig {
         // The snapshot's candle colors were its theme's; the reset gives the current theme's.
-        const doc = followThemeColors(factoryResetConfig(factory, this.chosenStyle), this.factoryTheme, this.appTheme);
+        const doc = this.followThemeSurface(followThemeColors(factoryResetConfig(factory, this.chosenStyle), this.factoryTheme, this.appTheme), this.factoryTheme, this.appTheme);
         const groups = { ...doc.marks.groups };
         for (const g of this.markGroupsInUse()) groups[g.id] = g.visible !== false;
         return { ...doc, marks: { ...doc.marks, groups } };
@@ -1532,6 +1545,66 @@ export class NativeRenderer implements IChartRenderer {
         return { ...theme, upColor: this.candleUp, downColor: this.candleDown };
     }
 
+    /** The inks (text, grid, border) that read on `background` under the app theme `app`: the
+     *  app theme's own when the background is in its luminance class, else the built-in
+     *  theme's of the background's class — so a dark background on the light theme gets the
+     *  dark theme's light text instead of the light theme's dark text. */
+    private static inksFor(background: string, app: VelaTheme): VelaTheme {
+        if (isDarkColor(background) === isDarkColor(app.background)) return app;
+        return isDarkColor(background) ? DARK_THEME : LIGHT_THEME;
+    }
+
+    /** The plot theme for the app theme `app`: its colors, except a background, text color or
+     *  font someone chose, which stay through theme switches. The text, grid and border inks
+     *  follow the background (see {@link inksFor}). A chosen text color shows while it reads
+     *  on the background, or on the background it was chosen on; otherwise the readable ink
+     *  stands in, and the chosen color returns with a background it reads on. */
+    private plotTheme(app: VelaTheme): VelaTheme {
+        const background = this.chosenBackground ?? app.background;
+        const inks = NativeRenderer.inksFor(background, app);
+        const chosen = this.chosenText;
+        const textColor = chosen && (chosen.on === background || isDarkColor(chosen.color) !== isDarkColor(background)) ? chosen.color : inks.textColor;
+        return this.deriveTheme({
+            ...app,
+            background,
+            textColor,
+            gridColor: inks.gridColor,
+            borderColor: inks.borderColor,
+            fontFamily: this.chosenFontFamily ?? app.fontFamily,
+        });
+    }
+
+    /** `config` with its surface colors (background, text, grid, border, divider, font) that
+     *  are the app theme `prev`'s moved to `next`'s; a color someone chose stays. */
+    private followThemeSurface(config: ChartConfig, prev: VelaTheme, next: VelaTheme): ChartConfig {
+        const { layout, grid, priceScale, panes } = config;
+        const background = layout.background === prev.background ? next.background : layout.background;
+        const was = NativeRenderer.inksFor(layout.background, prev);
+        const now = NativeRenderer.inksFor(background, next);
+        const text = (c: string) => (c === was.textColor ? now.textColor : c);
+        const gridInk = (c: string) => (c === was.gridColor ? now.gridColor : c);
+        const borderInk = (c: string) => (c === was.borderColor ? now.borderColor : c);
+        return {
+            ...config,
+            layout: { ...layout, background, textColor: text(layout.textColor), fontFamily: layout.fontFamily === prev.fontFamily ? next.fontFamily : layout.fontFamily },
+            grid: { vertLines: { ...grid.vertLines, color: gridInk(grid.vertLines.color) }, horzLines: { ...grid.horzLines, color: gridInk(grid.horzLines.color) } },
+            priceScale: { ...priceScale, borderColor: borderInk(priceScale.borderColor) },
+            panes: { ...panes, separatorColor: borderInk(panes.separatorColor) },
+        };
+    }
+
+    /** On a theme switch, the grid, border and divider colors still on the previous theme's
+     *  inks go back to inheriting (so they take the next theme's); a color someone chose stays.
+     *  A restored config writes every color out, so "inherit" alone can't tell them apart. */
+    private followThemeInks(prevPlot: VelaTheme, prevApp: VelaTheme): void {
+        const s = this.scene.style;
+        const follow = (color: string | null, ...inks: string[]): string | null => (color !== null && inks.includes(color) ? null : color);
+        s.gridVert = { ...s.gridVert, color: follow(s.gridVert.color, prevPlot.gridColor, prevApp.gridColor) };
+        s.gridHorz = { ...s.gridHorz, color: follow(s.gridHorz.color, prevPlot.gridColor, prevApp.gridColor) };
+        s.borderColor = follow(s.borderColor, prevPlot.borderColor, prevApp.borderColor);
+        s.separatorColor = follow(s.separatorColor, prevPlot.borderColor, prevApp.borderColor);
+    }
+
     /** The theme the chrome (drawing toolbar / settings popups) paints with: the live theme
      *  but pinned to the stable surface background, text, and border, so custom plot cosmetics
      *  never recolor the toolbar, gutters, or drawing UI chrome. */
@@ -1557,8 +1630,8 @@ export class NativeRenderer implements IChartRenderer {
     mount(container: HTMLElement, theme: VelaTheme): void {
         this.mountContainer = container;
         this.publishGutters();
-        this.theme = this.deriveTheme(theme);
         this.appTheme = theme;
+        this.theme = this.plotTheme(theme);
         // provisional chrome surface (refined by the first applyConfig)
         this.surfaceBackground = theme.background;
         this.surfaceTextColor = theme.textColor;
@@ -1968,9 +2041,12 @@ export class NativeRenderer implements IChartRenderer {
     };
 
     setTheme(theme: VelaTheme): void {
+        // The plot colors left to the theme move to the new theme's; the ones someone chose
+        // (background, text, grid, border, candles) stay — see plotTheme.
         this.followThemeCandles(this.appTheme, theme);
-        this.theme = this.deriveTheme(theme);
+        this.followThemeInks(this.theme, this.appTheme);
         this.appTheme = theme;
+        this.theme = this.plotTheme(theme);
         // a full app-theme swap re-bases the chrome surface
         this.surfaceBackground = theme.background;
         this.surfaceTextColor = theme.textColor;
