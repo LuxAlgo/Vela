@@ -1194,7 +1194,7 @@ defineDrawing<Record<string, never>, { slope: number }>({
 | Member | What it sets |
 |---|---|
 | `anchors` | How many points the tool takes. A count (default 2); a range `{ min, max }`, which the user ends with Enter or a double-click; or one entry per point: `{ role?, free?, hint? }`. `free` names the axes the point's handle moves along once placed (`'both'`, `'x'`, `'y'`, `'none'`), and `hint` is the prompt shown before that point is clicked. |
-| `placement` | `'click'` (default): one click per point. `'drag'`: press at the first point, release at the second. `'freehand'`: press and drag to capture a path; such a tool stays armed after each stroke. |
+| `placement` | `'click'` (default): one click per point. `'drag'`: press at the first point, release at the second. `'freehand'`: press and drag to capture a path; such a tool stays armed after each stroke, and paints at its full strength while you draw it (the other two show a fainter preview until the last point is in). |
 | `place(step)` | Runs for each click and for the cursor between clicks, so the preview shows what a click would commit. Return a point to constrain it. |
 | `placed(data)` | Placement ended: return the `props` to keep, such as values read from the chart. |
 | `angleSnap` | `true`: holding Shift locks a two-point tool to 45° steps. |
