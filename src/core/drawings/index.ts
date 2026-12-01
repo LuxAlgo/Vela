@@ -51,7 +51,6 @@ export {
     captureToolDefaults,
     applyToolDefaults,
     sanitizeToolDefaults,
-    builtinToolTemplates,
     type DrawingToolDefaults,
     type DrawingToolTemplate,
 } from './defaults';

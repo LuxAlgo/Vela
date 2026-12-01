@@ -224,6 +224,7 @@ registerIcon(
     // Pen + two stacked panes — drawing onto every linked chart at once.
     svg24('<path d="M13.8 4.2a2.1 2.1 0 0 1 3 3L8.5 15.5l-3.5 1 1-3.5Z"/><rect x="12.5" y="13.5" width="6" height="4.8" rx="1"/><path d="M15.5 18.3v1a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-2.8a1 1 0 0 0-1-1h-1"/>'),
 );
+registerIcon('bookmark', svg24('<path d="M7.5 3.5h9A1.5 1.5 0 0 1 18 5v15.2l-6-4.1-6 4.1V5a1.5 1.5 0 0 1 1.5-1.5Z"/>'));
 registerIcon('brush', svg24('<path d="M9.5 12 17 4.5a2.12 2.12 0 0 1 3 3L12.5 15"/><path d="M7 14a3 3 0 0 0-3 3c0 1.3-1.2 1.5-1.5 2 .8.9 2 1.5 3.5 1.5a3.5 3.5 0 0 0 3.5-3.5 3 3 0 0 0-2.5-3Z"/>'));
 registerIcon(
     'bucket',

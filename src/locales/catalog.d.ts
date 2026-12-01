@@ -542,7 +542,6 @@ export interface VelaCoreMessageCatalog {
     'drawing.settings.points': string;
     'drawing.settings.position': string;
     'drawing.settings.positionAlongTheLine': string;
-    'drawing.settings.presets': string;
     'drawing.settings.prices': string;
     'drawing.settings.profile': string;
     'drawing.settings.ratios': string;
@@ -551,7 +550,6 @@ export interface VelaCoreMessageCatalog {
     'drawing.settings.right': string;
     'drawing.settings.save': string;
     'drawing.settings.saveAsStyle': string;
-    'drawing.settings.saved': string;
     'drawing.settings.settings': string;
     'drawing.settings.show': string;
     'drawing.settings.showOn': string;
@@ -589,11 +587,6 @@ export interface VelaCoreMessageCatalog {
     'drawing.supersonic.label': string;
     'drawing.supersonic.mach': string;
     'drawing.supersonic.waveCount': string;
-    'drawing.template.demand': string;
-    'drawing.template.projection': string;
-    'drawing.template.resistance': string;
-    'drawing.template.supply': string;
-    'drawing.template.support': string;
     'drawing.text.label': string;
     'drawing.text.placeholder': string;
     'drawing.toolbar.addFavorite': string;
