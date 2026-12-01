@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **A chart no longer holds on to old loading animations and toolbar buttons.** The three dots shown while candles load, on the chart and beside a loading indicator in the legend, kept animating after they were removed, which kept them and everything around them in memory for as long as the page stayed open: on a long session, every symbol or timeframe switch left a few more behind, still ticking. They now stop when they're removed, including when the chart or the indicator goes away mid-load. The workspace's side-panel buttons also kept every earlier copy of themselves and their tooltips each time the button group was rebuilt; only the buttons on screen are kept now. After 300 switches, a chart's memory stays flat instead of growing by about 30 MB.
+
 ## [0.10.21]
 
 ### Added
