@@ -6,7 +6,7 @@ All notable changes to Vela, newest first.
 
 ### Added
 
-- **Apply and save a drawing's styles from its toolbar.** A selected drawing's toolbar now starts with a **Styles** button. It lists the styles you saved for that tool by name, so one click restyles the drawing, and hovering a style shows it on the drawing first. From the same menu you can save the drawing's current look under a name, delete a saved style, or reset the drawing to the tool's defaults, without opening its settings. With several drawings selected the button is hidden.
+- **Apply and save a drawing's styles from its toolbar.** A selected drawing's toolbar now starts with a **Styles** button. It lists the styles you saved for that tool by name, so one click restyles the drawing, and hovering a style shows it on the drawing first. From the same menu you can save the drawing's current look under a name, delete a saved style, or reset the drawing to the tool's defaults, without opening its settings. The toolbar stays where you dragged it. The menu works from the keyboard too: the arrow keys move through it, Delete removes the focused style, and Escape closes it. With several drawings selected the button is hidden.
 
 ### Changed
 

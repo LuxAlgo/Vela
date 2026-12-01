@@ -99,7 +99,8 @@ The panel leaves the chart usable: you can still drag the drawing's points while
 
 **Styles.** The bookmark button at the start of a selected drawing's toolbar, and the style
 menu in the panel's header, list the styles you saved for the tool, by name. **Save as style…**
-saves the drawing's current look under a name, and the × beside a style deletes it. Hover a style
+saves the drawing's current look under a name, and the × beside a style (or **Delete** on a
+focused one) deletes it. Hover a style
 to preview it on the drawing and click it to apply it. **Reset to default** returns the drawing to
 the tool's factory look. The button is hidden while several drawings are selected.
 

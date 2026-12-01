@@ -117,8 +117,9 @@ describe("styles on a drawing's toolbar", () => {
         s.openMenu();
         expect(s.stylesButton()!.getAttribute('aria-expanded')).toBe('true');
         expect(s.rowNames()).toEqual(['Daily levels', 'Save as style…', 'Reset to default']);
-        // The drawing wears the style it was just saved as.
-        expect(s.row('Daily levels').hasAttribute('data-current')).toBe(true);
+        // The drawing wears the style it was just saved as, and assistive tech is told so.
+        expect(s.row('Daily levels').getAttribute('role')).toBe('menuitemradio');
+        expect(s.row('Daily levels').getAttribute('aria-checked')).toBe('true');
         // A style is its name alone: no color chip beside it, just the name and its delete button.
         expect(s.row('Daily levels').querySelector('.vela-dsp-mi-dot')).toBeNull();
         expect(s.row('Daily levels').children).toHaveLength(2);
@@ -188,17 +189,75 @@ describe("styles on a drawing's toolbar", () => {
         name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
         expect(s.templates().map((t) => t.name)).toEqual(['Weekly']);
         expect(s.rowNames()).toContain('Weekly');
+        // The keyboard lands on the new style, which the drawing now wears.
+        expect(document.activeElement).toBe(s.row('Weekly'));
+        expect(s.row('Weekly').getAttribute('aria-checked')).toBe('true');
         // The bar stays open around the menu: saving is not a dismissal.
         expect(s.$('.vela-dpop')).not.toBeNull();
         s.popup.destroy();
     });
 
-    it('reset to default from the toolbar puts the drawing back to its tool defaults', () => {
+    it('reset to default from the toolbar puts the drawing back to its tool defaults, and a dragged toolbar stays put', () => {
         const s = setup(make('trendline'));
+        // Like the chart, a reset reopens the toolbar over the drawing.
+        let opens = 0;
+        const reset = s.actions.resetSettings;
+        s.actions.resetSettings = () => {
+            reset();
+            s.popup.open([s.live()], { x: 100, y: 200, w: 80, h: 40 }, s.actions);
+        };
+        const bar = s.$<HTMLElement>('.vela-dpop')!;
+        bar.style.left = '321px';
+        bar.style.top = '45px';
+        new MutationObserver((records) => (opens += records.reduce((n, r) => n + [...r.addedNodes].filter((x) => (x as HTMLElement).classList?.contains('vela-dpop')).length, 0))).observe(s.host, { childList: true });
         s.openMenu();
         s.row('Reset to default').click();
         expect(s.resets).toHaveLength(1);
         expect(s.$('.vela-dsp-menu')).toBeNull();
+        const after = s.$<HTMLElement>('.vela-dpop')!;
+        expect([after.style.left, after.style.top]).toEqual(['321px', '45px']);
+        return Promise.resolve().then(() => {
+            // The reset's own reopen is the only rebuild.
+            expect(opens).toBe(1);
+            s.popup.destroy();
+        });
+    });
+
+    it('closing the menu with Escape puts the keyboard back on the styles button', () => {
+        const s = setup(make('trendline'));
+        s.stylesButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        expect(s.$('.vela-dsp-menu')!.contains(document.activeElement)).toBe(true);
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(s.$('.vela-dsp-menu')).toBeNull();
+        expect(document.activeElement).toBe(s.stylesButton());
+        s.popup.destroy();
+    });
+
+    it('picking a style from the keyboard leaves the keyboard on the rebuilt styles button', () => {
+        const s = setup(make('trendline', 'd', { style: { lineColor: '#089981', lineWidth: 2, lineStyle: 'solid' } }));
+        s.actions.saveTemplate!('Support');
+        s.actions.patch({ 'style.lineWidth': 1 });
+        s.stylesButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        const old = s.stylesButton();
+        s.row('Support').click();
+        expect(s.live().style.lineWidth).toBe(2);
+        expect(s.stylesButton()).not.toBe(old);
+        expect(document.activeElement).toBe(s.stylesButton());
+        s.popup.destroy();
+    });
+
+    it('Delete on a focused style removes it and moves to the next row', () => {
+        const s = setup(make('trendline'));
+        s.actions.saveTemplate!('Daily');
+        s.actions.patch({ 'style.lineWidth': 3 });
+        s.actions.saveTemplate!('Weekly');
+        s.stylesButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        expect(document.activeElement).toBe(s.row('Daily'));
+        expect(s.row('Daily').getAttribute('aria-keyshortcuts')).toBe('Delete');
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+        expect(s.templates().map((t) => t.name)).toEqual(['Weekly']);
+        expect(s.rowNames()).toEqual(['Weekly', 'Save as style…', 'Reset to default']);
+        expect(document.activeElement).toBe(s.row('Weekly'));
         s.popup.destroy();
     });
 

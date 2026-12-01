@@ -804,7 +804,10 @@ export class DrawingSettingsPopup {
             this.closeMenu();
             this.hideTip();
             const drawing = actions.resolve();
-            if (!drawing) return;
+            const bar = this.el;
+            if (!drawing || !bar) return;
+            // Where the bar stands now: a pick keeps it there, even if it was dragged.
+            const at = { left: bar.style.left, top: bar.style.top };
             const pop = openStyleMenu(b, {
                 host: this.host,
                 theme: this.theme,
@@ -813,7 +816,7 @@ export class DrawingSettingsPopup {
                 actions,
                 align: 'start',
                 focusFirst: e.detail === 0,
-                onApplied: () => this.rebuildInPlace(),
+                onApplied: () => this.rebuildInPlace(bar, at),
                 onClose: () => {
                     if (this.menuPop === pop) {
                         this.menuPop = null;
@@ -827,20 +830,21 @@ export class DrawingSettingsPopup {
         return b;
     }
 
-    /** Rebuild the single-drawing bar for its drawing as it is now, keeping it where it stands
-     *  (the user may have dragged it) — after a change the bar's controls must reflect. */
-    private rebuildInPlace(): void {
+    /** After a style change, show the bar for the drawing as it is now at `at`, where `was` stood:
+     *  rebuilt so its controls show the new look, unless the change already rebuilt it (a reset
+     *  reopens the bar). The keyboard stays on the styles button. */
+    private rebuildInPlace(was: HTMLElement, at: { left: string; top: string }): void {
         const cur = this.current;
+        const drawing = cur?.actions.resolve();
+        if (!cur || !drawing) return;
+        const focused = was.contains(document.activeElement);
+        if (this.el === was) this.open([drawing], cur.anchor, cur.actions, this.onClose ?? undefined);
         const el = this.el;
-        if (!cur || !el) return;
-        const drawing = cur.actions.resolve();
-        if (!drawing) return;
-        const { left, top } = el.style;
-        this.open([drawing], cur.anchor, cur.actions, this.onClose ?? undefined);
-        if (!this.el) return;
-        this.el.style.left = left;
-        this.el.style.top = top;
+        if (!el) return;
+        el.style.left = at.left;
+        el.style.top = at.top;
         this.reposition();
+        if (focused) el.querySelector<HTMLElement>('[data-styles]')?.focus();
     }
 
     /** The trailing kebab overflow — duplicate, z-order actions, reset settings, then the

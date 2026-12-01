@@ -20,7 +20,7 @@ export const STYLE_MENU_TEXT = {
 const TEXT = STYLE_MENU_TEXT;
 
 const STYLE_ID = 'vela-dsm-styles';
-const STYLE_REV = '2';
+const STYLE_REV = '3';
 
 const CROSS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>';
 
@@ -36,7 +36,7 @@ function ensureStyles(): void {
 .vela-dsp-menu { min-width: 220px; max-height: 320px; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 1px; }
 .vela-dsp-mi { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; height: 30px; border-radius: ${t.radius.sm}; color: inherit; }
 .vela-dsp-mi:hover, .vela-dsp-mi:focus-visible { background: ${t.hover.strong}; }
-.vela-dsp-mi[data-current] { color: ${t.fg.bright}; font-weight: 600; }
+.vela-dsp-mi[aria-checked='true'] { color: ${t.fg.bright}; font-weight: 600; }
 .vela-dsp-mi > .vela-dsp-mi-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-dsp-mi-x { all: unset; cursor: pointer; flex: none; width: 24px; height: 24px; border-radius: ${t.radius.sm}; display: flex; align-items: center; justify-content: center; color: ${t.fg.muted}; }
 .vela-dsp-mi-x:hover { background: ${t.hover}; color: ${t.danger}; }
@@ -102,6 +102,9 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
         onClose: () => {
             o.actions.preview?.(null);
             anchor.setAttribute('aria-expanded', 'false');
+            // The menu may already be gone, dropping the keyboard onto the page: hand it back.
+            const at = document.activeElement;
+            if (!at || at === document.body || el.contains(at)) anchor.focus();
             o.onClose?.();
         },
     });
@@ -121,15 +124,19 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
         rows[next]!.focus();
     });
 
-    const fill = (): void => {
+    /** Lay the rows out again, then put the keyboard on the drawing's current style or on the
+     *  row now at `focus` (the one after a deleted style). */
+    const fill = (focus?: 'current' | number): void => {
         el.replaceChildren();
         const saved = toolStyles(o.actions);
         const item = (tpl: DrawingToolTemplate): HTMLElement => {
             const row = document.createElement('button');
             row.type = 'button';
             row.className = 'vela-dsp-mi';
-            row.setAttribute('role', 'menuitem');
-            if (matchesTemplate(o.live(), tpl.settings)) row.dataset.current = '';
+            // A radio item: assistive tech announces which style the drawing wears.
+            row.setAttribute('role', 'menuitemradio');
+            row.setAttribute('aria-checked', String(matchesTemplate(o.live(), tpl.settings)));
+            row.setAttribute('aria-keyshortcuts', 'Delete');
             const name = document.createElement('span');
             name.className = 'vela-dsp-mi-t';
             name.textContent = styleName(tpl, o.t);
@@ -139,12 +146,22 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
             x.setAttribute('role', 'button');
             x.setAttribute('aria-label', o.t(TEXT.deleteStyle, { name: styleName(tpl, o.t) }));
             x.innerHTML = CROSS;
-            x.addEventListener('click', (e) => {
-                e.stopPropagation();
+            const remove = (): void => {
+                const at = [...el.querySelectorAll('.vela-dsp-mi')].indexOf(row);
                 o.actions.preview?.(null);
                 o.actions.removeTemplate?.(tpl.name);
-                fill();
+                fill(at);
                 o.onSavedChange?.();
+            };
+            x.addEventListener('click', (e) => {
+                e.stopPropagation();
+                remove();
+            });
+            // The × is for the pointer; from the keyboard, Delete removes the focused style.
+            row.addEventListener('keydown', (e) => {
+                if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+                e.preventDefault();
+                remove();
             });
             row.appendChild(x);
             row.addEventListener('pointerenter', () => o.actions.preview?.(tpl.settings));
@@ -171,6 +188,9 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
             o.onApplied();
         });
         el.appendChild(reset);
+        const rows = [...el.querySelectorAll<HTMLElement>('.vela-dsp-mi')];
+        const target = focus === 'current' ? el.querySelector<HTMLElement>('[aria-checked="true"]') : focus == null ? null : rows[Math.min(focus, rows.length - 1)];
+        target?.focus();
     };
     fill();
     anchor.setAttribute('aria-expanded', 'true');
@@ -180,7 +200,7 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
 }
 
 /** "Save as style…": a menu row that turns into a name field. */
-function saveRow(o: StyleMenuOptions, refill: () => void): HTMLElement {
+function saveRow(o: StyleMenuOptions, refill: (focus: 'current') => void): HTMLElement {
     const wrap = document.createElement('div');
     const start = document.createElement('button');
     start.type = 'button';
@@ -202,13 +222,12 @@ function saveRow(o: StyleMenuOptions, refill: () => void): HTMLElement {
             const name = input.value.trim();
             if (!name) return;
             o.actions.saveTemplate?.(name);
-            refill();
+            refill('current');
             o.onSavedChange?.();
         };
         input.addEventListener('keydown', (ev) => {
             ev.stopPropagation();
             if (ev.key === 'Enter') commit();
-            if (ev.key === 'Escape') refill();
         });
         form.append(input, save);
         wrap.replaceChildren(form);
