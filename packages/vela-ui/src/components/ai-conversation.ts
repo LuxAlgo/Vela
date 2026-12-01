@@ -1,6 +1,7 @@
 // AiConversation: the scrolling column of a chat. It stays at its end while a response
-// streams in, and lets go as soon as the user scrolls back to read; a round button then
-// appears over the end of the column and returns there. With nothing in it, it shows its empty
+// streams in, and lets go at the reader's first move back, by wheel, touch, key or scrollbar,
+// however fast the response grows; a round button then appears over the end of the column
+// and returns there. A pointer held on the column (a text selection) pauses the following. With nothing in it, it shows its empty
 // state, centered. The messages go in `content`, a centered column of a readable width. To
 // screen readers it is a log: additions are announced without stealing the focus.
 import { css, defineStyles } from '../lib/css';
@@ -30,7 +31,7 @@ export interface AiConversationProps {
     label?: string;
     /** What shows while there is no message: the props of an Empty, or an element. */
     empty?: EmptyProps | HTMLElement;
-    /** px from the end still counted as "at the end" (default 24). */
+    /** How close to the end, in px, a reader who scrolls back down must come for the column to follow again (default 24). */
     threshold?: number;
     /** The column left its end, or returned to it. */
     onStickChange?: (atEnd: boolean) => void;

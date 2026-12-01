@@ -71,6 +71,13 @@ What they stand on is published too, for a chat of your own: `@luxalgo/vela-ui/m
   machine. The model selector's list runs the listbox machine, inside the kit's Dialog. A
   machine must be stopped: call `destroy()`, or `disposeWithin(root)` on a subtree you
   discard. `AiConversation.clear()` and `AiMessage.destroy()` do it for what they hold.
+- **Following never fights the reader.** The conversation lets go at the first move toward
+  the start, by wheel, touch, key or scrollbar, even while a response grows faster than the
+  reader scrolls. While a pointer is held on it (a text selection, a drag of the scrollbar),
+  arriving content does not move the page. A scroll the layout causes, such as reasoning that
+  folds, does not let go. Following resumes when the reader scrolls back to within
+  `threshold` px of the end, or presses the button. `stickToBottom` gives the same to a
+  scroller of your own.
 - **Embedded buttons are kit Buttons.** The send, attach, copy, remove and suggestion buttons
   keep the `button` slot, so a theme that restyles buttons restyles them too. Reach one
   from its parent part, for example `[data-slot='ai-prompt-input-footer'] > [data-slot='button']`.
