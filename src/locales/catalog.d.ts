@@ -427,9 +427,13 @@ export interface VelaCoreMessageCatalog {
     'drawing.position.showHeader': string;
     'drawing.position.showLossSize': string;
     'drawing.position.showPrices': string;
+    'drawing.position.showProgress': string;
     'drawing.position.showStopLabel': string;
     'drawing.position.showTargetLabel': string;
     'drawing.position.showText': string;
+    'drawing.position.state.open': string;
+    'drawing.position.state.stopped': string;
+    'drawing.position.state.targetHit': string;
     'drawing.position.stopLabel': string;
     'drawing.position.stopLabelAt': string;
     'drawing.position.stopPrice': string;

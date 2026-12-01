@@ -4,6 +4,10 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **Long and Short Position boxes follow the trade.** Once a candle reaches a position's entry, the box shows the trade as open: the stretch price has covered since the fill is shaded darker, from the fill candle to the newest one and from the entry to the current price, in the color of the zone price sits in, with a dashed line from the fill to the current price. The header adds `Open +x%` (or `−x%`). When a candle reaches the target or the stop, the shading and the line stop at that candle, a dot marks the exit, and the header reads `Target hit +x%` or `Stopped −x%`. Only candles inside the box count. A candle that reaches both the target and the stop counts as stopped, since the order within a candle is unknown, and the fill candle counts as reaching the target only when it closes at or past it. It works on live data and in bar replay. **Show trade progress** in the position's settings turns it off.
+
 ### Fixed
 
 - **Touch keeps working after the device loses track of a finger.** Some Android browsers and in-app views never report that a finger lifted. The next touch then started a zoom with a single finger, which stopped the chart with an error, or the chart ignored every touch after it. A finger the chart can no longer follow (one whose lift never came, one another element took over, or one that was down when the page was hidden) is now let go, and the next touch pans, zooms, taps and draws as usual. Zooming still needs two fingers on the screen.
