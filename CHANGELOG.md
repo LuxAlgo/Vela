@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **A replay that starts before the loaded history opens with candles to read.** Starting a replay earlier than the bars on the chart, or switching to a lower timeframe during one, used to load history only up to the start time, so the chart showed one or two candles. The replay now loads about a screen of bars before the start time too. When the start time is older than anything the data source serves, for example past what a plan allows, the chart no longer drops to a single candle at its oldest bar: the replay starts a screen of bars into the history it does have, and `replay:start` reports `clamped` with the time you asked for and the oldest time available, so an app can tell the user the date is out of reach. The same applies after a timeframe switch the new bars can't follow back. In a multi-chart replay, a chart whose history starts after the shared replay time now shows no bars and waits until the replay reaches its first one, instead of running ahead of the other charts. `chart.replay.start` takes `beforeHistory: 'wait'` for the same behavior on a single chart.
+
 ## [0.10.21]
 
 ### Added
