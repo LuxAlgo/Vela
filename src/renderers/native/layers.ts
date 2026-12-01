@@ -84,6 +84,16 @@ export interface RendererLayerInstance {
     /** Return true while the layer needs CONTINUOUS frames (a pulse/fade) — keeps the animator alive. */
     animating?(): boolean;
     /**
+     * Whether the layer has anything to paint this frame. Asked before `render`. Return false
+     * and the renderer skips `render` and parks the canvas at 0×0, which frees its pixel
+     * memory: a full-size canvas costs its width × height × 4 bytes, several times over on the
+     * GPU, even when it shows nothing. Return true again and the canvas is back at the plot's
+     * size, blank, before that frame's `render`. Keep it cheap (it runs every frame) and keep
+     * returning true while something fades out. Omit it and the canvas stays full size, as a
+     * layer that paints most of the time wants.
+     */
+    hasContent?(args: RendererLayerArgs): boolean;
+    /**
      * How the base painting (candles, grid) should be dimmed/slimmed under this layer for
      * the CURRENT frame — a gradual counterpart of the chart type's all-or-nothing
      * `basePainting: 'none'`. Called after `render` on every mounted layer that implements

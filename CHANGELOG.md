@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **A renderer layer with nothing to show can give its memory back.** Every layer registered with `registerRendererLayer` gets its own canvas the size of the chart, and a blank one costs as much memory as a full one: about 300 MB of graphics memory per chart for an app that registers a few dozen layers on a wide screen. A layer instance can now implement `hasContent(args)`, asked before each frame: while it returns false, the renderer skips the layer's `render` and keeps its canvas at 0 × 0, so it holds no memory, and when it returns true the canvas is back at the chart's size before the layer paints. Layers without it keep a full-size canvas, as before.
+
 ## [0.10.21]
 
 ### Added

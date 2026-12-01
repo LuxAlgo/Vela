@@ -120,6 +120,8 @@ interface ExtLayer {
     channel: string;
     /** The indicator instance this entry is dedicated to (null = the base entry). */
     owner: string | null;
+    /** The layer said it has nothing to paint: its canvas holds no pixels (0×0) until it does. */
+    parked?: boolean;
 }
 
 const PRICE_PANE_ID = 'price';
@@ -3659,9 +3661,30 @@ export class NativeRenderer implements IChartRenderer {
             if (!l.def.repaintOnCursor) continue;
             const lp = this.layerPane(l) ?? pane;
             if (lp.collapsed || this.layerHiddenWithCandles(l)) continue; // blanked by the data frame; nothing to hover
-            l.instance.render(this.extLayerArgs(l, lp.scale, lp.bounds, nowMs));
+            const args = this.extLayerArgs(l, lp.scale, lp.bounds, nowMs);
+            if (this.layerHasContent(l, args)) l.instance.render(args);
             if (this.animZoom.on && l.instance.animating?.()) this.animator.start();
         }
+    }
+
+    /**
+     * Ask a layer whether it has anything to paint (its optional `hasContent`), and hold its
+     * canvas to the answer: parked at 0×0 while it has nothing, so an empty layer costs no
+     * pixel memory, and back at the plot's size before the frame it paints again.
+     */
+    private layerHasContent(l: ExtLayer, args: RendererLayerArgs): boolean {
+        if (!l.instance.hasContent) return true;
+        const has = l.instance.hasContent(args);
+        if (!has && !l.parked) {
+            l.parked = true;
+            l.canvas.width = 0;
+            l.canvas.height = 0;
+        } else if (has && l.parked) {
+            l.parked = false;
+            l.canvas.width = this.dataCanvas.width;
+            l.canvas.height = this.dataCanvas.height;
+        }
+        return has;
     }
 
     /** Blank one SDK layer canvas (a collapsed host pane suppresses the layer's painting). */
@@ -3742,7 +3765,7 @@ export class NativeRenderer implements IChartRenderer {
                     continue;
                 }
                 const args = this.extLayerArgs(l, lp.scale, lp.bounds, nowMs);
-                l.instance.render(args);
+                if (this.layerHasContent(l, args)) l.instance.render(args);
                 // Any mounted layer may dim/slim the base painting (chart type or overlay)
                 // — folded this same frame, applied below before the backend paints. Only
                 // layers ON the price pane get a say: one moved to its own pane no longer
@@ -4693,7 +4716,15 @@ export class NativeRenderer implements IChartRenderer {
         size(this.dataCanvas);
         size(this.backdropCanvas);
         size(this.volumeCanvas);
-        for (const l of this.extLayers) size(l.canvas);
+        // A parked layer (nothing to paint, see layerHasContent) keeps its 0×0 backing: it takes
+        // the plot's size when it next has something to paint.
+        for (const l of this.extLayers) {
+            if (!l.parked) size(l.canvas);
+            else {
+                l.canvas.style.width = `${pw}px`;
+                l.canvas.style.height = `${ph}px`;
+            }
+        }
         size(this.vpvrCanvas);
         size(this.chromeCanvas);
         size(this.drawingsCanvas);
