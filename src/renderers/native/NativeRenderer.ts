@@ -53,6 +53,7 @@ import type { Unsubscribe } from '../../core/util/types';
 import { SecondClock, clockCorrection, type WallClock } from '../../core/util/wall-clock';
 import { isLineLikeSeries, seriesShownOn, type SeriesSpec, type SeriesSurface } from '../../core/model/series';
 import { InputsUI, type LegendPlotValue } from '../shared/InputsUI';
+import { stopAnimations } from '../shared/stop-animations';
 import { PaneControls } from './chrome/PaneControls';
 import { AxisScaleButtons, type AxisScaleView } from './chrome/AxisScaleButtons';
 import { NATIVE_CAPABILITIES, supportsWebGL2 } from './capabilities';
@@ -784,8 +785,7 @@ export class NativeRenderer implements IChartRenderer {
         // Tables need no special handling here: they paint through the interleave slices,
         // and the backend paints nothing on an emptied (bar-less) chart.
         if (!loading || !this.wrapper) {
-            this.loadingEl?.remove();
-            this.loadingEl = null;
+            this.removeLoading();
             return;
         }
         if (this.loadingEl) return;
@@ -810,6 +810,15 @@ export class NativeRenderer implements IChartRenderer {
         }
         this.wrapper.appendChild(el); // appended last ⇒ above the canvases, still under dialogs
         this.loadingEl = el;
+    }
+
+    /** Take the loading dots down, their animations (and any a host drew into them) first. */
+    private removeLoading(): void {
+        const el = this.loadingEl;
+        if (!el) return;
+        stopAnimations(el);
+        el.remove();
+        this.loadingEl = null;
     }
 
     /**
@@ -2096,8 +2105,7 @@ export class NativeRenderer implements IChartRenderer {
 
     destroy(): void {
         if (this.introRaf != null) cancelAnimationFrame(this.introRaf);
-        this.loadingEl?.remove();
-        this.loadingEl = null;
+        this.removeLoading();
         if (this.countdownUnsub != null) { this.countdownUnsub(); this.countdownUnsub = null; }
         this.scheduler?.destroy();
         this.animator?.stop();

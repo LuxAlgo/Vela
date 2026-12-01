@@ -17,6 +17,7 @@ import {
     type InputsUIChange,
 } from './IndicatorInputsDialog';
 import { css } from '@luxalgo/vela-ui/css';
+import { stopAnimations } from './stop-animations';
 
 export type { InputsUIChange } from './IndicatorInputsDialog';
 export {
@@ -1076,7 +1077,10 @@ export class InputsUI {
         const row = this.rows.get(id);
         if (!row) return;
         const el = row.statusEl;
-        el.replaceChildren(); // the load dots (and their Web Animations) die with the children
+        // The load dots' Web Animations would outlive the dots (see stopAnimations); the live
+        // dot's CSS pulse sits on `el` itself and stays.
+        for (const child of el.children) stopAnimations(child);
+        el.replaceChildren();
         if (status === 'idle') {
             el.style.cssText = 'display:none;box-sizing:border-box;flex:none;';
             return;
@@ -1196,6 +1200,7 @@ export class InputsUI {
         const row = this.rows.get(id);
         for (const bubble of row?.callouts ?? []) bubble.destroy(); // an open panel must not outlive its row
         row?.menu.destroy();
+        if (row) stopAnimations(row.statusEl);
         row?.el.remove();
         this.rows.delete(id);
         this.disposeTips(this.rowTips, id);
@@ -1220,6 +1225,7 @@ export class InputsUI {
         for (const id of [...this.extrasTips.keys()]) this.disposeTips(this.extrasTips, id);
         for (const id of [...this.calloutTips.keys()]) this.disposeTips(this.calloutTips, id);
         for (const row of this.rows.values()) for (const bubble of row.callouts) bubble.destroy();
+        for (const row of this.rows.values()) stopAnimations(row.statusEl);
         for (const lg of this.legends.values()) lg.remove();
         this.legends.clear();
         this.rows.clear();
