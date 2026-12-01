@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 };
 
 import { VelaWorkspace } from '../src/workspace/VelaWorkspace';
+import { ChartCell } from '../src/workspace/ChartCell';
 
 beforeAll(() => {
     Element.prototype.animate ??= (() => ({ cancel() {}, finish() {}, addEventListener() {} })) as unknown as Element['animate'];
@@ -141,5 +142,26 @@ describe('tearing down a workspace with an unsaved edit', () => {
 
         expect(onStateChanged).toHaveBeenCalledTimes(1);
         expect(writes.length).toBe(writesAfterUnload);
+    });
+
+    it('a workspace whose constructor threw does not save over the stored document on unload', () => {
+        const writes: string[] = [];
+        const restore = vi.spyOn(ChartCell.prototype, 'restorePersistedExt').mockImplementation(() => {
+            throw new Error('host callback failed');
+        });
+        try {
+            expect(() =>
+                mountWorkspace({
+                    persist: 'test-destroy-flush-throw',
+                    storage: { get: () => null, set: (_key: string, value: string) => void writes.push(value) },
+                }),
+            ).toThrow('host callback failed');
+        } finally {
+            restore.mockRestore();
+        }
+
+        window.dispatchEvent(new Event('beforeunload'));
+
+        expect(writes).toEqual([]);
     });
 });

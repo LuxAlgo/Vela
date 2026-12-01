@@ -2004,7 +2004,7 @@ export class VelaWorkspace {
 
     /** Write the current state through the storage adapter now (fire-and-forget). */
     private persistNow(): void {
-        if (this.persistKey === null || this.destroyed) return;
+        if (this.persistKey === null || this.destroyed || !this.booted) return;
         try {
             void this.storage.set(this.persistKey, encodeState(this.getState()));
         } catch {
