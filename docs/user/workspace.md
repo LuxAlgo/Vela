@@ -358,6 +358,11 @@ ws.replay.on('replay:step', ({ cursorTime, remaining }) => updateUi(cursorTime, 
   other chart keeps exactly the bars that had **closed** by then: next to a 1h chart rewound to
   10:00, a 15m chart shows its 10:45 bar and a daily chart ends on the day before. A market
   closed over the weekend never shows Monday while the clock is still on Sunday.
+- **A chart whose history starts later waits.** A cell that cannot reach the shared time (its
+  market started later, or its source serves no further back) shows no bars, never bars from
+  ahead of the clock, and reveals its first bar once the clock reaches that bar's close. When
+  `from` itself is out of the reference cell's reach, that cell starts a screen of bars into
+  its history, as `chart.replay.start` does, and `replay:start` reports `clamped`.
 - **The finest timeframe sets the pace.** A step moves the clock to the next bar close on any
   chart, and each chart reveals what closed by then, so a coarser chart shows its bar the
   moment it completes. In a multi-chart layout, bars are revealed whole. A single-chart

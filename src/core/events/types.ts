@@ -201,8 +201,9 @@ export interface VelaEventMap extends Record<string, unknown> {
   "history:progress": { loaded: number; target: number };
   /**
    * The history load finished: `'depth'` = the requested bar count is loaded, `'genesis'` =
-   * the source has nothing older (full available history), `'aborted'` = a fetch failed or
-   * the data was non-monotonic — the chart keeps what loaded. Fires exactly once, including
+   * the source serves nothing older (the start of its history, or as far back as it serves
+   * this chart), `'aborted'` = a fetch failed or the data was non-monotonic — the chart
+   * keeps what loaded. Fires exactly once, including
    * for small/offline charts (immediately after their single load).
    */
   "history:complete": {
@@ -210,8 +211,22 @@ export interface VelaEventMap extends Record<string, unknown> {
     oldestTime: number;
     barsLoaded: number;
   };
-  /** Replay mode began (or seeked): the chart shows history up to `cursorTime`, `remaining` bars are hidden. */
-  "replay:start": { cursorTime: number; remaining: number };
+  /**
+   * Replay mode began (or seeked): the chart shows history up to `cursorTime`, `remaining`
+   * bars are hidden. When the requested time is older than every bar the source serves,
+   * `requestedFrom` is that time and `oldest` the open time of the oldest bar served, and
+   * either `clamped` is true (the replay starts a screen of bars into the history instead —
+   * `cursorTime` is later than asked) or `waiting` is true (`beforeHistory: 'wait'`: no bar
+   * on screen yet, `cursorTime` is the requested time).
+   */
+  "replay:start": {
+    cursorTime: number;
+    remaining: number;
+    clamped?: boolean;
+    waiting?: boolean;
+    requestedFrom?: number;
+    oldest?: number;
+  };
   /** One hidden bar was revealed (it also fires `bar`, like a live bar). A bar played tick
    *  by tick steps once, when its last tick settles it. */
   "replay:step": { cursorTime: number; remaining: number };
