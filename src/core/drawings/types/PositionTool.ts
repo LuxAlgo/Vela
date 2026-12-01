@@ -54,7 +54,7 @@ export type PositionTrade =
  * touched the target first.
  */
 export function computePositionTrade(bars: ReadonlyArray<PositionTradeBar>, entry: number, stop: number, target: number): PositionTrade {
-    if (!(Math.abs(target - entry) > 0) || !(Math.abs(entry - stop) > 0)) return { status: 'pending' };
+    if (!((target - entry) * (entry - stop) > 0)) return { status: 'pending' };
     const long = target > entry;
     const hitsTarget = (b: PositionTradeBar): boolean => (long ? b.high >= target : b.low <= target);
     const hitsStop = (b: PositionTradeBar): boolean => (long ? b.low <= stop : b.high >= stop);
@@ -179,7 +179,13 @@ export class PositionTool extends Drawing {
         const from = proj.barMs ? entry.time - proj.barMs + 1 : entry.time;
         const key = proj.barsKey === undefined ? null : `${proj.barsKey}#${from}|${end}|${entry.price}|${stop.price}|${target.price}`;
         if (key !== null && this.tradeCache?.key === key) return this.tradeCache.trade;
-        const trade = computePositionTrade(proj.barsInRange(from, end), entry.price, stop.price, target.price);
+        const raw = proj.barsInRange(from, end);
+        // On variable-length bars (e.g. monthly, DST), stepping back by median `barMs` can pull in
+        // a shorter bar before the one holding `entry.time` — advance to the bar that actually holds it.
+        let start = 0;
+        while (start + 1 < raw.length && raw[start + 1]!.time <= entry.time) start += 1;
+        const bars = start > 0 ? raw.slice(start) : raw;
+        const trade = computePositionTrade(bars, entry.price, stop.price, target.price);
         if (key !== null) this.tradeCache = { key, trade };
         return trade;
     }
@@ -399,10 +405,11 @@ export class PositionTool extends Drawing {
         }
         const side = p.target >= p.entry ? 1 : -1;
         const change = ((trade.lastPrice - p.entry) / p.entry) * 100 * side;
+        const rounded = Math.round(change * 100) / 100;
         return textOf(i18n, POSITION_TEXT.open, {
             header,
-            sign: change < 0 ? '−' : '+',
-            percent: localizeNumberText(Math.abs(change).toFixed(2), i18n),
+            sign: rounded < 0 ? '−' : '+',
+            percent: localizeNumberText(Math.abs(rounded).toFixed(2), i18n),
         });
     }
 

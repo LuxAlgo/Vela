@@ -125,4 +125,52 @@ describe('position tool / trade progress', () => {
         const restored = deserializeDrawing(d.serialize()) as PositionTool;
         expect(restored.showProgress).toBe(false);
     });
+
+    it('variable-length bars (e.g. monthly) do not pull in a shorter bar before the entry', () => {
+        const jan = Date.UTC(2026, 0, 1);
+        const feb = Date.UTC(2026, 1, 1);
+        const mar = Date.UTC(2026, 2, 1);
+        const apr = Date.UTC(2026, 3, 1);
+        const may = Date.UTC(2026, 4, 1);
+        const series: PositionTradeBar[] = [
+            { time: jan, open: 55, high: 56, low: 54, close: 55 },
+            { time: feb, open: 55, high: 55, low: 44, close: 46 }, // hits entry + stop BEFORE the box
+            { time: mar, open: 55, high: 58, low: 54, close: 56 },
+            { time: apr, open: 56, high: 59, low: 55, close: 57 },
+            { time: may, open: 57, high: 59, low: 55, close: 58 },
+        ];
+        const proj: Projector = {
+            ...projector(series, 'monthly'),
+            barMs: 31 * 86_400_000, // median month length (31d), longer than February (28d)
+        };
+        const d = createDrawing('position', {
+            paneId: 'price',
+            anchors: [
+                { time: mar, price: 50 },
+                { time: may, price: 45 },
+                { time: may, price: 60 },
+            ],
+        })! as PositionTool;
+        expect(d.trade(proj)).toEqual({ status: 'pending' });
+        // An entry placed partway through March still includes March's candle (and not February's).
+        const midMar = createDrawing('position', {
+            paneId: 'price',
+            anchors: [
+                { time: mar + 2 * 86_400_000, price: 55 },
+                { time: may, price: 45 },
+                { time: may, price: 60 },
+            ],
+        })! as PositionTool;
+        expect(midMar.trade(proj)).toEqual({ status: 'open', fillTime: mar, lastTime: may, lastPrice: 58 });
+    });
+
+    it('ignores degenerate setups where stop and target sit on the same side of entry', () => {
+        expect(computePositionTrade(bars([[50, 52, 49, 51]]), 50, 55, 60)).toEqual({ status: 'pending' });
+        expect(computePositionTrade(bars([[50, 52, 49, 51]]), 50, 45, 40)).toEqual({ status: 'pending' });
+    });
+
+    it('rounds tiny losses to +0.00% instead of showing −0.00%', () => {
+        const d = longBox();
+        expect(d.headerLabel(undefined, { status: 'open', fillTime: 0, lastTime: HR, lastPrice: 49.999 })).toBe('LONG  ·  R:R 2.00  ·  Open +0.00%');
+    });
 });
