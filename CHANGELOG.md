@@ -4,6 +4,16 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **Heatmaps.** An app or a plugin can now paint a heatmap on a chart: a grid of values over time and price, shown as colored cells behind or in front of the candles. Resting orders in a book, estimated liquidation levels and exposure by strike are all one description away. `defineHeatmap` from `@luxalgo/vela/plugin` registers a heatmap type: you say where its data comes from and how values become colors, then add it with `chart.addNativeIndicator(type)`. It gets a legend row, a settings dialog, a place in the object tree and in saved layouts, like any indicator, and it can sit on the price pane or in a pane of its own. Columns are keyed by time and need not match the chart's bars: several per bar, one per bar or one per several all land where they belong. Rows are price steps of equal height, or any heights for values at irregular prices, and a column can be given as one value per row or as price and size pairs. The color scale takes a built-in or custom ramp, explicit or automatic bounds, a square-root, logarithmic or power curve, flat color classes, a neutral middle for signed values, and two ramps split at a price or at the latest price. Cells draw as tiles, as bands blended between rows, as a surface blended in both directions, as dashes that thicken with the value, or as dots that grow with it. Contour lines can mark where the values cross the levels you choose, and a heatmap can draw lines of its own over its cells, such as the price of each column's largest value. A heatmap can also print each cell's value where it fits, show the newest column as bars against the right edge, show a color bar, and show a readout or a magnified card of the cells under the pointer. It stays fast on long histories: zoomed out, cells that share a pixel are combined so that thin walls stay visible, and a live update re-reads one column. Cells are colored on the GPU where the device has one, and by a canvas painter where it does not.
+
+- **A renderer layer can sit over every other layer.** `registerRendererLayer` takes `placement: 'top'` for a layer that must stay readable whatever is stacked under it, such as a readout or a legend. It sits over the layers of indicators the user brought to the front, which an `'above-data'` layer does not.
+
+### Changed
+
+- **A layer placed below the data starts its indicator behind the candles.** A native indicator that paints through a renderer layer used to start in front of the candles whatever the layer's `placement`. One whose layer declares `placement: 'below-data'` now starts behind them, where the layer says it belongs. The user can still restack it from the object tree, and a saved order is kept.
+
 ### Fixed
 
 - **Touch keeps working after the device loses track of a finger.** Some Android browsers and in-app views never report that a finger lifted. The next touch then started a zoom with a single finger, which stopped the chart with an error, or the chart ignored every touch after it. A finger the chart can no longer follow (one whose lift never came, one another element took over, or one that was down when the page was hidden) is now let go, and the next touch pans, zooms, taps and draws as usual. Zooming still needs two fingers on the screen.

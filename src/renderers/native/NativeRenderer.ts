@@ -2453,7 +2453,9 @@ export class NativeRenderer implements IChartRenderer {
         // Default z = mount order (later ⇒ in front) — except a native that paints through
         // an SDK layer: its canvas stacks ABOVE the data canvas by default, so its key must
         // say so or the recorded order (object tree, seriesOrder reads) starts out a lie.
-        if (model.native && this.extLayers.some((l) => l.def.id === model.native!.type)) this.scene.assignIndicatorZTop(model.id);
+        // A layer declared 'below-data' starts behind the candles like any other mount.
+        const ownedLayer = model.native ? this.extLayers.find((l) => l.def.id === model.native!.type) : undefined;
+        if (ownedLayer && ownedLayer.def.placement !== 'below-data') this.scene.assignIndicatorZTop(model.id);
         else this.scene.assignIndicatorZ(model.id);
         this.ensureInstanceLayer(model);
         // The legend chip, the settings dialog and the object tree's rows all show the compact
@@ -4271,7 +4273,7 @@ export class NativeRenderer implements IChartRenderer {
                 const owner = this.layerOwner(l);
                 return {
                     id: l.channel,
-                    placement: l.def.placement === 'below-data' ? 'below-data' as const : 'above-data' as const,
+                    placement: l.def.placement ?? 'above-data',
                     ownerZ: owner ? this.scene.zOf(owner.id) : null,
                 };
             }),
