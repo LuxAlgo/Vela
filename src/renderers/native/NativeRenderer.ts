@@ -1837,20 +1837,8 @@ export class NativeRenderer implements IChartRenderer {
             panes: () => this.paneControlViews(),
             rightAxis: () => this.rightAxisW,
             onMove: (paneId, dir) => this.movePaneLocal(paneId, dir),
-            onToggleCollapse: (paneId) => {
-                const pane = this.scene.panes.get(paneId);
-                if (!pane) return;
-                const collapsed = !pane.collapsed;
-                pane.collapsed = collapsed;
-                this.afterPaneLayoutChange();
-                this.emitPaneAction({ type: 'collapse', paneId, collapsed });
-            },
-            onToggleMaximize: (paneId) => {
-                const maximized = this.maximizedPaneId !== paneId;
-                this.maximizedPaneId = maximized ? paneId : null;
-                this.afterPaneLayoutChange();
-                this.emitPaneAction({ type: 'maximize', paneId, maximized });
-            },
+            onToggleCollapse: (paneId) => this.togglePaneCollapsedByUser(paneId),
+            onToggleMaximize: (paneId) => this.togglePaneMaximizedByUser(paneId),
         });
         // Honor a layout mode pushed before mount — mobile keeps the hover clusters away.
         this.paneControls.setSuspended(this.layoutMode === 'mobile');
@@ -2336,6 +2324,9 @@ export class NativeRenderer implements IChartRenderer {
     setPaneCollapsed(paneId: string, collapsed: boolean): void {
         const pane = this.scene.panes.get(paneId);
         if (!pane || pane.collapsed === collapsed) return;
+        // Collapsing the maximized pane restores the split first: a pane is never collapsed
+        // and maximized at once (every painter skips a collapsed pane, so it would show blank).
+        if (collapsed && this.maximizedPaneId === paneId) this.maximizedPaneId = null;
         pane.collapsed = collapsed;
         this.layoutPanes();
         this.paneControls?.refresh();
@@ -2344,10 +2335,47 @@ export class NativeRenderer implements IChartRenderer {
 
     setPaneMaximized(paneId: string | null): void {
         if (paneId !== null && !this.scene.panes.has(paneId)) paneId = null;
+        // Maximizing a collapsed pane expands it first (see setPaneCollapsed). The caller
+        // (core's `chart.panes`) keeps its own record, so no pane action is reported here.
+        if (paneId !== null) this.scene.panes.get(paneId)!.collapsed = false;
         this.maximizedPaneId = paneId;
         this.layoutPanes();
         this.paneControls?.refresh();
         this.scheduler.invalidate(InvalidateLevel.Full);
+    }
+
+    /**
+     * The user collapsed or expanded a pane (its hover button). Collapsing the maximized
+     * pane restores the split first, reported as its own `maximize` action, so core's
+     * record never holds a pane that is both collapsed and maximized.
+     */
+    private togglePaneCollapsedByUser(paneId: string): void {
+        const pane = this.scene.panes.get(paneId);
+        if (!pane) return;
+        const collapsed = !pane.collapsed;
+        const restored = collapsed && this.maximizedPaneId === paneId;
+        if (restored) this.maximizedPaneId = null;
+        pane.collapsed = collapsed;
+        this.afterPaneLayoutChange();
+        if (restored) this.emitPaneAction({ type: 'maximize', paneId, maximized: false });
+        this.emitPaneAction({ type: 'collapse', paneId, collapsed });
+    }
+
+    /**
+     * The user maximized a pane or restored the split (its hover button, or a double-click /
+     * double-tap in the data area — a collapsed strip included). Maximizing a collapsed pane
+     * expands it first, reported as its own `collapse` action; Restore leaves it expanded.
+     */
+    private togglePaneMaximizedByUser(paneId: string): void {
+        const pane = this.scene.panes.get(paneId);
+        if (!pane) return;
+        const maximized = this.maximizedPaneId !== paneId;
+        const expanded = maximized && pane.collapsed;
+        if (expanded) pane.collapsed = false;
+        this.maximizedPaneId = maximized ? paneId : null;
+        this.afterPaneLayoutChange();
+        if (expanded) this.emitPaneAction({ type: 'collapse', paneId, collapsed: false });
+        this.emitPaneAction({ type: 'maximize', paneId, maximized });
     }
 
     setPaneHeightWeight(paneId: string, weight: number): void {
@@ -3239,10 +3267,7 @@ export class NativeRenderer implements IChartRenderer {
         // Double-click maximizes the clicked pane so it fills the plot and every other pane is
         // fully hidden (zero height, not a strip): the price pane hides all study indicators, a
         // study pane hides the price + other studies. A second double-click restores the split.
-        const maximized = this.maximizedPaneId !== pane.id;
-        this.maximizedPaneId = maximized ? pane.id : null;
-        this.afterPaneLayoutChange();
-        this.emitPaneAction({ type: 'maximize', paneId: pane.id, maximized });
+        this.togglePaneMaximizedByUser(pane.id);
     }
 
     /** Re-fit the view and drop every manual scale (keyboard `0`). */

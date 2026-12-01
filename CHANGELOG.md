@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Maximizing a collapsed pane shows it.** A pane you had collapsed and then maximized, with its button, a double-click or double-tap on its strip, or `chart.panes.maximize`, filled the chart with nothing but the time axis, the grid, and its legend and Restore button floating in the middle. Maximizing a collapsed pane now expands it, so its indicator draws across the chart, and it stays expanded after you restore the split. Collapsing a maximized pane restores the split first. Other collapsed panes stay collapsed.
+
 ## [0.10.21]
 
 ### Added

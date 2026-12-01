@@ -43,13 +43,16 @@ export class PanesControl {
         return this;
     }
 
-    /** Collapse a pane to a thin strip, or restore it. */
+    /** Collapse a pane to a thin strip, or restore it. Collapsing the maximized pane restores the split first. */
     collapse(paneId: string, collapsed = true): this {
         if (this.guard()) this.controller.collapsePane(paneId, collapsed);
         return this;
     }
 
-    /** Maximize one pane to fill the plot, or restore the split (`null`). */
+    /**
+     * Maximize one pane to fill the plot, or restore the split (`null`). Maximizing a collapsed
+     * pane expands it; it stays expanded after the split is restored.
+     */
     maximize(paneId: string | null): this {
         if (this.guard()) this.controller.maximizePane(paneId);
         return this;

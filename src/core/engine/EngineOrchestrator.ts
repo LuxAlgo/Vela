@@ -3029,6 +3029,12 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     collapsePane(paneId: string, collapsed: boolean): void {
+        // Collapsing the maximized pane restores the split first: a pane is never collapsed
+        // and maximized at once (it would paint nothing but its legend strip).
+        if (collapsed && this.maximizedPaneId === paneId) {
+            this.maximizedPaneId = null;
+            this.renderer.setPaneMaximized?.(null);
+        }
         if (collapsed) this.collapsedPanes.add(paneId);
         else this.collapsedPanes.delete(paneId);
         this.renderer.setPaneCollapsed?.(paneId, collapsed);
@@ -3036,6 +3042,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     maximizePane(paneId: string | null): void {
+        // Maximizing a collapsed pane expands it first; restoring the split later leaves it
+        // expanded.
+        if (paneId !== null && this.collapsedPanes.delete(paneId)) this.renderer.setPaneCollapsed?.(paneId, false);
         this.maximizedPaneId = paneId;
         this.renderer.setPaneMaximized?.(paneId);
         this.events.emit('pane:changed', undefined);
@@ -3169,10 +3178,13 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             case 'collapse':
                 if (a.collapsed) this.collapsedPanes.add(a.paneId);
                 else this.collapsedPanes.delete(a.paneId);
+                // Never record a pane as both collapsed and maximized, whatever order a renderer reports in.
+                if (a.collapsed && this.maximizedPaneId === a.paneId) this.maximizedPaneId = null;
                 this.events.emit('pane:changed', undefined);
                 break;
             case 'maximize':
                 this.maximizedPaneId = a.maximized ? a.paneId : null;
+                if (a.maximized) this.collapsedPanes.delete(a.paneId);
                 this.events.emit('pane:changed', undefined);
                 break;
             case 'resize':

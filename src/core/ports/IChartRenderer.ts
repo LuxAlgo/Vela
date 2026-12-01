@@ -372,9 +372,11 @@ export interface IChartRenderer {
     setIndicatorPane?(handle: IndicatorRenderHandle, paneId: string, opts?: { ownScale?: boolean }): void;
     /** Set the top-to-bottom pane display order (an array of pane ids). */
     orderPanes?(orderedIds: string[]): void;
-    /** Collapse a pane to a thin strip (legend + expand button) or restore it. */
+    /** Collapse a pane to a thin strip (legend + expand button) or restore it. Collapsing the
+     *  maximized pane restores the split first — a pane is never collapsed and maximized at once. */
     setPaneCollapsed?(paneId: string, collapsed: boolean): void;
-    /** Maximize one pane to fill the plot, or restore the previous split (`null`). */
+    /** Maximize one pane to fill the plot, or restore the previous split (`null`). Maximizing a
+     *  collapsed pane expands it first. */
     setPaneMaximized?(paneId: string | null): void;
     /**
      * Set a pane's height weight: panes share the plot height in proportion to their weights
