@@ -168,7 +168,7 @@ export { ElliottCorrection } from './types/ElliottCorrection';
 export { HeadShoulders } from './types/HeadShoulders';
 export { MeasureBox, formatDuration } from './types/MeasureBox';
 export { DatePriceRange } from './types/DatePriceRange';
-export { PositionTool, DIRECTION_OPTIONS, type PositionLevelMode } from './types/PositionTool';
+export { PositionTool, DIRECTION_OPTIONS, computePositionTrade, type PositionLevelMode, type PositionTrade, type PositionTradeBar } from './types/PositionTool';
 export { FairValueGap } from './types/FairValueGap';
 export { OrderBlock } from './types/OrderBlock';
 export { Liquidity } from './types/Liquidity';
