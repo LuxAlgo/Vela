@@ -152,7 +152,7 @@ const MAX_POINTS = 8;
 /** The least height (px) the panel takes beside the toolbar; with less it sits over it. */
 const MIN_ROOM = 200;
 /** Paths the rich sections own, kept out of the generic rows. */
-const POSITION_PATHS = new Set(['riskPercent', 'accountBalance', 'quantity', 'direction', 'entryPrice', 'stopPrice', 'targetPrice', 'showText', 'showHeader', 'showLossSize', 'showTargetLabel', 'showStopLabel', 'showPrices']);
+const POSITION_PATHS = new Set(['riskPercent', 'accountBalance', 'quantity', 'direction', 'entryPrice', 'stopPrice', 'targetPrice', 'showText', 'showHeader', 'showLossSize', 'showTargetLabel', 'showStopLabel', 'showPrices', 'showProgress']);
 const LEVEL_PATHS = new Set(['showRatios']);
 /** The built-in levelled tools, whose levels block carries options of its own. A levelled
  *  tool registered from outside has only the grid: its fields all stay generic rows. */

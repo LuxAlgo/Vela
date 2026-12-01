@@ -1,4 +1,4 @@
-import type { Drawing, Projector, DrawingStyle, DrawingShape } from '../../../core/drawings';
+import type { Drawing, Projector, DrawingStyle, DrawingShape, PositionTrade } from '../../../core/drawings';
 import { isTransparentStrokeColor } from '../../../core/drawings/style';
 import { paintShapes } from './ShapePainter';
 import { createDrawing, shapeContext, reportDrawingError, usableShapes, MAX_EMBED_DEPTH, Box, SegmentDrawing, TrendLine, FibRatios, RadialFib, FibSpiral, GannSquare, GANN_SQUARE_ARCS, DedekindTessellation, MachFigure, MeasureBox, PositionTool, PatternDrawing, CalloutBase, Callout, Comment, PriceNote, Signpost, Note, PriceLabel, ArrowMark, GlyphStamp, RegressionChannel, AnchoredVwap, FixedRangeVolumeProfile, Magnifier, PriceActionZone, Liquidity, magnifierTimeframeLabel, lineSegmentIntersection, effectiveFillColor, VALID_FILL, INVALID_FILL, DEFAULT_DRAWING_COLOR } from '../../../core/drawings';
@@ -1130,6 +1130,17 @@ export class DrawingPainter {
         };
         zone(ey, ty, d.profitColor); // reward
         zone(ey, sy, d.lossColor); // risk
+        const trade = d.trade(proj);
+        const progress = this.positionProgress(d, trade, proj, x1, x2, ey, sy, ty);
+        if (progress) {
+            // The stretch price has traveled since the fill: entry → current (or exit) price,
+            // fill bar → newest (or exit) bar, darker in the zone it sits in.
+            ctx.save();
+            ctx.globalAlpha = 0.32 * ctx.globalAlpha;
+            ctx.fillStyle = progress.color;
+            ctx.fillRect(progress.fx, Math.min(ey, progress.py), progress.px - progress.fx, Math.abs(progress.py - ey));
+            ctx.restore();
+        }
         const line = (y: number, color: string): void =>
             this.stroke(ctx, { ...d.style, lineColor: color }, () => {
                 ctx.moveTo(x1, y);
@@ -1138,6 +1149,34 @@ export class DrawingPainter {
         line(ty, d.profitColor);
         line(sy, d.lossColor);
         line(ey, d.style.lineColor); // entry — accent
+        if (progress) {
+            ctx.save();
+            ctx.strokeStyle = d.text?.color ?? theme.textColor;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(progress.fx, ey);
+            ctx.lineTo(progress.px, progress.py);
+            ctx.stroke();
+            if (trade.status === 'open' && progress.px < x2) {
+                // where price sits now, carried on to the box's right edge
+                ctx.globalAlpha = 0.5 * ctx.globalAlpha;
+                ctx.setLineDash([2, 3]);
+                ctx.beginPath();
+                ctx.moveTo(progress.px, progress.py);
+                ctx.lineTo(x2, progress.py);
+                ctx.stroke();
+            }
+            ctx.restore();
+            if (trade.status === 'closed') {
+                ctx.save();
+                ctx.fillStyle = progress.color;
+                ctx.beginPath();
+                ctx.arc(progress.px, progress.py, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
         if (!d.showText) return;
         const fs = namedFontSize(d.text?.size ?? 'normal');
         ctx.fillStyle = d.text?.color ?? theme.textColor;
@@ -1148,13 +1187,41 @@ export class DrawingPainter {
         // Header + loss/size stack above the box (whichever is shown alone takes the bottom
         // slot); target/stop % stay centered in their zones.
         const topY = Math.min(ey, sy, ty) - 9;
-        if (d.showHeader) ctx.fillText(d.headerLabel(this.i18n), cx, d.showLossSize ? topY - Math.round(fs * 1.15) : topY);
+        if (d.showHeader) ctx.fillText(d.headerLabel(this.i18n, trade), cx, d.showLossSize ? topY - Math.round(fs * 1.15) : topY);
         ctx.font = `${Math.max(10, fs - 1)}px ${theme.fontFamily}`;
         if (d.showLossSize) ctx.fillText(d.lossSizeLabel(this.i18n), cx, topY);
         if (d.showTargetLabel) ctx.fillText(d.targetLabel(this.i18n), cx, (ey + ty) / 2);
         if (d.showStopLabel) ctx.fillText(d.stopLabel(this.i18n), cx, (ey + sy) / 2);
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
+    }
+
+    /** Pixel geometry of a filled position's progress: the fill bar's x (`fx`), the newest or
+     *  exit bar's x + price y (`px`, `py`), all kept inside the box, and the color of the zone
+     *  that price sits in. Null while the trade is pending or the span collapses. */
+    private positionProgress(
+        d: PositionTool,
+        trade: PositionTrade,
+        proj: Projector,
+        x1: number,
+        x2: number,
+        ey: number,
+        sy: number,
+        ty: number,
+    ): { fx: number; px: number; py: number; color: string } | null {
+        if (trade.status === 'pending') return null;
+        const endTime = trade.status === 'open' ? trade.lastTime : trade.exitTime;
+        const price = trade.status === 'open' ? trade.lastPrice : trade.exitPrice;
+        const y = proj.yOf(price, d.paneId);
+        if (y == null) return null;
+        const clampX = (x: number): number => Math.min(x2, Math.max(x1, x));
+        const fx = clampX(proj.xOf(trade.fillTime));
+        const px = clampX(proj.xOf(endTime));
+        const py = Math.min(Math.max(sy, ty), Math.max(Math.min(sy, ty), y));
+        if (px <= fx && Math.abs(py - ey) < 0.5) return null;
+        // same side of the entry as the target → in profit
+        const color = (py - ey) * (ty - ey) >= 0 ? d.profitColor : d.lossColor;
+        return { fx, px, py, color };
     }
 
     /** Paint a linear-regression channel: the two shaded bands (mid→upper, mid→lower), the three

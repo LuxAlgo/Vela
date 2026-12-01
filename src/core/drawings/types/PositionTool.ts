@@ -17,7 +17,71 @@ const POSITION_TEXT = {
     targetAt: msg('drawing.position.targetLabelAt', 'Target +{percent}%  @ {price}'),
     stop: msg('drawing.position.stopLabel', 'Stop −{percent}%'),
     stopAt: msg('drawing.position.stopLabelAt', 'Stop −{percent}%  @ {price}'),
+    /** Appended to the header once price has filled the entry; `sign` is `+` or `−`. */
+    open: msg('drawing.position.state.open', '{header}  ·  Open {sign}{percent}%'),
+    targetHit: msg('drawing.position.state.targetHit', '{header}  ·  Target hit +{percent}%'),
+    stopped: msg('drawing.position.state.stopped', '{header}  ·  Stopped −{percent}%'),
 };
+
+/** One OHLC bar the trade replay walks over. */
+export interface PositionTradeBar {
+    time: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+}
+
+/**
+ * Where a planned position stands against the bars it spans:
+ * - `pending` — price never reached the entry inside the box.
+ * - `open` — the entry filled at `fillTime`; neither level has been hit by the newest bar
+ *   inside the box (`lastTime`, closing at `lastPrice`).
+ * - `closed` — the target or the stop was hit at `exitTime`, at that level's price.
+ */
+export type PositionTrade =
+    | { status: 'pending' }
+    | { status: 'open'; fillTime: number; lastTime: number; lastPrice: number }
+    | { status: 'closed'; fillTime: number; exitTime: number; exitPrice: number; outcome: 'target' | 'stop' };
+
+/**
+ * Replay a planned position over ascending bars (only those inside the box's time span).
+ * The entry fills on the first bar whose range reaches it, or that gapped across it from
+ * the previous close. On later bars the first level reached closes the trade; a bar that
+ * reaches both counts as stopped (intrabar order is unknown, so assume the worse case).
+ * On the fill bar itself the stop counts when the range reaches it, the target only when
+ * the bar closes at or beyond it — a candle that spans entry and target may well have
+ * touched the target first.
+ */
+export function computePositionTrade(bars: ReadonlyArray<PositionTradeBar>, entry: number, stop: number, target: number): PositionTrade {
+    if (!((target - entry) * (entry - stop) > 0)) return { status: 'pending' };
+    const long = target > entry;
+    const hitsTarget = (b: PositionTradeBar): boolean => (long ? b.high >= target : b.low <= target);
+    const hitsStop = (b: PositionTradeBar): boolean => (long ? b.low <= stop : b.high >= stop);
+    const closesPastTarget = (b: PositionTradeBar): boolean => (long ? b.close >= target : b.close <= target);
+    let fill = -1;
+    for (let i = 0; i < bars.length; i += 1) {
+        const b = bars[i]!;
+        const prev = i > 0 ? bars[i - 1]!.close : null;
+        const touched = b.low <= entry && b.high >= entry;
+        const gapped = prev !== null && (prev - entry) * (b.open - entry) < 0;
+        if (touched || gapped) {
+            fill = i;
+            break;
+        }
+    }
+    if (fill < 0) return { status: 'pending' };
+    const fillTime = bars[fill]!.time;
+    for (let i = fill; i < bars.length; i += 1) {
+        const b = bars[i]!;
+        const stopHit = hitsStop(b);
+        const targetHit = i === fill ? closesPastTarget(b) : hitsTarget(b);
+        if (stopHit) return { status: 'closed', fillTime, exitTime: b.time, exitPrice: stop, outcome: 'stop' };
+        if (targetHit) return { status: 'closed', fillTime, exitTime: b.time, exitPrice: target, outcome: 'target' };
+    }
+    const last = bars[bars.length - 1]!;
+    return { status: 'open', fillTime, lastTime: last.time, lastPrice: last.close };
+}
 
 /** How the gear panel's stop/target inputs interpret their value. */
 export type PositionLevelMode = 'price' | 'points';
@@ -75,6 +139,13 @@ export class PositionTool extends Drawing {
     profitColor!: string;
     /** Fill + line color of the risk zone. */
     lossColor!: string;
+    /** Follow the trade on the chart's bars: shade the stretch price has traveled once the
+     *  entry fills, draw a dashed line from the fill to the current (or exit) price, and
+     *  add the trade's state to the header. */
+    showProgress!: boolean;
+
+    /** Last replay, keyed by the bars fingerprint + the levels + the time span. */
+    private tradeCache: { key: string; trade: PositionTrade } | null = null;
 
     constructor(init: Partial<SerializedDrawing> & { paneId: string }) {
         super(init);
@@ -88,6 +159,35 @@ export class PositionTool extends Drawing {
         if (this.showStopLabel === undefined) this.showStopLabel = true;
         if (this.profitColor === undefined) this.profitColor = PositionTool.DEFAULT_PROFIT_COLOR;
         if (this.lossColor === undefined) this.lossColor = PositionTool.DEFAULT_LOSS_COLOR;
+        if (this.showProgress === undefined) this.showProgress = true;
+    }
+
+    /**
+     * The trade's state against the chart's bars inside the box (from the bar that holds
+     * the entry anchor through the box's right edge). `pending` while placing, when the
+     * renderer exposes no bars, or when progress is switched off. Cached on the bars
+     * fingerprint so a paint with unchanged bars doesn't rescan the series.
+     */
+    trade(proj: Projector): PositionTrade {
+        const pending: PositionTrade = { status: 'pending' };
+        const entry = this.anchors[0];
+        const stop = this.anchors[1];
+        const target = this.anchors[2];
+        if (!this.showProgress || !entry || !stop || !target || !proj.barsInRange) return pending;
+        const end = Math.max(entry.time, stop.time, target.time);
+        // The bar holding the entry anchor opened up to one bar before it.
+        const from = proj.barMs ? entry.time - proj.barMs + 1 : entry.time;
+        const key = proj.barsKey === undefined ? null : `${proj.barsKey}#${from}|${end}|${entry.price}|${stop.price}|${target.price}`;
+        if (key !== null && this.tradeCache?.key === key) return this.tradeCache.trade;
+        const raw = proj.barsInRange(from, end);
+        // On variable-length bars (e.g. monthly, DST), stepping back by median `barMs` can pull in
+        // a shorter bar before the one holding `entry.time` — advance to the bar that actually holds it.
+        let start = 0;
+        while (start + 1 < raw.length && raw[start + 1]!.time <= entry.time) start += 1;
+        const bars = start > 0 ? raw.slice(start) : raw;
+        const trade = computePositionTrade(bars, entry.price, stop.price, target.price);
+        if (key !== null) this.tradeCache = { key, trade };
+        return trade;
     }
 
     /** `'LONG'` or `'SHORT'`, computed from geometry so it flips live as the drag crosses the
@@ -292,10 +392,24 @@ export class PositionTool extends Drawing {
 
     /** `DIR · R:R x.xx` — the always-on header when text is shown, in `i18n`'s language
      *  (English without one). */
-    headerLabel(i18n?: Translator): string {
-        return textOf(i18n, POSITION_TEXT.header, {
+    headerLabel(i18n?: Translator, trade?: PositionTrade): string {
+        const header = textOf(i18n, POSITION_TEXT.header, {
             direction: this.directionLabel() === 'LONG' ? 'long' : 'short',
             ratio: localizeNumberText(this.rr().toFixed(2), i18n),
+        });
+        const p = this.prices();
+        if (!trade || trade.status === 'pending' || !p || p.entry === 0) return header;
+        if (trade.status === 'closed') {
+            const percent = localizeNumberText((trade.outcome === 'target' ? this.rewardPct() : this.riskPct()).toFixed(2), i18n);
+            return textOf(i18n, trade.outcome === 'target' ? POSITION_TEXT.targetHit : POSITION_TEXT.stopped, { header, percent });
+        }
+        const side = p.target >= p.entry ? 1 : -1;
+        const change = ((trade.lastPrice - p.entry) / p.entry) * 100 * side;
+        const rounded = Math.round(change * 100) / 100;
+        return textOf(i18n, POSITION_TEXT.open, {
+            header,
+            sign: rounded < 0 ? '−' : '+',
+            percent: localizeNumberText(Math.abs(rounded).toFixed(2), i18n),
         });
     }
 
@@ -413,6 +527,7 @@ export class PositionTool extends Drawing {
                 { path: 'showTargetLabel', label: msg('drawing.position.showTargetLabel', 'Show target label'), kind: 'boolean', group: 'behavior' },
                 { path: 'showStopLabel', label: msg('drawing.position.showStopLabel', 'Show stop label'), kind: 'boolean', group: 'behavior' },
                 { path: 'showPrices', label: msg('drawing.position.showPrices', 'Show level prices'), kind: 'boolean', group: 'behavior' },
+                { path: 'showProgress', label: msg('drawing.position.showProgress', 'Show trade progress'), kind: 'boolean', group: 'behavior' },
                 { path: 'profitColor', label: msg('drawing.position.profitColor', 'Profit zone'), kind: 'color', group: 'fill' },
                 { path: 'lossColor', label: msg('drawing.position.lossColor', 'Loss zone'), kind: 'color', group: 'fill' },
                 ...LINE_FIELDS.filter((f) => f.path !== 'style.lineColor'),
@@ -434,6 +549,7 @@ export class PositionTool extends Drawing {
             showStopLabel: this.showStopLabel,
             profitColor: this.profitColor,
             lossColor: this.lossColor,
+            showProgress: this.showProgress,
         };
     }
 
@@ -452,6 +568,7 @@ export class PositionTool extends Drawing {
         if (typeof props.showStopLabel === 'boolean') this.showStopLabel = props.showStopLabel;
         if (typeof props.profitColor === 'string') this.profitColor = props.profitColor;
         if (typeof props.lossColor === 'string') this.lossColor = props.lossColor;
+        if (typeof props.showProgress === 'boolean') this.showProgress = props.showProgress;
     }
 }
 
