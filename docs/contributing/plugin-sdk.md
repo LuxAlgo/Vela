@@ -122,6 +122,7 @@ registerRendererLayer({
             // hit-testing input for layers that set `repaintOnCursor`.
         },
         animating?: () => false,     // return true while a pulse/fade needs frames
+        hasContent?: (args) => true, // false while there is nothing to paint: the canvas holds no pixels
         modulateBase?: (args) => ({ candleBodyScale: 0.07, gridAlpha: 0 }),
         destroy?: () => {},
     }),
@@ -166,11 +167,18 @@ pane, exactly as before. Among them, `'above-data'` sits directly over the candl
 any owned layer raised above them, and `'top'` sits over every layer, owned ones included:
 use it for a readout or a legend that must stay readable whatever the user stacks under it.
 
-Two per-frame levers beyond the basic contract:
+Three per-frame levers beyond the basic contract:
 
 - **`repaintOnCursor`** (definition): pointer moves normally repaint only the crosshair
   overlay; a layer that hover-tests (tooltips, row highlights) sets this flag and is
   repainted — its own canvas only — whenever the cursor moves, with `args.cursor` fresh.
+- **`hasContent`** (instance): asked before `render` each frame. Return false while the
+  layer has nothing to show (no alerts, no position, no markup) and the renderer skips
+  `render` and parks the canvas at 0×0, so it holds no pixel memory. A full-size canvas
+  costs width × height × 4 bytes, several times over on the GPU, even when it is blank, and
+  a chart keeps one per layer. Return true again and the canvas is back at the plot's
+  size, blank, before that frame's `render`. Keep it cheap, and keep returning true while
+  something fades out. A layer without it keeps a full-size canvas.
 - **`modulateBase`** (instance): the gradual counterpart of the chart type's
   all-or-nothing `basePainting: 'none'`. Called after `render` on every mounted layer
   that implements it (not only the active price style — an overlay that needs room
