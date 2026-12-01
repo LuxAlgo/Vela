@@ -4,6 +4,14 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **Apply and save a drawing's styles from its toolbar.** A selected drawing's toolbar now starts with a **Styles** button. It lists the styles you saved for that tool by name, so one click restyles the drawing, and hovering a style shows it on the drawing first. From the same menu you can save the drawing's current look under a name, delete a saved style, or reset the drawing to the tool's defaults, without opening its settings. With several drawings selected the button is hidden.
+
+### Changed
+
+- **The styles menu lists only the styles you saved.** The ready-made Support, Resistance and Projection looks for lines, and Demand and Supply for zones, are gone, and a style no longer shows a color chip beside its name. Drawings already styled with one keep their look.
+
 ### Fixed
 
 - **Touch keeps working after the device loses track of a finger.** Some Android browsers and in-app views never report that a finger lifted. The next touch then started a zoom with a single finger, which stopped the chart with an error, or the chart ignored every touch after it. A finger the chart can no longer follow (one whose lift never came, one another element took over, or one that was down when the page was hidden) is now let go, and the next touch pans, zooms, taps and draws as usual. Zooming still needs two fingers on the screen.

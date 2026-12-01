@@ -260,20 +260,22 @@ describe('the drawing settings panel', () => {
     });
 
     it('hovering a style previews it without an edit, and clicking it applies it', async () => {
-        const s = setup(make('trendline'));
+        const s = setup(make('trendline', { style: { lineColor: '#ff0000', lineWidth: 4, lineStyle: 'solid' } }));
+        s.actions.saveTemplate!('Bold red');
+        s.actions.patch({ 'style.lineColor': '#2962ff', 'style.lineWidth': 1 });
         await s.openPanel();
         s.$<HTMLButtonElement>('.vela-dsp-style')!.click();
         const item = (name: string): HTMLElement => s.$$('.vela-dsp-mi').find((m) => m.textContent?.includes(name))!;
         const edits = s.edits.length;
-        item('Resistance').dispatchEvent(new Event('pointerenter'));
-        expect(s.previews[s.previews.length - 1]?.style?.lineWidth).toBe(2);
-        item('Resistance').dispatchEvent(new Event('pointerleave'));
+        item('Bold red').dispatchEvent(new Event('pointerenter'));
+        expect(s.previews[s.previews.length - 1]?.style?.lineWidth).toBe(4);
+        item('Bold red').dispatchEvent(new Event('pointerleave'));
         expect(s.previews[s.previews.length - 1]).toBeNull();
         expect(s.edits.length).toBe(edits);
 
-        item('Resistance').click();
+        item('Bold red').click();
         expect(s.applied).toHaveLength(1);
-        expect(s.$('.vela-dsp-style')?.textContent).toContain('Resistance');
+        expect(s.$('.vela-dsp-style')?.textContent).toContain('Bold red');
         s.popup.destroy();
     });
 

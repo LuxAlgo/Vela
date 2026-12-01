@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+// A selected drawing's toolbar leads with its styles: the looks saved for the tool,
+// saving the current look, and going back to the tool's defaults — the same menu the settings
+// panel offers, without opening the panel.
+import { describe, it, expect, beforeAll, afterEach } from 'vitest';
+
+(globalThis as { CSS?: unknown }).CSS ??= { escape: (v: string) => v };
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+};
+
+import { createDrawing, deserializeDrawing, applyToolDefaults, type Drawing, type DrawingToolDefaults, type DrawingToolTemplate, type DrawingTypeKey } from '../src/core/drawings';
+import { DARK_THEME } from '../src/core/theme';
+import { DrawingSettingsPopup, type SettingsActions } from '../src/renderers/native/drawings/DrawingSettingsPopup';
+
+beforeAll(() => {
+    Element.prototype.animate ??= (() => ({ cancel() {}, finish() {}, addEventListener() {} })) as unknown as Element['animate'];
+});
+
+afterEach(() => {
+    document.body.replaceChildren();
+});
+
+const ANCHORS = [
+    { time: Date.UTC(2026, 0, 5, 10), price: 100 },
+    { time: Date.UTC(2026, 0, 5, 14), price: 120 },
+];
+
+const make = (type: DrawingTypeKey, id = 'd', extra: Partial<Parameters<typeof createDrawing>[1]> = {}): Drawing =>
+    createDrawing(type, { id, paneId: 'price', anchors: ANCHORS, ...extra })!;
+
+/** A chart stand-in that, like the renderer, replaces the drawing with a fresh copy after every
+ *  edit, and records what the toolbar asks of it. */
+function chart(initial: Drawing) {
+    let live = initial;
+    const edits: number[] = [];
+    const previews: Array<DrawingToolDefaults | null> = [];
+    const resets: number[] = [];
+    let templates: DrawingToolTemplate[] = [];
+    const sync = (): void => {
+        live = deserializeDrawing(live.serialize())!;
+        edits.push(1);
+    };
+    const actions: SettingsActions = {
+        resolve: () => live,
+        patch: (p) => {
+            live.applySettings(p);
+            sync();
+        },
+        setLocked: () => {},
+        reorder: () => {},
+        duplicate: () => {},
+        resetSettings: () => resets.push(1),
+        remove: () => {},
+        templates: () => templates,
+        saveTemplate: (name) => {
+            templates = [...templates, { name, settings: { style: { ...live.style } } }];
+        },
+        removeTemplate: (name) => {
+            templates = templates.filter((t) => t.name !== name);
+        },
+        applyToolSettings: (settings) => {
+            applyToolDefaults(live, settings);
+            sync();
+        },
+        preview: (settings) => previews.push(settings),
+    };
+    return { actions, live: () => live, edits, previews, resets, templates: () => templates };
+}
+
+function setup(drawing: Drawing) {
+    const host = document.createElement('div');
+    // jsdom lays nothing out: give the chart a size so the toolbar isn't clamped to its corner.
+    host.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600, toJSON: () => ({}) });
+    document.body.append(host);
+    const popup = new DrawingSettingsPopup(host, DARK_THEME, { chartBarMs: () => 5 * 60_000, timeZone: () => 'UTC' });
+    const c = chart(drawing);
+    popup.open([drawing], { x: 100, y: 200, w: 80, h: 40 }, c.actions);
+    const $ = <T extends Element = HTMLElement>(sel: string): T | null => host.querySelector<T>(sel);
+    const $$ = <T extends Element = HTMLElement>(sel: string): T[] => [...host.querySelectorAll<T>(sel)];
+    const stylesButton = (): HTMLButtonElement | null => $<HTMLButtonElement>('.vela-dpop [data-styles]');
+    const openMenu = (): void => stylesButton()!.click();
+    const row = (name: string): HTMLButtonElement => $$<HTMLButtonElement>('.vela-dsp-menu .vela-dsp-mi').find((m) => m.textContent?.includes(name))!;
+    const rowNames = (): string[] => $$('.vela-dsp-menu .vela-dsp-mi .vela-dsp-mi-t').map((n) => n.textContent ?? '');
+    const lineSwatch = (): string => $<HTMLElement>('.vela-dpop [data-tip="Line color"] > span:last-child')!.style.background;
+    return { host, popup, ...c, $, $$, stylesButton, openMenu, row, rowNames, lineSwatch };
+}
+
+describe("styles on a drawing's toolbar", () => {
+    it('the toolbar of one selected drawing leads with a styles button, right after the move handle', () => {
+        const s = setup(make('trendline'));
+        const bar = s.$('.vela-dpop > div')!;
+        const first = [...bar.children].filter((c) => c.tagName === 'BUTTON');
+        expect(first[0]!.className).toBe('vela-dpop-grip');
+        expect(first[1]).toBe(s.stylesButton());
+        expect(s.stylesButton()!.getAttribute('aria-label')).toBe('Styles');
+        expect(s.stylesButton()!.getAttribute('aria-haspopup')).toBe('menu');
+        s.popup.destroy();
+    });
+
+    it('several selected drawings get no styles button: a style is saved from and applied to one drawing', () => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const popup = new DrawingSettingsPopup(host, DARK_THEME, {});
+        const a = chart(make('trendline', 'a'));
+        popup.open([make('trendline', 'a'), make('trendline', 'b')], null, a.actions);
+        expect(host.querySelector('.vela-dpop')).not.toBeNull();
+        expect(host.querySelector('.vela-dpop [data-styles]')).toBeNull();
+        popup.destroy();
+    });
+
+    it("the styles button opens the tool's saved styles by name, then saving and resetting", () => {
+        const s = setup(make('trendline'));
+        s.actions.saveTemplate!('Daily levels');
+        s.openMenu();
+        expect(s.stylesButton()!.getAttribute('aria-expanded')).toBe('true');
+        expect(s.rowNames()).toEqual(['Daily levels', 'Save as style…', 'Reset to default']);
+        // The drawing wears the style it was just saved as.
+        expect(s.row('Daily levels').hasAttribute('data-current')).toBe(true);
+        // A style is its name alone: no color chip beside it, just the name and its delete button.
+        expect(s.row('Daily levels').querySelector('.vela-dsp-mi-dot')).toBeNull();
+        expect(s.row('Daily levels').children).toHaveLength(2);
+        s.popup.destroy();
+    });
+
+    it('with no saved styles the menu offers only saving and resetting: the chart ships no styles of its own', () => {
+        for (const type of ['trendline', 'box', 'text'] as DrawingTypeKey[]) {
+            const s = setup(make(type));
+            s.openMenu();
+            expect(s.rowNames()).toEqual(['Save as style…', 'Reset to default']);
+            s.popup.destroy();
+            document.body.replaceChildren();
+        }
+    });
+
+    it('a second click on the styles button closes its menu', () => {
+        const s = setup(make('trendline'));
+        s.openMenu();
+        expect(s.$('.vela-dsp-menu')).not.toBeNull();
+        s.openMenu();
+        expect(s.stylesButton()!.getAttribute('aria-expanded')).toBe('false');
+        s.popup.destroy();
+    });
+
+    it('hovering a style shows it on the drawing without changing it', () => {
+        const s = setup(make('trendline', 'd', { style: { lineColor: '#f23645', lineWidth: 2, lineStyle: 'solid' } }));
+        s.actions.saveTemplate!('Resistance');
+        s.openMenu();
+        s.row('Resistance').dispatchEvent(new Event('pointerenter'));
+        expect(s.previews[s.previews.length - 1]?.style?.lineWidth).toBe(2);
+        s.row('Resistance').dispatchEvent(new Event('pointerleave'));
+        expect(s.previews[s.previews.length - 1]).toBeNull();
+        expect(s.edits).toHaveLength(0);
+        s.popup.destroy();
+    });
+
+    it("picking a style applies it, and the toolbar's controls show the new look where the toolbar stands", () => {
+        const s = setup(make('trendline', 'd', { style: { lineColor: '#089981', lineWidth: 2, lineStyle: 'solid' } }));
+        s.actions.saveTemplate!('Support');
+        s.actions.patch({ 'style.lineColor': '#ff8800', 'style.lineWidth': 1 });
+        s.popup.open([s.live()], { x: 100, y: 200, w: 80, h: 40 }, s.actions);
+        const bar = s.$<HTMLElement>('.vela-dpop')!;
+        bar.style.left = '321px';
+        bar.style.top = '45px';
+        s.openMenu();
+        const edits = s.edits.length;
+        s.row('Support').click();
+        expect(s.edits).toHaveLength(edits + 1);
+        expect(s.live().style.lineWidth).toBe(2);
+        // The rebuilt bar's line swatch shows the style's color, not the old orange.
+        expect(s.lineSwatch()).not.toBe('rgb(255, 136, 0)');
+        expect(s.lineSwatch()).not.toBe('');
+        expect(s.$('.vela-dsp-menu')).toBeNull();
+        const moved = s.$<HTMLElement>('.vela-dpop')!;
+        expect(moved.style.left).toBe('321px');
+        expect(moved.style.top).toBe('45px');
+        s.popup.destroy();
+    });
+
+    it("the drawing's current look saved from the toolbar joins the tool's saved styles", () => {
+        const s = setup(make('trendline', 'd', { style: { lineColor: '#ff8800', lineWidth: 3, lineStyle: 'dotted' } }));
+        s.openMenu();
+        s.row('Save as style…').click();
+        const name = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+        name.value = 'Weekly';
+        name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        expect(s.templates().map((t) => t.name)).toEqual(['Weekly']);
+        expect(s.rowNames()).toContain('Weekly');
+        // The bar stays open around the menu: saving is not a dismissal.
+        expect(s.$('.vela-dpop')).not.toBeNull();
+        s.popup.destroy();
+    });
+
+    it('reset to default from the toolbar puts the drawing back to its tool defaults', () => {
+        const s = setup(make('trendline'));
+        s.openMenu();
+        s.row('Reset to default').click();
+        expect(s.resets).toHaveLength(1);
+        expect(s.$('.vela-dsp-menu')).toBeNull();
+        s.popup.destroy();
+    });
+
+    it('opened from the keyboard, the menu takes focus and the arrow keys walk its rows', () => {
+        const s = setup(make('trendline'));
+        s.actions.saveTemplate!('Support');
+        s.actions.patch({ 'style.lineWidth': 3 });
+        s.actions.saveTemplate!('Resistance');
+        s.stylesButton()!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        expect(document.activeElement).toBe(s.row('Support'));
+        const menu = s.$('.vela-dsp-menu')!;
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        expect(document.activeElement).toBe(s.row('Resistance'));
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+        expect(document.activeElement).toBe(s.row('Reset to default'));
+        s.popup.destroy();
+    });
+});
