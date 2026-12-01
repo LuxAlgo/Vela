@@ -1260,8 +1260,9 @@ export class UserDrawingController implements IDrawingsRendererPort {
         this.layoutTextEditor();
         const ghost = this.interaction.ghost();
         if (ghost) this.painter.paintGhost(ctx, ghost, proj, this.deps.theme());
-        // A remote placement mirrored here (drawings sync) paints as the same ghost.
-        if (this.externalGhost) this.painter.paintGhost(ctx, this.externalGhost, proj, this.deps.theme());
+        // A remote placement mirrored here (drawings sync) paints as a ghost, a freehand stroke
+        // included: it is another chart's work in progress, not this chart's own.
+        if (this.externalGhost) this.painter.paintGhost(ctx, this.externalGhost, proj, this.deps.theme(), true);
         // Every placing change re-renders (deps.changed), so this catches each anchor
         // click, cursor move and cancel; the fingerprint gate drops the no-change frames.
         this.emitDraft(ghost);

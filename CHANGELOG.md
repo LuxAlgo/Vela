@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **A highlighter or brush stroke shows its real color while you draw it.** A stroke used to look faded while the pointer was down and only reached its color when you let go, so a highlight at 35% opacity was drawn at about 25% until you released it. Strokes now look the same while you draw them as after, in any color and opacity you pick, and so do strokes from custom tools placed the same way. Tools placed point by point, such as trend lines and rectangles, still show a fainter preview until their last point is in, and a stroke being drawn on a linked chart still shows faded until it is finished there.
+
 ## [0.10.21]
 
 ### Added
