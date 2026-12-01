@@ -376,6 +376,7 @@ export class VelaWorkspace {
     private readonly regions = new Map<'column' | 'edge', HTMLElement>();
     private readonly events = new TypedEventBus<WorkspaceEventMap>();
     private readonly feed = new MultiProviderFeed();
+    private readonly offRegistryChange: () => void;
     private readonly cellsById = new Map<string, ChartCell>();
     /** The one second pulse behind every time display: the bottom-bar clock and each
      *  cell's countdown chip subscribe to it, so they can never read different seconds. */
@@ -1022,6 +1023,10 @@ export class VelaWorkspace {
         this.relinkIdenticalDrawings(); // a persisted document's copies link again
         this.syncCellPresentation();
         this.setActiveCell(bootActive != null && this.cellsById.has(bootActive) ? bootActive : (this.order[0] ?? null));
+        this.offRegistryChange = this.feed.onRegistryChange(() => {
+            if (this.destroyed) return;
+            for (const cell of this.cellsById.values()) cell.refreshTimeframeMetadata();
+        });
         // Shortcuts only fire while focus is INSIDE the workspace (the keymap listens
         // on the root) — autofocus makes them work before the first click.
         if (opts.autofocus) this.refocusActive();
@@ -1799,6 +1804,7 @@ export class VelaWorkspace {
         if (this.destroyed) return;
         this.flushPendingState(); // the user's last edit, before anything is torn down
         this.destroyed = true;
+        this.offRegistryChange();
         this.replay.destroy();
         if (this.persistKey !== null && typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onUnload);
         this.resizeObserver?.disconnect();
@@ -3047,6 +3053,7 @@ export class VelaWorkspace {
         const cell = this.cellsById.get(id);
         if (!cell) return;
         this.topbar.setUnavailableTimeframes(cell.unavailableTimeframes());
+        this.tfDrawer?.refresh();
     }
 
     /** Configured timeframe presets: explicit host option wins, else plugin shell defaults, else built-in. */

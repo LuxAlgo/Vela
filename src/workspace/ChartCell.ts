@@ -314,6 +314,7 @@ export class ChartCell {
     /** The current symbol's metadata, shared by the pickers and quick entry. */
     private timeframeMetadata: { symbol: string; info: SymbolInfo | undefined } | null = null;
     private timeframeChoicesRevision = 0;
+    private providerRevision = 0;
     /** Timeframe choices the active symbol's source cannot serve. */
     private unavailableTfs: { symbol: string; session: MarketSession; choices: string[] } | null = null;
 
@@ -768,15 +769,16 @@ export class ChartCell {
         const chart = this.inner;
         if (!chart || !symbol) return;
         this.metadataProbeSymbol = symbol; // last ask wins — a slow probe must not overwrite a newer verdict
+        const providerRevision = this.providerRevision;
         void chart.data.symbolInfo(symbol).then((si) => {
-            if (this.inner !== chart || this.metadataProbeSymbol !== symbol) return;
+            if (this.inner !== chart || this.metadataProbeSymbol !== symbol || this.providerRevision !== providerRevision) return;
             if (si === undefined && retry) {
                 // Nothing resolved the symbol yet: the EARLY pass can precede the provider
                 // indexes (the bar load itself awaits them, which is why the committed pass
                 // never saw this). Ask again once they settle, then give up — the
                 // `market:changed` pass is the backstop.
                 void chart.data.ready().then(() => {
-                    if (this.inner === chart && this.metadataProbeSymbol === symbol) this.refreshSymbolMetadata(symbol, false);
+                    if (this.inner === chart && this.metadataProbeSymbol === symbol && this.providerRevision === providerRevision) this.refreshSymbolMetadata(symbol, false);
                 });
                 return;
             }
@@ -802,6 +804,13 @@ export class ChartCell {
             this.timeframeMetadata = { symbol, info: si };
             void this.refreshTimeframeChoices();
         });
+    }
+
+    /** @internal Recheck timeframe capabilities after the provider registry changes. */
+    refreshTimeframeMetadata(): void {
+        ++this.providerRevision;
+        ++this.timeframeChoicesRevision;
+        this.refreshSymbolMetadata();
     }
 
     /** Registered series adapters take precedence over the provider's symbol metadata. */
@@ -868,12 +877,13 @@ export class ChartCell {
         if (!chart) return undefined;
         const symbol = this.symbol;
         const market = chart.market;
+        const providerRevision = this.providerRevision;
         // A direct chart.setMarket already targets the new symbol while the cell
         // still projects the previous one. Wait for the cell to catch up.
         if ((market.symbol ?? symbol) !== symbol) return undefined;
         const isCurrent = () => {
             const current = chart.market;
-            return this.inner === chart && this.symbol === symbol
+            return this.inner === chart && this.symbol === symbol && this.providerRevision === providerRevision
                 && current.symbol === market.symbol && current.session === market.session
                 && current.timeframe === market.timeframe;
         };
