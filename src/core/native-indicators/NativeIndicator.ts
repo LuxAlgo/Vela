@@ -70,6 +70,12 @@ export interface NativeIndicatorContext {
     readonly session?: string;
     /** The canonical bar array (a live accessor — always current). */
     bars(): readonly OHLCV[];
+    /**
+     * The renderer's current visible time range (epoch ms). Read it in `start()`
+     * to plan an initial data load. Returns null if there is no range or this
+     * context has ended.
+     */
+    getVisibleRange?(): VisibleRange | null;
     /** Market-data access (trades / capabilities) for data-driven natives. */
     readonly data: DataControl;
     /**
