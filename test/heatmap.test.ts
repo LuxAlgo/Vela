@@ -9,7 +9,7 @@ import { gapOf, type HeatmapPayload } from '../src/heatmap/layer';
 import { HEATMAP_OVERLAY_ID } from '../src/heatmap/overlay';
 import { buildLut, LUT_SIZE } from '../src/heatmap/palettes';
 import { surfaceStride } from '../src/heatmap/paint2d';
-import { beadSize, colorIndex, contourBand, dotSize, quantile, rampPosition, resolveContours, resolveScale, transformValue } from '../src/heatmap/scale';
+import { beadSize, colorIndex, contourBand, dotSize, ELLIPSE_EDGE, ELLIPSE_FEATHER, ellipseHeight, ellipseWidth, quantile, rampPosition, resolveContours, resolveScale, transformValue } from '../src/heatmap/scale';
 import { CoordinateSystem } from '../src/renderers/native/core/CoordinateSystem';
 import { rendererLayers, unregisterRendererLayer } from '../src/renderers/native/layers';
 import { NativeRenderer } from '../src/renderers/native/NativeRenderer';
@@ -289,6 +289,19 @@ describe('heatmap color scale', () => {
         expect(beadSize(1, 20)).toBe(1);
         expect(beadSize(0, 20)).toBeCloseTo(0.18);
         expect(beadSize(0, 2)).toBe(0.5); // never thinner than a pixel
+    });
+
+    it('sizes an ellipse flat for the weakest value, and wider than its cell for the strongest', () => {
+        // The width starts at the cell's and gains a quarter; the height carries the value,
+        // from a sliver to the whole row.
+        expect([ellipseWidth(0), ellipseHeight(0)]).toEqual([1, 0.12]);
+        expect(ellipseHeight(0.5)).toBeCloseTo(0.62);
+        expect(ellipseWidth(1)).toBeCloseTo(1.27);
+        expect(ellipseHeight(1)).toBe(1);
+        // The part an ellipse inks whole stays inside its cell: only its soft edge reaches
+        // into the next one.
+        expect(ELLIPSE_EDGE).toBe(1 - ELLIPSE_FEATHER / 2);
+        expect((ELLIPSE_EDGE - ELLIPSE_FEATHER / 2) * ellipseWidth(1)).toBeLessThan(1);
     });
 
     it('coarsens the canvas painter’s surface only past its pixel budget', () => {

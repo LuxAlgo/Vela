@@ -230,9 +230,9 @@ export class HeatmapLayer implements RendererLayerInstance {
     private paintLabels(ctx: CanvasRenderingContext2D, shown: ShownHeatmap, theme: VelaTheme): void {
         const { frame, scale, view, format } = shown;
         const { win, ymap, xRuns, xRunCount, hPx, dpr, topPx } = frame;
-        // A bead or a dot leaves most of its cell to the chart's background: the text reads
-        // against that, not against the mark's color.
-        const onBackground = view.mark === 'beads' || view.mark === 'dots';
+        // A bead, a dot or an ellipse leaves most of its cell to the chart's background: the
+        // text reads against that, not against the mark's color.
+        const onBackground = view.mark === 'beads' || view.mark === 'dots' || view.mark === 'ellipses';
         const fixed = (typeof view.labels === 'object' ? view.labels.color : undefined) ?? (onBackground ? theme.textColor : undefined);
         ctx.font = `10px ${theme.fontFamily}`;
         ctx.textAlign = 'center';
