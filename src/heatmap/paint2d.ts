@@ -41,9 +41,12 @@ const NO_BAND = 0x7fffffff;
  * no difference, and the cost stays that of a small pane.
  */
 const SURFACE_PIXEL_BUDGET = 250_000;
-/** A disc or an ellipse that reaches under this many pixels from its center is small: its
- *  pixels are visited one by one, without first working out which it inks. */
+/** An ellipse that reaches under this many pixels from its center is small: its pixels are
+ *  visited one by one, without first working out which it inks. */
 const SMALL_SHAPE = 4;
+/** How far off a pixel's place in the window may be, as a share of the place: the frame
+ *  keeps it in single precision (two units in its last place). */
+const PLACE_PRECISION = 2.4e-7;
 /** Below this many pixels a plain loop beats the call overhead of `fill`. */
 const FILL_FROM = 12;
 const fround = Math.fround;
@@ -129,6 +132,7 @@ export class CanvasHeatPainter implements HeatPainter {
         }
         if (mark === 'surface' || (mark === 'smooth' && contours)) this.paintField(frame, scale, look, stride, width, height);
         else if (mark === 'smooth' || (mark === 'tiles' && !contours)) this.paintCells(frame, scale, mark);
+        else if (mark === 'ellipses') this.paintEllipses(frame, scale, look);
         else this.paintShapes(frame, scale, look);
         ctx.putImageData(this.image, 0, 0);
         return { source: this.canvas, width, height, smooth: stride > 1 };
@@ -190,8 +194,8 @@ export class CanvasHeatPainter implements HeatPainter {
     }
 
     /**
-     * Beads, dots and ellipses, and tiles under contour lines. A cell's color and size are
-     * worked out once per cell row; each pixel row then draws what of the shape crosses it.
+     * Beads and dots, and tiles under contour lines. A cell's color and size are worked out
+     * once per cell row; each pixel row then draws what of the shape crosses it.
      */
     private paintShapes(frame: HeatFrame, scale: ResolvedScale, look: HeatLook): void {
         const { win, wPx, hPx, xmap, ymap, xRuns, xRunCount } = frame;
@@ -204,8 +208,6 @@ export class CanvasHeatPainter implements HeatPainter {
         const bands = contours ? (this.bands ??= new Int32Array(wPx * hPx)) : null;
         const beads = mark === 'beads';
         const dots = mark === 'dots';
-        const ellipses = mark === 'ellipses';
-        const round = dots || ellipses;
         if (this.cellIndex.length < cols) {
             this.cellIndex = new Int16Array(cols);
             this.cellStrength = new Float32Array(cols);
@@ -214,10 +216,150 @@ export class CanvasHeatPainter implements HeatPainter {
         const cellIndex = this.cellIndex;
         const cellStrength = this.cellStrength;
         const cellBand = this.cellBand;
-        // For discs and ellipses, per window column: the shape's radii for the cell row
-        // being painted, one over each, and how far above and below its center it inks
-        // anything.
-        if (round && this.cellRx.length < cols) {
+        let widest = 0;
+        for (let i = 0; i < xRunCount; i += 1) widest = Math.max(widest, xmap[xRuns[i * 3 + 1]! * 2 + 1]!);
+        let cached = -1;
+        // The last pixel row painted flat (the same along a cell row's whole height), the
+        // cell row it belongs to and its ramp: what a later pixel row may be copied from.
+        let flatRow = -1;
+        let flatOff = -1;
+        let flatLut = -1;
+        for (let py = 0; py < hPx; py += 1) {
+            const off = py * wPx;
+            const wc = ymap[py * 2]!;
+            if (wc < 0) {
+                buf.fill(0, off, off + wPx);
+                bands?.fill(NO_BAND, off, off + wPx);
+                flatOff = -1;
+                continue;
+            }
+            const signedHeight = ymap[py * 2 + 1]!;
+            const lutOff = split && signedHeight < 0 ? LUT_SIZE : 0;
+            const r = wc | 0;
+            const rowPx = Math.abs(signedHeight);
+            // Tiles, and dots in cells too small to hold a disc, are the same on every
+            // pixel row of a cell row: paint the first, copy it down.
+            if (!beads && (!dots || rowPx < 3 || widest < 3)) {
+                if (r === flatRow && lutOff === flatLut && flatOff >= 0) {
+                    buf.copyWithin(off, flatOff, flatOff + wPx);
+                    bands?.copyWithin(off, flatOff, flatOff + wPx);
+                    continue;
+                }
+                flatRow = r;
+                flatOff = off;
+                flatLut = lutOff;
+            } else flatOff = -1;
+            buf.fill(0, off, off + wPx);
+            const fy = wc - r;
+            const dy = (fy - 0.5) * rowPx;
+            if (r !== cached) {
+                cached = r;
+                for (let i = 0; i < xRunCount; i += 1) {
+                    const c = xRuns[i * 3]!;
+                    const v = data[c * rows + r]!;
+                    cellIndex[c] = -1;
+                    cellBand[c] = NO_BAND;
+                    if (v < HEAT_EMPTY_BELOW) continue;
+                    if (contours) cellBand[c] = contourBand(contours, v);
+                    const t = rampPosition(scale, v);
+                    if (t < 0) continue;
+                    cellIndex[c] = (t * (LUT_SIZE - 1) + 0.5) | 0;
+                    cellStrength[c] = rampStrength(scale, t);
+                }
+            }
+            if (bands) bands.fill(NO_BAND, off, off + wPx);
+            for (let i = 0; i < xRunCount; i += 1) {
+                const c = xRuns[i * 3]!;
+                const xa = xRuns[i * 3 + 1]!;
+                const xb = xRuns[i * 3 + 2]!;
+                if (bands) bands.fill(cellBand[c]!, off + xa, off + xb);
+                const idx = cellIndex[c]!;
+                if (idx < 0) continue;
+                const color = lut[lutOff + idx]!;
+                if (beads) {
+                    if (Math.abs(fy - 0.5) > beadSize(cellStrength[c]!, rowPx) * 0.5) continue;
+                } else if (dots) {
+                    const cellPx = xmap[xa * 2 + 1]!;
+                    const side = cellPx < rowPx ? cellPx : rowPx;
+                    // A cell too small to hold a disc is filled, as a tile.
+                    if (side >= 3) {
+                        const radius = Math.max(0.75, 0.5 * side * dotSize(cellStrength[c]!));
+                        const reach = radius + 0.5;
+                        if (Math.abs(dy) >= reach) continue;
+                        // A pixel's distance from the disc's center grows by one per pixel, so
+                        // the pixels the disc reaches, and those it covers whole, are known
+                        // without visiting the others. Both are taken with a pixel of margin:
+                        // every pixel on the disc's edge is worked out on its own. (And with
+                        // the frame's precision: it holds a pixel's place as its column plus a
+                        // fraction, in single precision, so under a wide cell far into the
+                        // window a pixel is not `px - center` from the center to the last pixel.)
+                        const slack = cellPx * (c + 1) * PLACE_PRECISION;
+                        const center = xa - (xmap[xa * 2]! - c - 0.5) * cellPx;
+                        const outer = Math.sqrt(reach * reach - dy * dy) + slack;
+                        const from = Math.max(xa, Math.floor(center - outer) - 1);
+                        const to = Math.min(xb, Math.ceil(center + outer) + 2);
+                        let solidFrom = to;
+                        let solidTo = to;
+                        const core = radius - 0.5;
+                        if (core > 1 && core * core > dy * dy) {
+                            const inner = Math.sqrt(core * core - dy * dy) - 1 - slack;
+                            const sa = Math.max(from, Math.ceil(center - inner));
+                            const sb = Math.min(to, Math.floor(center + inner) + 1);
+                            if (inner > 0 && sb > sa) {
+                                solidFrom = sa;
+                                solidTo = sb;
+                            }
+                        }
+                        const o = (lutOff + idx) * 4;
+                        for (let px = from; px < to; px += 1) {
+                            if (px === solidFrom) {
+                                buf.fill(color, off + solidFrom, off + solidTo);
+                                px = solidTo - 1;
+                                continue;
+                            }
+                            const dx = (xmap[px * 2]! - c - 0.5) * cellPx;
+                            const d2 = dx * dx + dy * dy;
+                            if (d2 >= reach * reach) continue;
+                            const cover = reach - Math.sqrt(d2);
+                            // The disc's edge: the color at the share of the pixel it covers.
+                            buf[off + px] = cover < 1 ? pack(src[o]!, src[o + 1]!, src[o + 2]!, Math.round(src[o + 3]! * cover)) : color;
+                        }
+                        continue;
+                    }
+                }
+                if (xb - xa < FILL_FROM) for (let x = off + xa; x < off + xb; x += 1) buf[x] = color;
+                else buf.fill(color, off + xa, off + xb);
+            }
+        }
+        if (bands && contours) this.inkContours(bands, contours, wPx, hPx, contours.px);
+    }
+
+    /**
+     * Ellipses. As for beads and dots, a cell's color and size are worked out once per cell
+     * row, and each pixel row then draws what of the ellipse crosses it. They have a method
+     * of their own: they keep more per cell and per pixel than the other marks need, and an
+     * ellipse may ink the cells beside its own.
+     */
+    private paintEllipses(frame: HeatFrame, scale: ResolvedScale, look: HeatLook): void {
+        const { win, wPx, hPx, xmap, ymap, xRuns, xRunCount } = frame;
+        const buf = this.buf!;
+        const lut = this.lut32;
+        const src = scale.lut;
+        const { data, rows, cols } = win;
+        const { contours } = look;
+        const split = scale.lutRows === 2;
+        const bands = contours ? (this.bands ??= new Int32Array(wPx * hPx)) : null;
+        // (The three are sized together: `paintShapes` reads them too.)
+        if (this.cellIndex.length < cols) {
+            this.cellIndex = new Int16Array(cols);
+            this.cellStrength = new Float32Array(cols);
+            this.cellBand = new Int32Array(cols);
+        }
+        const cellIndex = this.cellIndex;
+        const cellBand = this.cellBand;
+        // Per window column: the ellipse's radii for the cell row being painted, one over
+        // each, and how far above and below its center it inks anything.
+        if (this.cellRx.length < cols) {
             this.cellRx = new Float64Array(cols);
             this.cellRy = new Float64Array(cols);
             this.cellReach = new Float64Array(cols);
@@ -232,53 +374,46 @@ export class CanvasHeatPainter implements HeatPainter {
         // And per pixel column: how far the pixel sits from the center of its cell, in
         // pixels. It is the same on every pixel row.
         let widest = 0;
-        if (round && this.colDx.length < wPx) this.colDx = new Float64Array(wPx);
+        if (this.colDx.length < wPx) this.colDx = new Float64Array(wPx);
         const colDx = this.colDx;
         for (let i = 0; i < xRunCount; i += 1) {
             const c = xRuns[i * 3]!;
             const xa = xRuns[i * 3 + 1]!;
             const cellPx = xmap[xa * 2 + 1]!;
             if (cellPx > widest) widest = cellPx;
-            if (round) for (let px = xa, xb = xRuns[i * 3 + 2]!; px < xb; px += 1) colDx[px] = (xmap[px * 2]! - c - 0.5) * cellPx;
+            for (let px = xa, xb = xRuns[i * 3 + 2]!; px < xb; px += 1) colDx[px] = (xmap[px * 2]! - c - 0.5) * cellPx;
         }
-        // For ellipses, how much each pixel of the row being painted is inked so far. The
-        // ellipse of a cell 3 pixels wide or more reaches into the cells beside it, and
-        // where two meet the pixel shows the one that inks it more. Seen from far no cell
-        // is that wide, and nothing needs keeping.
-        const reaching = ellipses && widest >= 3;
+        // How much each pixel of the row being painted is inked so far. The ellipse of a
+        // cell 3 pixels wide or more reaches into the cells beside it, and where two meet
+        // the pixel shows the one that inks it more. Seen from far no cell is that wide,
+        // and nothing needs keeping.
+        const reaching = widest >= 3;
         if (reaching && this.rowInk.length < wPx) this.rowInk = new Float64Array(wPx);
         const rowInk = reaching ? this.rowInk : null;
 
         /**
-         * One pixel row of the disc or the ellipse of the cell in column `c`, whose pixels
-         * are `xa` to `xb` of the row at `off`, `dy` pixels from the shape's center. It may
-         * ink the pixels `lo` to `hi`: its own cell's, and for an ellipse those of the
-         * cells that touch it.
+         * One pixel row of the ellipse of the cell in column `c`, whose pixels are `xa` to
+         * `xb` of the row at `off`, `dy` pixels from the ellipse's center. It may ink the
+         * pixels `lo` to `hi`: its own cell's, and those of the cells that touch it.
          *
-         * With `q` a pixel's offset from the center over the radii, the edge of the shape
+         * With `q` a pixel's offset from the center over the radii, the edge of the ellipse
          * (a pixel partly inked) lies where the length of `q` is between `core` and `reach`:
          * farther out the pixel is clear, farther in it is inked whole. So the pixels the
-         * shape reaches on this row, and those it inks whole, are known without visiting
+         * ellipse reaches on this row, and those it inks whole, are known without visiting
          * the others. Both are taken with a pixel of margin: every pixel on the edge is
          * worked out on its own.
          */
-        const inkRound = (off: number, xa: number, xb: number, lo: number, hi: number, c: number, dy: number, soft: boolean, color: number, alpha: number): void => {
+        const inkEllipse = (off: number, xa: number, xb: number, lo: number, hi: number, c: number, dy: number, color: number, alpha: number): void => {
             const rx = cellRx[c]!;
-            const ry = cellRy[c]!;
             const irx = cellIrx[c]!;
             const iry = cellIry[c]!;
-            const least = rx < ry ? rx : ry;
-            // A hard edge is a pixel wide around the radius. A soft one is the feather wide
-            // around its own middle, or a pixel where that is wider: at most a pixel across
-            // the smaller radius.
-            const middle = soft ? ELLIPSE_EDGE : 1;
-            const band = soft && ELLIPSE_FEATHER > 1 / least ? ELLIPSE_FEATHER : 1 / least;
-            const reach = middle + 0.5 * band;
-            const core = middle - 0.5 * band;
-            // A soft edge takes one over the radii, worked out once for the cell row. A hard
-            // one keeps the division: a disc's edge falls on exact half steps of ink often
-            // enough on a pixel grid for the last bit of a product to show.
-            const qy = soft ? dy * iry : dy / ry;
+            const least = rx < cellRy[c]! ? rx : cellRy[c]!;
+            // The edge is the feather wide around its middle, or a pixel where that is
+            // wider: at most a pixel across the smaller radius.
+            const band = ELLIPSE_FEATHER > 1 / least ? ELLIPSE_FEATHER : 1 / least;
+            const reach = ELLIPSE_EDGE + 0.5 * band;
+            const core = ELLIPSE_EDGE - 0.5 * band;
+            const qy = dy * iry;
             if (Math.abs(qy) >= reach) return;
             // A pixel's offset from the center comes from its own place in the cell. A pixel
             // of the cell beside is placed from the pixel of this cell that touches it.
@@ -288,7 +423,7 @@ export class CanvasHeatPainter implements HeatPainter {
             // The frame holds a pixel's place as its column plus a fraction, in single
             // precision: under a wide cell far into the window that is not `px - center`
             // to the last pixel. The ranges below allow for it.
-            const slack = xmap[xa * 2 + 1]! * (c + 1) * 2.4e-7;
+            const slack = xmap[xa * 2 + 1]! * (c + 1) * PLACE_PRECISION;
             let from: number;
             let to: number;
             let solidFrom: number;
@@ -318,7 +453,7 @@ export class CanvasHeatPainter implements HeatPainter {
             const reach2 = reach * reach;
             const core2 = core > 0 ? core * core : -1;
             const qy2 = qy * qy;
-            const gy = soft ? qy * iry : qy / ry;
+            const gy = qy * iry;
             const gy2 = gy * gy;
             for (let px = from; px < to; px += 1) {
                 if (px === solidFrom) {
@@ -328,18 +463,14 @@ export class CanvasHeatPainter implements HeatPainter {
                     continue;
                 }
                 const own = px >= xa && px < xb;
-                const dx = own ? colDx[px]! : px < xa ? px - xa + first : px - (xb - 1) + last;
-                const qx = soft ? dx * irx : dx / rx;
+                const qx = (own ? colDx[px]! : px < xa ? px - xa + first : px - (xb - 1) + last) * irx;
                 const k2 = qx * qx + qy2;
                 if (k2 >= reach2) continue;
                 let ink = 1;
                 // Inside `core` the pixel is inked whole, whatever the edge is like there.
                 if (k2 > core2) {
-                    const gx = soft ? qx * irx : qx / rx;
-                    const k = Math.sqrt(k2);
-                    const g = Math.sqrt(gx * gx + gy2);
-                    // A hard edge: the distance to it, to the first order (exact for a disc).
-                    ink = soft ? softInk(k, g) : 0.5 - (g > 0 ? (k * (k - 1)) / g : -least);
+                    const gx = qx * irx;
+                    ink = softInk(Math.sqrt(k2), Math.sqrt(gx * gx + gy2));
                 }
                 if (ink <= 0) continue;
                 if (rowInk) {
@@ -376,10 +507,10 @@ export class CanvasHeatPainter implements HeatPainter {
             const lutOff = split && signedHeight < 0 ? LUT_SIZE : 0;
             const r = wc | 0;
             const rowPx = Math.abs(signedHeight);
-            // Tiles, dots in cells too small to hold one, and ellipses in rows too thin to
-            // hold one are the same on every pixel row of a cell row: paint the first, copy
-            // it down. (An ellipse in a narrow cell is still an ellipse.)
-            if (!beads && (!round || rowPx < 3 || (dots && widest < 3))) {
+            // A row too thin to hold ellipses is filled, as tiles: the same on every pixel
+            // row of a cell row, so the first is painted and copied down. (An ellipse in a
+            // narrow cell is still an ellipse.)
+            if (rowPx < 3) {
                 if (r === flatRow && lutOff === flatLut && flatOff >= 0) {
                     buf.copyWithin(off, flatOff, flatOff + wPx);
                     bands?.copyWithin(off, flatOff, flatOff + wPx);
@@ -391,8 +522,7 @@ export class CanvasHeatPainter implements HeatPainter {
             } else flatOff = -1;
             buf.fill(0, off, off + wPx);
             rowInk?.fill(0, 0, wPx);
-            const fy = wc - r;
-            const dy = (fy - 0.5) * rowPx;
+            const dy = (wc - r - 0.5) * rowPx;
             // (The frame gives a cell row one height. A row whose pixel rows disagree is
             // worked out again rather than drawn with another row's sizes.)
             if (r !== cached || rowPx !== cachedRowPx) {
@@ -409,29 +539,24 @@ export class CanvasHeatPainter implements HeatPainter {
                     if (t < 0) continue;
                     cellIndex[c] = (t * (LUT_SIZE - 1) + 0.5) | 0;
                     const strength = rampStrength(scale, t);
-                    cellStrength[c] = strength;
-                    if (!round) continue;
-                    // A dot's cell too small to hold a disc is filled, as a tile. An ellipse
-                    // is drawn in every column, however narrow: seen from far, a level is
-                    // still one mark per column, each as tall as its value. Only a row too
-                    // thin for one is filled. A filled cell inks every pixel row, and
-                    // needs no radii.
-                    const cellPx = xmap[xRuns[i * 3 + 1]! * 2 + 1]!;
-                    if (rowPx < 3 || (dots && cellPx < 3)) {
+                    // An ellipse is drawn in every column, however narrow: seen from far, a
+                    // level is still one mark per column, each as tall as its value. Only a
+                    // row too thin for one is filled, as a tile: such a cell inks every
+                    // pixel row, and needs no radii.
+                    if (rowPx < 3) {
                         cellReach[c] = Infinity;
                         continue;
                     }
-                    // A dot is a disc as wide as the cell's smaller side allows; an ellipse
-                    // takes each of its radii from its own side of the cell.
-                    const rx = Math.max(0.75, dots ? 0.5 * (cellPx < rowPx ? cellPx : rowPx) * dotSize(strength) : 0.5 * cellPx * ellipseWidth(strength));
-                    const ry = dots ? rx : Math.max(ELLIPSE_MIN_RADIUS, 0.5 * rowPx * ellipseHeight(strength));
+                    // Each radius comes from its own side of the cell.
+                    const rx = Math.max(0.75, 0.5 * xmap[xRuns[i * 3 + 1]! * 2 + 1]! * ellipseWidth(strength));
+                    const ry = Math.max(ELLIPSE_MIN_RADIUS, 0.5 * rowPx * ellipseHeight(strength));
                     cellRx[c] = rx;
                     cellRy[c] = ry;
                     cellIrx[c] = 1 / rx;
                     cellIry[c] = 1 / ry;
-                    // How far above and below its center the shape inks anything, in pixels.
+                    // How far above and below its center the ellipse inks anything, in pixels.
                     const least = rx < ry ? rx : ry;
-                    cellReach[c] = ry * (ellipses ? ELLIPSE_EDGE + 0.5 * (ELLIPSE_FEATHER > 1 / least ? ELLIPSE_FEATHER : 1 / least) : 1 + 0.5 / least);
+                    cellReach[c] = ry * (ELLIPSE_EDGE + 0.5 * (ELLIPSE_FEATHER > 1 / least ? ELLIPSE_FEATHER : 1 / least));
                 }
             }
             if (bands) bands.fill(NO_BAND, off, off + wPx);
@@ -442,16 +567,14 @@ export class CanvasHeatPainter implements HeatPainter {
                 if (bands) bands.fill(cellBand[c]!, off + xa, off + xb);
                 const idx = cellIndex[c]!;
                 if (idx < 0) continue;
-                // Most pixel rows of a cell row pass over or under a small disc or ellipse:
-                // seen from far that is most of the work, so it is settled before anything
+                // Most pixel rows of a cell row pass over or under a small ellipse: seen
+                // from far that is most of the work, so it is settled before anything
                 // else of the cell is looked at.
-                if (round && Math.abs(dy) >= cellReach[c]!) continue;
+                if (Math.abs(dy) >= cellReach[c]!) continue;
                 const color = lut[lutOff + idx]!;
-                if (beads) {
-                    if (Math.abs(fy - 0.5) > beadSize(cellStrength[c]!, rowPx) * 0.5) continue;
-                } else if (round && cellReach[c]! !== Infinity) {
-                    // A cell that holds a shape (the others are filled, below).
-                    if (ellipses && xmap[xa * 2 + 1]! < 3) {
+                if (cellReach[c]! !== Infinity) {
+                    // A cell that holds an ellipse (the others are filled, below).
+                    if (xmap[xa * 2 + 1]! < 3) {
                         // An ellipse under 3 pixels wide keeps to its cell: it has no edge
                         // to speak of past it. Seen from far every column holds one, so
                         // its pixel or two are worked out here, in place.
@@ -477,9 +600,9 @@ export class CanvasHeatPainter implements HeatPainter {
                         continue;
                     }
                     // An ellipse may reach into the cells that touch its own.
-                    const lo = ellipses && i > 0 && xRuns[i * 3 - 1] === xa ? xRuns[i * 3 - 2]! : xa;
-                    const hi = ellipses && i + 1 < xRunCount && xRuns[i * 3 + 4] === xb ? xRuns[i * 3 + 5]! : xb;
-                    inkRound(off, xa, xb, lo, hi, c, dy, ellipses, color, src[(lutOff + idx) * 4 + 3]!);
+                    const lo = i > 0 && xRuns[i * 3 - 1] === xa ? xRuns[i * 3 - 2]! : xa;
+                    const hi = i + 1 < xRunCount && xRuns[i * 3 + 4] === xb ? xRuns[i * 3 + 5]! : xb;
+                    inkEllipse(off, xa, xb, lo, hi, c, dy, color, src[(lutOff + idx) * 4 + 3]!);
                     continue;
                 }
                 if (xb - xa < FILL_FROM) for (let x = off + xa; x < off + xb; x += 1) buf[x] = color;
