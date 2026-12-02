@@ -20,7 +20,7 @@ const backend: HeatmapView['backend'] = forcedBackend === 'canvas2d' || forcedBa
 /** The inputs every demo shares: how the cells look. */
 function lookInputs(defaults: { palette: string; mark: HeatmapMark; hover: string }): InputSchema[] {
     return [
-        { key: 'mark', title: 'Cells', type: 'string', defval: defaults.mark, options: ['tiles', 'beads', 'smooth'], group: 'Look' },
+        { key: 'mark', title: 'Cells', type: 'string', defval: defaults.mark, options: ['tiles', 'beads', 'ellipses', 'smooth'], group: 'Look' },
         { key: 'palette', title: 'Colors', type: 'string', defval: defaults.palette, options: [...HEATMAP_PALETTES], group: 'Look' },
         { key: 'opacity', title: 'Opacity', type: 'float', defval: 1, min: 0.1, max: 1, step: 0.05, group: 'Look' },
         { key: 'gap', title: 'Cell gap (px)', type: 'int', defval: 0, min: 0, max: 4, step: 1, group: 'Look' },

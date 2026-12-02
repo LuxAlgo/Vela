@@ -380,7 +380,7 @@ are read again at most once a second, so a live feed does not make every color d
 
 | Member | Meaning |
 |---|---|
-| `mark` | How a cell is drawn (see [Marks](#marks)): `'tiles'` (default), `'smooth'`, `'surface'`, `'beads'` or `'dots'`. |
+| `mark` | How a cell is drawn (see [Marks](#marks)): `'tiles'` (default), `'smooth'`, `'surface'`, `'beads'`, `'dots'` or `'ellipses'`. |
 | `contours` | Lines where the values cross a level, drawn over the cells: `{ levels }` for up to 8 values, or `{ step }` for a line at every multiple of it, with an optional `color` and `width` (1 to 3 pixels, the same on every screen density). A single level of `0` on signed values draws the line where they change sign. |
 | `opacity` | 0 to 1. |
 | `gap` | Space between cells in pixels: one number, or `[between columns, between rows]`. It applies where cells are large enough to keep most of their area. |
@@ -401,10 +401,50 @@ are read again at most once a second, so a live feed does not make every color d
 | `'surface'` | Cells blended in both directions: a continuous field. | A quantity that varies smoothly over price and time, such as exposure. Pair it with `contours`. |
 | `'beads'` | A dash across the cell whose thickness grows with the value. | Resting orders: large ones stand out by size as well as color. |
 | `'dots'` | A disc whose size grows with the value. In cells under 3 pixels it fills the cell. | Sparse values, or one bubble per bar and price. |
+| `'ellipses'` | A soft-edged ellipse as wide as its cell and as tall as the value makes it: flat for a small value, round for a large one. Every column keeps its ellipse, however narrow; in a row under 3 pixels it fills the cell. | Resting orders drawn as volumes: a large order that stays at a price reads as one band of rounded marks, whatever the zoom makes of the cell's proportions. |
 
-The size of a bead or a dot follows the value's place on the scale: its distance from `mid`
-on a signed scale. `labels` print on tiles, beads and dots; a blended mark has no single
-value per cell to print.
+The size of a bead, a dot or an ellipse follows the value's place on the scale: its distance
+from `mid` on a signed scale. A dot is as wide as the smaller side of its cell allows, so it
+stays a disc, and its edge is sharp.
+
+An ellipse takes its width from the cell's width and its height from the cell's height:
+
+- Its height grows evenly with the value, from an eighth of the row to the whole row.
+- Its width is the cell's for the weakest value and a quarter more for the strongest.
+- Its ink is whole in the middle and fades out over the outer third of its radius.
+- Where it is wider than its cell, that soft edge reaches into the cells on each side. Two
+  neighbours of similar size fuse, with a dip between them. Where two ellipses meet, each
+  pixel shows the one that inks it more. An ellipse does not reach past a `gap`.
+- It is never thinner than two and a half pixels, so the weakest value stays a mark, not a
+  hairline.
+- Zooming out narrows each ellipse; it never merges columns into larger ones. Every column
+  keeps its own ellipse, as tall as its value, down to columns a pixel wide: a level seen
+  from far reads as a band whose thickness follows its values, with a notch between
+  columns where they are wide enough to show one, instead of closing into a solid block.
+  Columns are combined only once several share a pixel, as for every mark. In a row under
+  3 pixels the ellipse fills the cell.
+
+Give ellipses a ramp whose low end is transparent and the smallest values fade out instead
+of stopping at a threshold:
+
+```ts
+view: {
+    mark: 'ellipses',
+    scale: {
+        palette: [
+            { at: 0, color: 'rgba(68,1,84,0)' },
+            { at: 0.33, color: '#482878' },
+            { at: 0.6, color: '#26828e' },
+            { at: 0.85, color: '#6ece58' },
+            { at: 1, color: '#fde725' },
+        ],
+        transform: 'sqrt',
+    },
+},
+```
+
+`labels` print on tiles, beads, dots and ellipses; a blended mark has no single value per
+cell to print.
 
 ### Lines with the cells
 
@@ -494,8 +534,8 @@ Return any of these hooks:
   the time axis.
 - `'smooth'` blends between rows only: columns are samples in time and stay distinct. Use
   `'surface'` to blend between columns too.
-- Contour lines follow the pixels: a line is 1 to 3 pixels wide, and on tiles, beads and dots
-  it runs along cell edges.
+- Contour lines follow the pixels: a line is 1 to 3 pixels wide, and on tiles, beads, dots
+  and ellipses it runs along cell edges.
 - Rows given as `edges` are not combined when several share a pixel: each pixel shows the
   row under its center. Keep such rows fewer than the pane's pixels, or use a `step`.
 - The pointer readout and the color bars are drawn with the price pane. While that pane is

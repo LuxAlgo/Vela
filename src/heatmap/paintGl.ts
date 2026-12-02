@@ -11,10 +11,10 @@
 import type { HeatFrame } from './frame';
 import { LUT_SIZE } from './palettes';
 import type { HeatImage, HeatPainter } from './paint2d';
-import { MAX_CONTOUR_LEVELS, MAX_CONTOUR_PX, type HeatLook, type ResolvedScale } from './scale';
+import { ELLIPSE_EDGE, ELLIPSE_FEATHER, ELLIPSE_MIN_RADIUS, MAX_CONTOUR_LEVELS, MAX_CONTOUR_PX, type HeatLook, type ResolvedScale } from './scale';
 import type { HeatmapMark } from './types';
 
-const MARK: Record<HeatmapMark, number> = { tiles: 0, smooth: 1, beads: 2, dots: 3, surface: 4 };
+const MARK: Record<HeatmapMark, number> = { tiles: 0, smooth: 1, beads: 2, dots: 3, surface: 4, ellipses: 5 };
 
 const VERTEX = `#version 300 es
 void main() {
@@ -22,8 +22,10 @@ void main() {
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-// Mirrors scale.ts (`rampPosition`, `colorIndex`, `contourBand`, `dotSize`, `beadSize`)
-// and the canvas painter's value and mark rules, line for line. Change them together.
+// Mirrors scale.ts (`rampPosition`, `colorIndex`, `contourBand`, `dotSize`, `beadSize`,
+// `ellipseWidth`, `ellipseHeight`) line for line, and holds the value and mark rules the
+// canvas painter follows: that one arranges the same arithmetic to visit fewer pixels, and
+// must give the same ones. Change them together.
 const FRAGMENT = `#version 300 es
 precision highp float;
 precision highp int;
@@ -55,6 +57,9 @@ uniform vec4 uContourColor;
 out vec4 o;
 const float EMPTY = -3.0e38;
 const float EMPTY_BELOW = -1.0e38;
+const float FEATHER = ${ELLIPSE_FEATHER};
+const float EDGE = ${ELLIPSE_EDGE};
+const float MIN_RADIUS = ${ELLIPSE_MIN_RADIUS};
 
 float cell(int c, int r) {
     return texelFetch(uData, ivec2(r, c), 0).r;
@@ -129,6 +134,36 @@ float rampPosition(float v) {
     return uDiverging == 1 ? 0.5 + (negative ? -0.5 : 0.5) * n : n;
 }
 
+float strengthOf(float t) {
+    return uDiverging == 1 ? abs(t - 0.5) * 2.0 : t;
+}
+
+// How much of a pixel a disc or an ellipse inks, from the pixel's offset from its center.
+// A hard shape has an edge a pixel wide. A soft one fades over the outer FEATHER of its
+// radius, or over a pixel where that is wider, around the same middle (EDGE).
+float roundInk(vec2 d, vec2 radii, bool soft) {
+    vec2 q = d / radii;
+    float k = length(q);
+    float g = length(q / radii);
+    // The distance to the edge, to the first order: exact for a disc.
+    if (!soft) return clamp(0.5 - (g > 0.0 ? k * (k - 1.0) / g : -min(radii.x, radii.y)), 0.0, 1.0);
+    // g / k is the length of one pixel, measured in radii.
+    float band = k > 0.0 ? max(FEATHER, g / k) : FEATHER;
+    float u = clamp((k - (EDGE - 0.5 * band)) / band, 0.0, 1.0);
+    return 1.0 - u * u * (3.0 - 2.0 * u);
+}
+
+vec2 ellipseRadii(float cellW, float rowPx, float strength) {
+    return max(vec2(0.75, MIN_RADIUS), 0.5 * vec2(cellW * (1.0 + 0.27 * strength), rowPx * min(1.0, 0.12 + strength)));
+}
+
+// The window column at a pixel column of the pane: -1 between cells, -2 off the pane.
+int columnAt(int x) {
+    if (x < 0 || x >= uPane.x) return -2;
+    float c = texelFetch(uX, ivec2(x, 0), 0).r;
+    return c < 0.0 ? -1 : int(c);
+}
+
 void main() {
     o = vec4(0.0);
     ivec2 fc = ivec2(gl_FragCoord.xy);
@@ -136,8 +171,10 @@ void main() {
     vec2 xs;
     vec2 ys;
     float v = valueAt(p, xs, ys);
-    if (v < EMPTY_BELOW) return;
-    if (uContourPx > 0) {
+    bool empty = v < EMPTY_BELOW;
+    // An empty cell shows nothing of its own, but an ellipse beside it may reach into it.
+    if (empty && (uMark != 5 || xs.x < 0.0 || ys.x < 0.0)) return;
+    if (!empty && uContourPx > 0) {
         int own = band(v);
         vec2 tx;
         vec2 ty;
@@ -151,25 +188,62 @@ void main() {
             }
         }
     }
-    float t = rampPosition(v);
-    if (t < 0.0) return;
-    float strength = uDiverging == 1 ? abs(t - 0.5) * 2.0 : t;
+    float t = empty ? -1.0 : rampPosition(v);
+    if (t < 0.0 && uMark != 5) return;
     float rowPx = abs(ys.y);
     float fy = ys.x - floor(ys.x);
     float cover = 1.0;
     if (uMark == 2) {
-        float size = max(1.0 / max(rowPx, 1.0), 0.18 + 0.82 * strength);
+        float size = max(1.0 / max(rowPx, 1.0), 0.18 + 0.82 * strengthOf(t));
         if (abs(fy - 0.5) > size * 0.5) return;
     } else if (uMark == 3) {
         float cellW = xs.y;
         float side = min(cellW, rowPx);
         if (side >= 3.0) {
-            float radius = max(0.75, 0.5 * side * (0.22 + 0.78 * strength));
             vec2 d = vec2((xs.x - floor(xs.x) - 0.5) * cellW, (fy - 0.5) * rowPx);
-            cover = radius - length(d) + 0.5;
+            cover = roundInk(d, vec2(max(0.75, 0.5 * side * (0.22 + 0.78 * strengthOf(t)))), false);
             if (cover <= 0.0) return;
-            cover = min(cover, 1.0);
         }
+    } else if (uMark == 5) {
+        float cellW = xs.y;
+        float fx = xs.x - floor(xs.x);
+        float dy = (fy - 0.5) * rowPx;
+        // Every column has its ellipse, however narrow: seen from far, a level is still one
+        // mark per column, each as tall as its value. Only a row too thin for one is filled.
+        if (t < 0.0) cover = 0.0;
+        else if (rowPx >= 3.0) cover = roundInk(vec2((fx - 0.5) * cellW, dy), ellipseRadii(cellW, rowPx, strengthOf(t)), true);
+        // The ellipses of the cells on each side reach into this one when they are wider
+        // than their cell. Where two meet, the pixel shows the one that inks it more. A
+        // pixel its own cell inks whole has nothing to gain from them, and in a row too
+        // thin for ellipses no cell reaches out: neither looks.
+        int own = int(xs.x);
+        for (int s = 0; s < 2; s++) {
+            if (cover >= 1.0 || rowPx < 3.0) break;
+            int side = s == 0 ? -1 : 1;
+            // The pixel column just past this cell's edge: placed from where the pixel sits
+            // in the cell, then stepped onto the exact one.
+            int n = int(floor(float(p.x) + 1.0 + (side < 0 ? -fx : 1.0 - fx) * cellW)) + (side < 0 ? -1 : 0);
+            for (int i = 0; i < 4; i++) {
+                if (columnAt(n) == own) n += side;
+                else if (columnAt(n - side) != own) n -= side;
+                else break;
+            }
+            if (n < 0 || n >= uPane.x) continue;
+            vec2 nxs = texelFetch(uX, ivec2(n, 0), 0).rg;
+            // An ellipse under 3 pixels wide keeps to its cell: it has no edge to speak of
+            // past it. So does every cell of a row too thin for ellipses.
+            if (nxs.x < 0.0 || min(nxs.y, rowPx) < 3.0) continue;
+            float nv = cell(int(nxs.x), int(ys.x));
+            if (nv < EMPTY_BELOW) continue;
+            float nt = rampPosition(nv);
+            if (nt < 0.0) continue;
+            float ink = roundInk(vec2(float(p.x - n) + (nxs.x - floor(nxs.x) - 0.5) * nxs.y, dy), ellipseRadii(nxs.y, rowPx, strengthOf(nt)), true);
+            if (ink > cover) {
+                cover = ink;
+                t = nt;
+            }
+        }
+        if (cover <= 0.0) return;
     }
     int lutRow = uLutRows == 2 && ys.y < 0.0 ? 1 : 0;
     vec4 k = texelFetch(uLut, ivec2(int(t * ${LUT_SIZE - 1}.0 + 0.5), lutRow), 0);

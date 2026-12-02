@@ -4,11 +4,11 @@
 // no test environment has a GPU to ask. Change it with the shader.
 import type { HeatFrame } from '../../src/heatmap/frame';
 import { LUT_SIZE } from '../../src/heatmap/palettes';
-import type { HeatLook, ResolvedScale } from '../../src/heatmap/scale';
+import { ELLIPSE_EDGE, ELLIPSE_FEATHER, ELLIPSE_MIN_RADIUS, type HeatLook, type ResolvedScale } from '../../src/heatmap/scale';
 
 const EMPTY = -3.0e38;
 const EMPTY_BELOW = -1.0e38;
-const MARK = { tiles: 0, smooth: 1, beads: 2, dots: 3, surface: 4 } as const;
+const MARK = { tiles: 0, smooth: 1, beads: 2, dots: 3, surface: 4, ellipses: 5 } as const;
 const f = Math.fround;
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
@@ -82,9 +82,31 @@ export function shaderPixel(frame: HeatFrame, scale: ResolvedScale, look: HeatLo
         return scale.diverging ? 0.5 + (negative ? -0.5 : 0.5) * n : n;
     };
 
+    const strengthOf = (t: number): number => (scale.diverging ? Math.abs(t - 0.5) * 2 : t);
+    const roundInk = (dx: number, dy: number, rx: number, ry: number, soft: boolean): number => {
+        const qx = dx / rx;
+        const qy = dy / ry;
+        const k = Math.sqrt(qx * qx + qy * qy);
+        const g = Math.sqrt((qx / rx) * (qx / rx) + (qy / ry) * (qy / ry));
+        if (!soft) return clamp(0.5 - (g > 0 ? (k * (k - 1)) / g : -Math.min(rx, ry)), 0, 1);
+        const band = k > 0 ? Math.max(ELLIPSE_FEATHER, g / k) : ELLIPSE_FEATHER;
+        const u = clamp((k - (ELLIPSE_EDGE - 0.5 * band)) / band, 0, 1);
+        return 1 - u * u * (3 - 2 * u);
+    };
+    const ellipseRadii = (cellW: number, rowPx: number, strength: number): [number, number] => [
+        Math.max(0.75, 0.5 * cellW * (1 + 0.27 * strength)),
+        Math.max(ELLIPSE_MIN_RADIUS, 0.5 * rowPx * Math.min(1, 0.12 + strength)),
+    ];
+    const columnAt = (px: number): number => {
+        if (px < 0 || px >= wPx) return -2;
+        const c = xmap[px * 2]!;
+        return c < 0 ? -1 : Math.trunc(c);
+    };
+
     const { v, xs, ys } = valueAt(x, y);
-    if (v < EMPTY_BELOW) return [0, 0, 0, 0];
-    if (contours) {
+    const empty = v < EMPTY_BELOW;
+    if (empty && (mark !== 5 || xs[0] < 0 || ys[0] < 0)) return [0, 0, 0, 0];
+    if (!empty && contours) {
         const own = band(v);
         for (let i = 1; i <= contours.px; i += 1) {
             const right = valueAt(x + i, y).v;
@@ -92,24 +114,53 @@ export function shaderPixel(frame: HeatFrame, scale: ResolvedScale, look: HeatLo
             if ((right >= EMPTY_BELOW && band(right) !== own) || (below >= EMPTY_BELOW && band(below) !== own)) return [...contours.rgba];
         }
     }
-    const t = rampPosition(v);
-    if (t < 0) return [0, 0, 0, 0];
-    const strength = scale.diverging ? Math.abs(t - 0.5) * 2 : t;
+    let t = empty ? -1 : rampPosition(v);
+    if (t < 0 && mark !== 5) return [0, 0, 0, 0];
     const rowPx = Math.abs(ys[1]);
     const fy = ys[0] - Math.floor(ys[0]);
     let cover = 1;
     if (mark === 2) {
-        const size = Math.max(1 / Math.max(rowPx, 1), 0.18 + 0.82 * strength);
+        const size = Math.max(1 / Math.max(rowPx, 1), 0.18 + 0.82 * strengthOf(t));
         if (Math.abs(fy - 0.5) > size * 0.5) return [0, 0, 0, 0];
     } else if (mark === 3) {
         const cellW = xs[1];
         const side = Math.min(cellW, rowPx);
         if (side >= 3) {
-            const radius = Math.max(0.75, 0.5 * side * (0.22 + 0.78 * strength));
-            cover = radius - Math.hypot((xs[0] - Math.floor(xs[0]) - 0.5) * cellW, (fy - 0.5) * rowPx) + 0.5;
+            const radius = Math.max(0.75, 0.5 * side * (0.22 + 0.78 * strengthOf(t)));
+            cover = roundInk((xs[0] - Math.floor(xs[0]) - 0.5) * cellW, (fy - 0.5) * rowPx, radius, radius, false);
             if (cover <= 0) return [0, 0, 0, 0];
-            cover = Math.min(cover, 1);
         }
+    } else if (mark === 5) {
+        const cellW = xs[1];
+        const fx = xs[0] - Math.floor(xs[0]);
+        const dy = (fy - 0.5) * rowPx;
+        if (t < 0) cover = 0;
+        else if (rowPx >= 3) cover = roundInk((fx - 0.5) * cellW, dy, ...ellipseRadii(cellW, rowPx, strengthOf(t)), true);
+        const own = Math.trunc(xs[0]);
+        for (let s = 0; s < 2; s += 1) {
+            if (cover >= 1 || rowPx < 3) break;
+            const side = s === 0 ? -1 : 1;
+            let n = Math.floor(x + 1 + (side < 0 ? -fx : 1 - fx) * cellW) + (side < 0 ? -1 : 0);
+            for (let i = 0; i < 4; i += 1) {
+                if (columnAt(n) === own) n += side;
+                else if (columnAt(n - side) !== own) n -= side;
+                else break;
+            }
+            if (n < 0 || n >= wPx) continue;
+            const nx = xmap[n * 2]!;
+            const nw = xmap[n * 2 + 1]!;
+            if (nx < 0 || Math.min(nw, rowPx) < 3) continue;
+            const nv = cell(Math.trunc(nx), Math.trunc(ys[0]));
+            if (nv < EMPTY_BELOW) continue;
+            const nt = rampPosition(nv);
+            if (nt < 0) continue;
+            const ink = roundInk(x - n + (nx - Math.floor(nx) - 0.5) * nw, dy, ...ellipseRadii(nw, rowPx, strengthOf(nt)), true);
+            if (ink > cover) {
+                cover = ink;
+                t = nt;
+            }
+        }
+        if (cover <= 0) return [0, 0, 0, 0];
     }
     const lutRow = scale.lutRows === 2 && ys[1] < 0 ? 1 : 0;
     const o = (lutRow * LUT_SIZE + Math.trunc(t * (LUT_SIZE - 1) + 0.5)) * 4;

@@ -162,8 +162,11 @@ export interface HeatmapScale {
  * - `'surface'` blends in both directions, for a continuous field.
  * - `'beads'` draws a dash whose thickness grows with the value.
  * - `'dots'` draws a disc whose size grows with the value.
+ * - `'ellipses'` draws a soft-edged ellipse as wide as the cell and as tall as the value
+ *   makes it: flat for a small value, round for a large one, whose edge then reaches into
+ *   the cells beside it so that a run of large values reads as one band.
  */
-export type HeatmapMark = 'tiles' | 'smooth' | 'surface' | 'beads' | 'dots';
+export type HeatmapMark = 'tiles' | 'smooth' | 'surface' | 'beads' | 'dots' | 'ellipses';
 
 /**
  * Lines where the values cross a level, drawn over the cells. Give the `levels`, or a
