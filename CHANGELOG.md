@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [0.11.0]
+
+### Added
+
+- **Heatmap cells can draw as ellipses.** A heatmap's `mark` now takes `'ellipses'`: each cell draws a soft-edged ellipse as wide as its cell and as tall as its value makes it, flat for a small value and round for a large one. Large values side by side fuse into a band, so a size that rests at a price for a while reads as one mark that thickens and thins with it, and the smallest values stay visible as a row of fine marks. Every column keeps its own ellipse however far you zoom out. Give the scale a ramp whose low end is transparent and small values fade out instead of ending at a hard edge. Ellipses take labels, contour lines, two ramps split at a price and the pointer readout like the other marks, and draw the same on the GPU and on the canvas painter.
+
 ## [0.10.21]
 
 ### Added

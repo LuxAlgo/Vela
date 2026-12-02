@@ -159,7 +159,8 @@ export function colorIndex(s: ResolvedScale, v: number): number {
 }
 
 /** How strong a ramp position is, from 0 to 1: the position itself, or its distance from
- *  the middle of a diverging ramp. Sizes the `'beads'` and `'dots'` marks and the profile bars. */
+ *  the middle of a diverging ramp. Sizes the `'beads'`, `'dots'` and `'ellipses'` marks and
+ *  the profile bars. */
 export function rampStrength(s: ResolvedScale, t: number): number {
     return s.diverging ? Math.abs(t - 0.5) * 2 : t;
 }
@@ -216,6 +217,35 @@ export function contourBand(c: ResolvedContours, v: number): number {
  *  cell for the strongest. Both painters use this one curve. */
 export function dotSize(strength: number): number {
     return 0.22 + 0.78 * strength;
+}
+
+/**
+ * The share of an ellipse's radius its soft edge takes: the ink is whole up to there and
+ * fades to nothing at the radius. Where that is thinner than a pixel the edge is a pixel
+ * wide, around the same middle, so a small ellipse keeps its size and stays smooth.
+ */
+export const ELLIPSE_FEATHER = 0.35;
+
+/** The smallest an ellipse's vertical radius gets, in device pixels: the weakest value
+ *  stays a mark that can be seen, not a hairline. */
+export const ELLIPSE_MIN_RADIUS = 1.25;
+
+/** Where the middle of an ellipse's soft edge sits, as a share of its radius. */
+export const ELLIPSE_EDGE = 1 - ELLIPSE_FEATHER / 2;
+
+/**
+ * An ellipse's width over its cell's: the cell's own for the weakest value, a quarter more
+ * for the strongest. Past 1 the soft edge reaches into the cells beside it, so a run of
+ * large values reads as one band. Both painters use this curve.
+ */
+export function ellipseWidth(strength: number): number {
+    return 1 + 0.27 * strength;
+}
+
+/** An ellipse's height over its cell's: a sliver for the weakest value, the whole row for
+ *  the strongest. Both painters use this one curve. */
+export function ellipseHeight(strength: number): number {
+    return Math.min(1, 0.12 + strength);
 }
 
 /** The share of its row a bead covers: from a hairline for the weakest value to the whole
