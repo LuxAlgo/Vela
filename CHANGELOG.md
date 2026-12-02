@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Every row of a drawing's styles menu highlights the same way.** Pointing at **Save as style…** lit up only the text, while the other rows lit up across the whole menu. Every row now lights up at the menu's full width, in the toolbar's Styles menu and in the settings panel's Style menu.
+
 ## [0.10.21]
 
 ### Added
