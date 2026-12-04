@@ -82,6 +82,14 @@ settings panel, laid out the same way for every tool:
 
 - **The look** — line color, width and dash, fill, arrowheads and, on a trend line, whether it
   extends past either point to the chart's edge.
+- **Price labels** — keeps the drawing's prices on the price scale, as chips in its line color:
+  a horizontal line's or ray's one price, or the highest and the lowest point of any other
+  drawing (a trend line's two ends, a rectangle's top and bottom). It is on for a new horizontal
+  line or ray and off for every other tool, and each drawing keeps its own choice. The chips
+  read like the scale (its precision, percent or indexed values) and move aside for the
+  last-price chip, the indicator values and each other. A drawing with no price of its own
+  (a vertical line) or whose text is the drawing (a note, a callout) does not offer it. From
+  code: `chart.drawings.update(id, { style: { priceLabels: true } })`.
 - **The tool's own options** — a Fib's levels, a position's sizing, a volume profile's rows, a
   regression channel's lines, and so on. Levelled tools list every level in a two-column grid
   (on/off, ratio, color), including the ones that are off.

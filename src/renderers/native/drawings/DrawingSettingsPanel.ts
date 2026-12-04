@@ -62,6 +62,7 @@ const TEXT = {
     arrow: msg('drawing.settings.arrow', 'Arrow'),
     ends: msg('drawing.settings.ends', 'Ends'),
     fill: msg('drawing.settings.fill', 'Fill'),
+    priceLabels: msg('drawing.settings.priceLabels', 'Price labels'),
     text: msg('drawing.settings.text', 'Text'),
     numbers: msg('drawing.settings.numbers', 'Numbers'),
     numbersSize: msg('drawing.settings.numbersSize', 'Numbers size'),
@@ -526,6 +527,10 @@ export class DrawingSettingsPanel {
         }
         // A computed label (no typed words) keeps its text styling with the look.
         if (!has('text.value') && has('text.color')) rows.push(row(this.t(TEXT.text), ...this.textStyling(b, has)));
+        // The drawing's own prices on the price scale, kept there while it is on.
+        if (b.live().priceLabelPrices().length > 0) {
+            rows.push(row(this.t(TEXT.priceLabels), this.switch(b, () => b.live().showsPriceLabels(), (on) => b.edit({ 'style.priceLabels': on }))));
+        }
         return rows.length ? block(null, ...rows) : null;
     }
 

@@ -54,6 +54,11 @@ export class HorizontalRay extends Drawing {
         return a ? { min: a.time, max: Number.POSITIVE_INFINITY } : null;
     }
 
+    /** A level line is drawn to mark a price, so it shows that price on the scale from the start. */
+    protected override priceLabelsByDefault(): boolean {
+        return true;
+    }
+
     schema(): SettingsSchema {
         return { fields: [...LINE_FIELDS, ...TEXT_FIELDS] };
     }

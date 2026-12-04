@@ -20,6 +20,9 @@ export interface DrawingStyle {
     extendLeft?: boolean;
     /** Run the line past its second anchor to the chart edge (trend line). */
     extendRight?: boolean;
+    /** Keep the drawing's prices on the price scale (its highest and lowest points). Absent:
+     *  the drawing type's own default (on for horizontal lines and rays, off otherwise). */
+    priceLabels?: boolean;
 }
 
 /** A drawing's editable text/annotation block. */

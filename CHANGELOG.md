@@ -2,6 +2,16 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Drawings can keep their prices on the price scale.** A drawing's settings have a **Price labels** switch: while it is on, the drawing's prices stay on the price scale as chips in its line color, selected or not. A horizontal line or ray shows its price; any other drawing its highest and lowest point, such as a trend line's two ends or a rectangle's top and bottom. It is on for a new horizontal line or ray, including ones saved before this release, and off for every other tool; each drawing keeps its own choice, and a saved style carries it. The chips read like the scale's own (its precision, percent or indexed values) and move aside for the last-price chip, the indicator values and each other. From code, set `style.priceLabels`.
+
+### Changed
+
+- **Custom tools' price and time tags are solid**, like the scale's own chips, and price tags now move aside for the last-price chip, indicator values and each other instead of covering them.
+
 ## [0.11.1]
 
 ### Added

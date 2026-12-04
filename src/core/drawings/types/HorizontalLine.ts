@@ -53,6 +53,11 @@ export class HorizontalLine extends Drawing {
         return null;
     }
 
+    /** A level line is drawn to mark a price, so it shows that price on the scale from the start. */
+    protected override priceLabelsByDefault(): boolean {
+        return true;
+    }
+
     schema(): SettingsSchema {
         return { fields: [...LINE_FIELDS, ...TEXT_FIELDS] };
     }

@@ -365,6 +365,32 @@ export abstract class Drawing {
     abstract priceRange(): { min: number; max: number } | null;
 
     /**
+     * The prices this drawing can show on the price scale: its highest and its lowest point
+     * (one price when they are the same), highest first. Empty for a drawing with no price of
+     * its own (a vertical line) and for one whose text is the drawing (a note, a callout).
+     */
+    priceLabelPrices(): number[] {
+        if (this.priceRange() === null || this.schema().textIsContent) return [];
+        const prices = this.anchors.map((a) => a.price).filter((p) => Number.isFinite(p));
+        if (prices.length === 0) return [];
+        const high = Math.max(...prices);
+        const low = Math.min(...prices);
+        return high === low ? [high] : [high, low];
+    }
+
+    /** Whether the drawing shows its prices on the price scale: its own setting, or its
+     *  type's default while it has none. */
+    showsPriceLabels(): boolean {
+        return this.style.priceLabels ?? this.priceLabelsByDefault();
+    }
+
+    /** Whether a drawing of this type shows its prices on the price scale before its own
+     *  setting is changed. Off; a level line turns it on. */
+    protected priceLabelsByDefault(): boolean {
+        return false;
+    }
+
+    /**
      * Time span (epoch ms) the drawing occupies, for visible-range culling. Default
      * is the anchor extent; a full-width drawing (e.g. a horizontal line) overrides
      * to `null` meaning "all time" so it never culls.

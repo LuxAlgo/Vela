@@ -542,6 +542,7 @@ export interface VelaCoreMessageCatalog {
     'drawing.settings.points': string;
     'drawing.settings.position': string;
     'drawing.settings.positionAlongTheLine': string;
+    'drawing.settings.priceLabels': string;
     'drawing.settings.prices': string;
     'drawing.settings.profile': string;
     'drawing.settings.ratios': string;
