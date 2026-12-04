@@ -49,6 +49,7 @@ export type { AnchorSpec, BarsChange, ComputeContext, DrawingDefinition, Placeme
 export { UnknownDrawing } from './types/UnknownDrawing';
 export {
     captureToolDefaults,
+    captureToolTemplate,
     applyToolDefaults,
     sanitizeToolDefaults,
     type DrawingToolDefaults,

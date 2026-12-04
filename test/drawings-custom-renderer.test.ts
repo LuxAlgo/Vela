@@ -379,3 +379,19 @@ describe('shape painting details', () => {
         expect(c.named('rotate')).toEqual([['rotate', Math.PI / 2]]);
     });
 });
+
+describe('saving a style from the chart', () => {
+    it("a style saved from a labelled drawing's toolbar takes the words with it", () => {
+        const { ctrl, intents, sync } = mount();
+        sync(createDrawing('text', { id: 't', paneId: 'price', anchors: [{ time: 50, price: 50 }], text: { value: 'Breakout level', size: 'normal', hAlign: 'left', vAlign: 'top' } }));
+        ctrl.openSettings('t');
+        document.querySelector<HTMLButtonElement>('.vela-dpop [data-styles]')!.click();
+        [...document.querySelectorAll<HTMLButtonElement>('.vela-dsp-menu .vela-dsp-mi')].find((m) => m.textContent?.includes('Save as style'))!.click();
+        const name = document.querySelector<HTMLInputElement>('.vela-dsp-mname input')!;
+        name.value = 'Breakout';
+        name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        const saved = of(intents, 'template-save');
+        expect(saved.map((i) => [i.name, i.settings.text?.value])).toEqual([['Breakout', 'Breakout level']]);
+    });
+});
+

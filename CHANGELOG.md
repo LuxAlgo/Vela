@@ -2,6 +2,19 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Save over a saved drawing style.** **Save as style…** now lists the styles already saved for the tool under the name field, and typing narrows the list to the names that contain what you typed, with the matching letters marked. Pick one with a click, or with the arrow keys and **Enter**, to save over it: the button then reads **Replace** and says which style it replaces. A name already saved in another case, such as `breakout` for `Breakout`, replaces that style instead of adding a second one.
+
+### Fixed
+
+- **A saved drawing style keeps the drawing's text.** A style saved from a drawing with text kept the text's color, size and alignment but dropped the words, so applying it left the label empty, also after a reload. A style now keeps the words and puts them on the drawing it is applied to. A style saved without text, including every style saved before this release, keeps the drawing's own words. A tool's remembered settings still never carry words, so a new drawing starts empty.
+- **Pressing Enter to save a style no longer applies it again.** The same key press went on to press the new style's row, which applied the style a second time, added an undo step and closed the menu. The menu now stays open with the new style focused.
+- **Saving over a style keeps its place in the list.** A replaced style used to move to the bottom of the menu.
+- **A long style name no longer widens the styles menu.** The name ends with an ellipsis instead.
+
 ## [0.11.1]
 
 ### Added

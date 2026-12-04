@@ -299,13 +299,15 @@ export class DrawingController {
         for (const type of changed) this.events.emit('drawing:templates', { type });
     }
 
-    /** Save the given settings as a named look for a tool (a same-named one is replaced). */
+    /** Save the given settings as a named look for a tool. A same-named one is replaced where
+     *  it stands in the list; a new name goes last. */
     saveToolTemplate(type: DrawingTypeKey, name: string, settings: DrawingToolDefaults): void {
         if (!getDrawingType(type)) return;
         const [entry] = sanitizeToolTemplates([{ name, settings }]);
         if (!entry) return;
-        const list = (this.templates.get(type) ?? []).filter((t) => t.name !== entry.name);
-        this.templates.set(type, [...list, clonePlain(entry)]);
+        const list = this.templates.get(type) ?? [];
+        const at = list.findIndex((t) => t.name === entry.name);
+        this.templates.set(type, at < 0 ? [...list, clonePlain(entry)] : list.map((t, i) => (i === at ? clonePlain(entry) : t)));
         this.pushTemplates();
         this.events.emit('drawing:templates', { type });
     }
