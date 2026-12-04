@@ -1,7 +1,7 @@
 import type { LineStyle } from '../../../core/model/series';
 import { chartTypes, settingsRowValueKeys, type SettingsRowDescriptor } from '../../../chart-types/registry';
 import { withAlpha } from '../../../core/color';
-import { ACCENT, BEARISH, BULLISH, CHIP_PLATE, CROSSHAIR, SERIES_LINE, WARNING } from '../../../core/palette';
+import { BEARISH, BULLISH, CHIP_PLATE, CROSSHAIR, SERIES_LINE, SESSION_OVERNIGHT, SESSION_POST, SESSION_PRE } from '../../../core/palette';
 import type { PriceStyle } from '../../../core/options';
 import type { ScaleMode } from './SceneGraph';
 
@@ -139,20 +139,22 @@ export interface ColumnsSeriesStyle {
 }
 
 /** Session-zone shading (the `sessionZones` feature): the washes painted over
- *  pre-market and post-market time bands on day-split tapes, and the single
- *  extended-hours band on overnight roll tapes. Alpha belongs in the
- *  color itself. */
+ *  pre-market and post-market time bands on day-split tapes, the single
+ *  extended-hours band on overnight roll tapes, and the overnight band of an
+ *  all-hours tape. Alpha belongs in the color itself. */
 export interface SessionShadeStyle {
     premarketColor: string;
     postmarketColor: string;
     extendedColor: string;
+    overnightColor: string;
 }
 
 /** Default session washes — faint enough to sit behind candles and gridlines. The
  *  extended-hours wash (overnight roll tapes) defaults to the after-hours blue. */
-export const PREMARKET_SHADE = withAlpha(WARNING, 0.08);
-export const POSTMARKET_SHADE = withAlpha(ACCENT, 0.08);
+export const PREMARKET_SHADE = withAlpha(SESSION_PRE, 0.08);
+export const POSTMARKET_SHADE = withAlpha(SESSION_POST, 0.08);
 export const EXTENDED_SHADE = POSTMARKET_SHADE;
+export const OVERNIGHT_SHADE = withAlpha(SESSION_OVERNIGHT, 0.08);
 
 /**
  * Empty space kept around the data. `top` / `bottom` are the share of each pane's
@@ -224,7 +226,7 @@ export function defaultChartStyle(): ChartStyle {
             baselineLevel: BASELINE_LEVEL_DEFAULT,
         },
         columns: { upColor: null, downColor: null },
-        sessions: { premarketColor: PREMARKET_SHADE, postmarketColor: POSTMARKET_SHADE, extendedColor: EXTENDED_SHADE },
+        sessions: { premarketColor: PREMARKET_SHADE, postmarketColor: POSTMARKET_SHADE, extendedColor: EXTENDED_SHADE, overnightColor: OVERNIGHT_SHADE },
     };
 }
 
@@ -365,12 +367,13 @@ export interface ChartConfig {
     };
     /** Session-zone shading — the washes painted over the session bands a host pushes
      *  through the `sessionZones` feature: pre/post-market on day-split tapes, the
-     *  single extended-hours phase on overnight roll tapes (no bands ⇒ the colors are
-     *  dormant). */
+     *  single extended-hours phase on overnight roll tapes, the overnight phase of an
+     *  all-hours tape (no bands ⇒ the colors are dormant). */
     sessions: {
         premarketColor: string;
         postmarketColor: string;
         extendedColor: string;
+        overnightColor: string;
     };
     /** Draw-order keys — what paints in front of what. The candles' own key plus one per
      *  indicator id; user drawings persist their keys in the drawings document, in the same
@@ -861,6 +864,7 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
             premarketColor: isColor(sessions.premarketColor) ? sessions.premarketColor : base.sessions.premarketColor,
             postmarketColor: isColor(sessions.postmarketColor) ? sessions.postmarketColor : base.sessions.postmarketColor,
             extendedColor: isColor(sessions.extendedColor) ? sessions.extendedColor : base.sessions.extendedColor,
+            overnightColor: isColor(sessions.overnightColor) ? sessions.overnightColor : base.sessions.overnightColor,
         },
         stacking: {
             candles: isNum(stacking.candles) ? stacking.candles : base.stacking.candles,

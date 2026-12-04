@@ -82,6 +82,12 @@ describe('icon registry', () => {
         expect(attr(iconAt('check', 13), 'width')).toBe('13');
     });
 
+    it('serves an icon for every market status the badge can wear (`market-<status>`)', () => {
+        for (const status of ['open', 'pre', 'post', 'extended', 'overnight', 'closed', 'holiday']) {
+            expect(iconMarkup(`market-${status}`), `missing icon: market-${status}`).toBeTruthy();
+        }
+    });
+
     it('points the pre-market sunrise up and the post-market sunset down', () => {
         // The statusline badge is 12px: the chevron is what tells sunrise from sunset.
         // First relative dy of the 3-vertex chevron: negative = tip above the wings.

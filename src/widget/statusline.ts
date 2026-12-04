@@ -12,7 +12,7 @@ import { segmentVisibility, statuslineMenuItems, STATUSLINE_LADDER, readoutCells
 import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MessageDescriptor, Translator } from '../core/i18n/types';
-import { SESSION_PRE, SESSION_POST, SESSION_OFF } from '../core/palette';
+import { SESSION_PRE, SESSION_POST, SESSION_OVERNIGHT, SESSION_OFF } from '../core/palette';
 import { withAlpha } from '../core/color';
 import { iconAt } from '../core/icons';
 import { decimalsFor } from './format';
@@ -188,14 +188,16 @@ export type StatuslineReadout = 'ohlc' | 'value';
 /** The market session states the status badge can wear. Crypto venues trade
  *  continuously and stay 'open'; the full vocabulary is ready for providers that
  *  carry a session model (equities RTH/ETH, exchange holidays). Overnight roll
- *  tapes wear the single 'extended' state — they have no pre/post split. */
-export type MarketStatus = 'open' | 'pre' | 'post' | 'extended' | 'closed' | 'holiday';
+ *  tapes wear the single 'extended' state — they have no pre/post split. 'overnight'
+ *  is the open time of an all-hours tape outside the extended one. */
+export type MarketStatus = 'open' | 'pre' | 'post' | 'extended' | 'overnight' | 'closed' | 'holiday';
 
 const MARKET_LABELS: Record<MarketStatus, MessageDescriptor> = {
     open: msg('widget.statusline.market.open', 'Market Open'),
     pre: msg('widget.statusline.market.pre', 'Pre-Market'),
     post: msg('widget.statusline.market.post', 'Post-Market'),
     extended: msg('widget.statusline.market.extended', 'Extended Hours'),
+    overnight: msg('widget.statusline.market.overnight', 'Overnight'),
     closed: msg('widget.statusline.market.closed', 'Market Closed'),
     holiday: msg('widget.statusline.market.holiday', 'Market Holiday'),
 };
@@ -215,14 +217,16 @@ const REPLAY_BADGE_SVG =
     '<path d="M11.7 4.75v6.5L7.2 8zM7.2 4.75v6.5L2.7 8z" style="fill: var(--vela-selected-fg); stroke: var(--vela-selected-fg); stroke-width: 0.8; stroke-linejoin: round"/>' +
     '</svg>';
 
-/** Session ink: open wears the theme's up color; the other sessions are meaning
- *  constants from the palette (amber pre, sky post and extended, gray closed/holiday).
- *  The badge circle is the same ink at a 20% wash. */
+/** Session ink: open wears the theme's up color; the other sessions wear the palette's
+ *  session colors, the same ones the chart's session shading defaults to (amber pre, blue
+ *  post and extended, purple overnight, gray closed/holiday). The badge circle is the same
+ *  ink at a 20% wash. */
 const MARKET_INKS: Record<MarketStatus, string> = {
     open: 'var(--vela-up)',
     pre: SESSION_PRE,
     post: SESSION_POST,
     extended: SESSION_POST,
+    overnight: SESSION_OVERNIGHT,
     closed: SESSION_OFF,
     holiday: SESSION_OFF,
 };

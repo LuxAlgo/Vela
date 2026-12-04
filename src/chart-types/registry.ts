@@ -25,7 +25,7 @@ export interface SeriesDataEngineHost {
      *  a bar replay — entering and leaving replay REBUILDS the engine, so this never
      *  changes within one host's lifetime. */
     live: boolean;
-    /** The chart's trading session (`'regular'` | `'extended'`); undefined = regular /
+    /** The chart's trading session (`'regular'` | `'extended'` | `'all'`); undefined = regular /
      *  no session model. A session switch reloads the market and REBUILDS the engine,
      *  so this never changes within one host's lifetime. */
     session?: string;
