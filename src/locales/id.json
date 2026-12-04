@@ -542,6 +542,8 @@
     "drawing.settings.replace": "Ganti",
     "drawing.settings.replaceSaved": "Ganti gaya tersimpan",
     "drawing.settings.replacesStyle": "Mengganti gaya tersimpan “{name}”",
+    "drawing.settings.replaceTitle": "Ganti “{name}”?",
+    "drawing.settings.replaceNote": "Tampilan tersimpannya akan diganti dengan tampilan gambar ini. Tindakan ini tidak dapat dibatalkan.",
     "drawing.settings.saveAsStyle": "Simpan sebagai gaya…",
     "drawing.settings.settings": "Pengaturan",
     "drawing.settings.show": "Tampilkan",

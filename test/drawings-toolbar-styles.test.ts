@@ -238,7 +238,8 @@ describe("styles on a drawing's toolbar", () => {
                 const c = s.$<HTMLElement>('.vela-dsp-mcap')!;
                 return c.hidden ? null : c.textContent;
             };
-            return { ...s, input, type, key, options, button, caption };
+            const askButton = (label: string): HTMLButtonElement => s.$$<HTMLButtonElement>('.vela-dsp-menu [role="alertdialog"] button').find((b) => b.textContent === label)!;
+            return { ...s, input, type, key, options, button, caption, askButton };
         };
 
         it('Save as lists the saved styles under the name field, ready to save over', () => {
@@ -295,11 +296,12 @@ describe("styles on a drawing's toolbar", () => {
             s.popup.destroy();
         });
 
-        it('saving under a saved name in another case replaces that style, keeping its name and its place', () => {
+        it('saving under a saved name in another case replaces that style once confirmed, keeping its name and its place', () => {
             const s = saving();
             s.type('  BREAKDOWN ');
             expect(s.button()).toBe('Replace');
             s.key('Enter');
+            s.askButton('Replace').click();
             expect(s.templates().map((t) => [t.name, t.settings.style?.lineColor])).toEqual([
                 ['Breakout', '#089981'],
                 ['Breakdown', '#ff8800'],
@@ -307,6 +309,82 @@ describe("styles on a drawing's toolbar", () => {
             ]);
             // Back on the list, with the keyboard on the replaced style.
             expect(document.activeElement).toBe(s.row('Breakdown'));
+            s.popup.destroy();
+        });
+
+        it('replacing a saved style first asks "Replace “name”?", with Cancel focused and nothing saved yet', () => {
+            const s = saving();
+            s.type('breakout');
+            s.key('Enter');
+            const ask = s.$<HTMLElement>('.vela-dsp-menu [role="alertdialog"]')!;
+            expect(ask).not.toBeNull();
+            expect(document.getElementById(ask.getAttribute('aria-labelledby')!)?.textContent).toBe('Replace “Breakout”?');
+            expect(document.getElementById(ask.getAttribute('aria-describedby')!)?.textContent).toBe("Its saved look is replaced with this drawing's. This can't be undone.");
+            // The question stands in for the field, so a second Enter has nothing to save.
+            expect(s.$('.vela-dsp-mname')).toBeNull();
+            expect(document.activeElement).toBe(s.askButton('Cancel'));
+            expect(s.templates().map((t) => t.settings.style?.lineColor)).toEqual(['#089981', '#089981', '#089981']);
+            s.popup.destroy();
+        });
+
+        it('pressing Replace on a saved name asks the same question as Enter', () => {
+            const s = saving();
+            s.type('Bear zone');
+            s.$<HTMLButtonElement>('.vela-dsp-mname button')!.click();
+            expect(s.$('.vela-dsp-menu [role="alertdialog"]')).not.toBeNull();
+            expect(s.templates()).toHaveLength(3);
+            s.popup.destroy();
+        });
+
+        it('Cancel goes back to the name field with the name kept, and nothing is replaced', () => {
+            const s = saving();
+            s.type('Breakout');
+            s.key('Enter');
+            s.askButton('Cancel').click();
+            const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+            expect(input.value).toBe('Breakout');
+            expect(document.activeElement).toBe(input);
+            expect(s.$('.vela-dsp-menu [role="alertdialog"]')).toBeNull();
+            expect(s.$('.vela-dsp-mname button')!.textContent).toBe('Replace');
+            expect(s.templates().map((t) => t.settings.style?.lineColor)).toEqual(['#089981', '#089981', '#089981']);
+            s.popup.destroy();
+        });
+
+        it('Escape on the question goes back to the name field instead of closing the menu; the next Escape closes it', () => {
+            const s = saving();
+            s.type('Breakout');
+            s.key('Enter');
+            document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            expect(s.$('.vela-dsp-menu')).not.toBeNull();
+            const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+            expect(document.activeElement).toBe(input);
+            expect(input.value).toBe('Breakout');
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            expect(s.$('.vela-dsp-menu')).toBeNull();
+            expect(s.templates()).toHaveLength(3);
+            s.popup.destroy();
+        });
+
+        it('closing the menu while it asks leaves no Escape handler behind', () => {
+            const s = saving();
+            s.type('Breakout');
+            s.key('Enter');
+            s.openMenu(); // the styles button toggles the menu closed
+            expect(s.$('.vela-dsp-menu')).toBeNull();
+            s.popup.open([s.live()], { x: 100, y: 200, w: 80, h: 40 }, s.actions);
+            s.openMenu();
+            expect(s.$('.vela-dsp-menu')).not.toBeNull();
+            document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            expect(s.$('.vela-dsp-menu')).toBeNull();
+            s.popup.destroy();
+        });
+
+        it('saving under a new name does not ask', () => {
+            const s = saving();
+            s.type('Breakout 2');
+            s.key('Enter');
+            expect(s.$('.vela-dsp-menu [role="alertdialog"]')).toBeNull();
+            expect(s.templates().map((t) => t.name)).toEqual(['Breakout', 'Breakdown', 'Bear zone', 'Breakout 2']);
             s.popup.destroy();
         });
 

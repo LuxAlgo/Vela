@@ -542,6 +542,8 @@
     "drawing.settings.replace": "Ganti",
     "drawing.settings.replaceSaved": "Ganti gaya yang disimpan",
     "drawing.settings.replacesStyle": "Menggantikan gaya “{name}” yang disimpan",
+    "drawing.settings.replaceTitle": "Gantikan “{name}”?",
+    "drawing.settings.replaceNote": "Rupa yang disimpan akan diganti dengan rupa lukisan ini. Ini tidak boleh dibuat asal.",
     "drawing.settings.saveAsStyle": "Simpan sebagai gaya…",
     "drawing.settings.settings": "Tetapan",
     "drawing.settings.show": "Tunjukkan",

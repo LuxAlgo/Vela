@@ -542,6 +542,8 @@
     "drawing.settings.replace": "Thay thế",
     "drawing.settings.replaceSaved": "Thay thế kiểu đã lưu",
     "drawing.settings.replacesStyle": "Thay thế kiểu đã lưu “{name}”",
+    "drawing.settings.replaceTitle": "Thay thế “{name}”?",
+    "drawing.settings.replaceNote": "Giao diện đã lưu sẽ được thay bằng giao diện của hình vẽ này. Không thể hoàn tác thao tác này.",
     "drawing.settings.saveAsStyle": "Lưu thành kiểu…",
     "drawing.settings.settings": "Cài đặt",
     "drawing.settings.show": "Hiện",

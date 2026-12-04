@@ -542,6 +542,8 @@
     "drawing.settings.replace": "استبدال",
     "drawing.settings.replaceSaved": "استبدال نمط محفوظ",
     "drawing.settings.replacesStyle": "يستبدل النمط المحفوظ «{name}»",
+    "drawing.settings.replaceTitle": "هل تريد استبدال «{name}»؟",
+    "drawing.settings.replaceNote": "سيُستبدل مظهره المحفوظ بمظهر هذا الرسم. لا يمكن التراجع عن ذلك.",
     "drawing.settings.saveAsStyle": "حفظ كنمط…",
     "drawing.settings.settings": "الإعدادات",
     "drawing.settings.show": "إظهار",

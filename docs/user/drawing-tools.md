@@ -103,7 +103,8 @@ saves the drawing's current look under a name, with its text when it has some, a
 a style (or **Delete** on a focused one) deletes it. Under the name field, **Save as style…** lists
 the styles already saved for the tool, and typing narrows the list to the names that contain what
 you typed. Pick one (click it, or the arrow keys then **Enter**) to save over it: the button then
-reads **Replace** and says which style it replaces. A name already saved, in any case, replaces that
+reads **Replace** and says which style it replaces. Pressing it asks before saving over the
+style, with **Cancel** focused; **Cancel** or **Escape** goes back to the name. A name already saved, in any case, replaces that
 style and keeps its place in the list. Hover a style to preview it on the drawing and click it to
 apply it. A style saved with text puts that text on the drawing; a style saved without text keeps
 the drawing's own. **Reset to default** returns the drawing to the tool's factory look. The button

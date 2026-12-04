@@ -542,6 +542,8 @@
     "drawing.settings.replace": "Заменить",
     "drawing.settings.replaceSaved": "Заменить сохранённый стиль",
     "drawing.settings.replacesStyle": "Заменяет сохранённый стиль «{name}»",
+    "drawing.settings.replaceTitle": "Заменить «{name}»?",
+    "drawing.settings.replaceNote": "Сохранённый вид будет заменён видом этого рисунка. Это действие нельзя отменить.",
     "drawing.settings.saveAsStyle": "Сохранить как стиль…",
     "drawing.settings.settings": "Настройки",
     "drawing.settings.show": "Показывать",

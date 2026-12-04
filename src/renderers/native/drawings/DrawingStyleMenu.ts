@@ -20,11 +20,14 @@ export const STYLE_MENU_TEXT = {
     replace: msg('drawing.settings.replace', 'Replace'),
     replaceSaved: msg('drawing.settings.replaceSaved', 'Replace a saved style'),
     replacesStyle: msg('drawing.settings.replacesStyle', 'Replaces your saved “{name}”'),
+    replaceTitle: msg('drawing.settings.replaceTitle', 'Replace “{name}”?'),
+    replaceNote: msg('drawing.settings.replaceNote', "Its saved look is replaced with this drawing's. This can't be undone."),
+    cancel: msg('drawing.settings.cancel', 'Cancel'),
 };
 const TEXT = STYLE_MENU_TEXT;
 
 const STYLE_ID = 'vela-dsm-styles';
-const STYLE_REV = '6';
+const STYLE_REV = '7';
 
 const CROSS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>';
 
@@ -55,6 +58,10 @@ function ensureStyles(): void {
 .vela-dsp-opt > svg { flex: none; color: ${t.fg.muted}; }
 .vela-dsp-opt > .vela-dsp-mi-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-dsp-hit { color: ${t.fg.bright}; font-weight: 600; }
+.vela-dsp-ask { padding: 4px; display: flex; flex-direction: column; gap: 4px; }
+.vela-dsp-ask-t { padding: 4px 4px 0; color: ${t.fg.bright}; font-weight: 600; overflow-wrap: anywhere; }
+.vela-dsp-ask-d { padding: 0 4px 4px; font-size: 12px; line-height: 1.45; color: ${t.fg.muted}; }
+.vela-dsp-ask-b { display: flex; justify-content: flex-end; gap: 6px; }
 .vela-dsp-mcap[hidden], .vela-dsp-opts:empty { display: none; }
 }`;
     if (!existing) document.head.appendChild(s);
@@ -103,6 +110,8 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
     const th = o.theme;
     const doc = anchor.ownerDocument;
     let outsideDismiss = false;
+    /** Stops listening for the replace question's Escape (set while the question is shown). */
+    let leaveAsk: (() => void) | null = null;
     const onDown = (e: Event): void => {
         const target = e.target as Node | null;
         outsideDismiss = target != null && !el.contains(target) && !anchor.contains(target);
@@ -119,6 +128,7 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
         align: o.align,
         zIndex: 6000,
         onClose: () => {
+            leaveAsk?.();
             doc.removeEventListener('pointerdown', onDown, true);
             o.actions.preview?.(null);
             anchor.setAttribute('aria-expanded', 'false');
@@ -150,6 +160,7 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
     /** Lay the rows out again, then put the keyboard on the newly saved style (by name) or on the
      *  row now at `focus` (the one after a deleted style). */
     const fill = (focus?: string | number): void => {
+        leaveAsk?.();
         el.replaceChildren();
         const saved = toolStyles(o.actions);
         let namedRow: HTMLElement | null = null;
@@ -235,6 +246,7 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
      * says which style it replaces.
      */
     const fillSave = (): void => {
+        leaveAsk?.();
         el.replaceChildren();
         const saved = toolStyles(o.actions);
         const listId = `vela-dsp-opts-${++menuSeq}`;
@@ -315,11 +327,72 @@ export function openStyleMenu(anchor: HTMLElement, o: StyleMenuOptions): Popover
         const commit = (): void => {
             const name = input.value.trim();
             if (!name) return;
-            // Saving over a style keeps its name as it was written.
-            const target = existing()?.name ?? name;
-            o.actions.saveTemplate?.(target);
-            fill(target);
+            const match = existing();
+            // Saving over a style asks first.
+            if (match) return ask(match);
+            o.actions.saveTemplate?.(name);
+            fill(name);
             o.onSavedChange?.();
+        };
+        /**
+         * "Replace “X”?" in place of the field, with Cancel focused so a second Enter cannot
+         * overwrite anything. Cancel and Escape go back to the field, the typed name kept.
+         */
+        const ask = (tpl: DrawingToolTemplate): void => {
+            const view = [form, caption, list];
+            const box = document.createElement('div');
+            box.className = 'vela-dsp-ask';
+            box.setAttribute('role', 'alertdialog');
+            const title = document.createElement('div');
+            title.className = 'vela-dsp-ask-t';
+            title.id = `${listId}-ask`;
+            title.textContent = o.t(TEXT.replaceTitle, { name: styleName(tpl, o.t) });
+            const note = document.createElement('div');
+            note.className = 'vela-dsp-ask-d';
+            note.id = `${listId}-ask-d`;
+            note.textContent = o.t(TEXT.replaceNote);
+            box.setAttribute('aria-labelledby', title.id);
+            box.setAttribute('aria-describedby', note.id);
+            const back = (): void => {
+                leaveAsk?.();
+                box.replaceWith(...view);
+                update();
+                input.focus();
+            };
+            const cancel = createButton({ text: o.t(TEXT.cancel), variant: 'secondary', size: 'sm', onClick: back });
+            const replace = createButton({
+                text: o.t(TEXT.replace),
+                variant: 'destructive',
+                size: 'sm',
+                onClick: () => {
+                    // Saving over a style keeps its name as it was written.
+                    o.actions.saveTemplate?.(tpl.name);
+                    fill(tpl.name);
+                    o.onSavedChange?.();
+                },
+            });
+            const buttons = document.createElement('div');
+            buttons.className = 'vela-dsp-ask-b';
+            buttons.append(cancel.el, replace.el);
+            box.append(title, note, buttons);
+            form.before(box);
+            for (const n of view) n.remove();
+            // Escape steps back to the field instead of closing the menu: the popover listens on
+            // the document, so this listens on the window, which hears the key first.
+            const win = doc.defaultView;
+            const onEscape = (e: KeyboardEvent): void => {
+                if (e.key !== 'Escape') return;
+                e.preventDefault();
+                e.stopPropagation();
+                back();
+            };
+            win?.addEventListener('keydown', onEscape, true);
+            leaveAsk = () => {
+                win?.removeEventListener('keydown', onEscape, true);
+                leaveAsk = null;
+            };
+            if (pop.open) pop.reposition();
+            cancel.el.focus();
         };
         input.addEventListener('input', update);
         input.addEventListener('keydown', (ev) => {

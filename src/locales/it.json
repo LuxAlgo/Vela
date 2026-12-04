@@ -542,6 +542,8 @@
     "drawing.settings.replace": "Sostituisci",
     "drawing.settings.replaceSaved": "Sostituisci uno stile salvato",
     "drawing.settings.replacesStyle": "Sostituisce lo stile salvato «{name}»",
+    "drawing.settings.replaceTitle": "Sostituire «{name}»?",
+    "drawing.settings.replaceNote": "L'aspetto salvato viene sostituito con quello di questo disegno. L'operazione non può essere annullata.",
     "drawing.settings.saveAsStyle": "Salva come stile…",
     "drawing.settings.settings": "Impostazioni",
     "drawing.settings.show": "Mostra",

@@ -6,7 +6,7 @@ All notable changes to Vela, newest first.
 
 ### Added
 
-- **Save over a saved drawing style.** **Save as style…** now lists the styles already saved for the tool under the name field, and typing narrows the list to the names that contain what you typed, with the matching letters marked. Pick one with a click, or with the arrow keys and **Enter**, to save over it: the button then reads **Replace** and says which style it replaces. A name already saved in another case, such as `breakout` for `Breakout`, replaces that style instead of adding a second one.
+- **Save over a saved drawing style.** **Save as style…** now lists the styles already saved for the tool under the name field, and typing narrows the list to the names that contain what you typed, with the matching letters marked. Pick one with a click, or with the arrow keys and **Enter**, to save over it: the button then reads **Replace** and says which style it replaces. Pressing it asks first, “Replace “Breakout”?”, with **Cancel** focused, so a quick second **Enter** changes nothing; **Cancel** or **Escape** goes back to the name. A name already saved in another case, such as `breakout` for `Breakout`, replaces that style instead of adding a second one.
 
 ### Fixed
 

@@ -542,6 +542,8 @@
     "drawing.settings.replace": "החלפה",
     "drawing.settings.replaceSaved": "החלפת סגנון שמור",
     "drawing.settings.replacesStyle": "מחליף את הסגנון השמור „{name}“",
+    "drawing.settings.replaceTitle": "להחליף את „{name}“?",
+    "drawing.settings.replaceNote": "המראה השמור שלו יוחלף במראה של השרטוט הזה. אי אפשר לבטל את הפעולה.",
     "drawing.settings.saveAsStyle": "שמירה כסגנון…",
     "drawing.settings.settings": "הגדרות",
     "drawing.settings.show": "הצגה",

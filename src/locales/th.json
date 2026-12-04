@@ -542,6 +542,8 @@
     "drawing.settings.replace": "แทนที่",
     "drawing.settings.replaceSaved": "แทนที่สไตล์ที่บันทึกไว้",
     "drawing.settings.replacesStyle": "แทนที่สไตล์ “{name}” ที่บันทึกไว้",
+    "drawing.settings.replaceTitle": "แทนที่ “{name}” ไหม",
+    "drawing.settings.replaceNote": "ลักษณะที่บันทึกไว้จะถูกแทนที่ด้วยลักษณะของภาพวาดนี้ และไม่สามารถเลิกทำได้",
     "drawing.settings.saveAsStyle": "บันทึกเป็นสไตล์…",
     "drawing.settings.settings": "การตั้งค่า",
     "drawing.settings.show": "แสดง",

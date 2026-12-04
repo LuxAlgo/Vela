@@ -542,6 +542,8 @@
     "drawing.settings.replace": "बदलें",
     "drawing.settings.replaceSaved": "सहेजी गई स्टाइल बदलें",
     "drawing.settings.replacesStyle": "आपकी सहेजी गई “{name}” स्टाइल को बदल देता है",
+    "drawing.settings.replaceTitle": "“{name}” को बदलें?",
+    "drawing.settings.replaceNote": "इसका सहेजा गया रूप इस ड्रॉइंग के रूप से बदल जाएगा। इसे पहले जैसा नहीं किया जा सकता।",
     "drawing.settings.saveAsStyle": "स्टाइल के रूप में सेव करें…",
     "drawing.settings.settings": "सेटिंग्स",
     "drawing.settings.show": "दिखाएं",
