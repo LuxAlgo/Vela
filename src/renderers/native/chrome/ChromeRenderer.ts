@@ -4,6 +4,7 @@ import type { IndicatorModel } from '../../../core/model/indicator';
 import type { OHLCV } from '../../../core/model/ohlcv';
 import { isLineLikeSeries, seriesShownOn, type LineStyle, type LineLikeSeries } from '../../../core/model/series';
 import { textOf } from '../../../core/i18n/text';
+import { ACCENT, BEARISH } from '../../../core/palette';
 import { spreadAxisTags, type AxisTagSlot } from './axisTags';
 import { blend, cssRgba, readableInk, rgbaCss, type Rgba } from './tagColors';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
@@ -39,6 +40,9 @@ const NAME_MAX_W = 160;
 /** How strongly a name chip is tinted with its plot color, and its outline's opacity. */
 const NAME_TINT = 0.18;
 const NAME_BORDER_ALPHA = 0.55;
+/** The ask in red and the bid in blue, as trading platforms commonly draw them. */
+export const ASK_COLOR = BEARISH;
+export const BID_COLOR = ACCENT;
 
 /** One plot that carries a tag: its value and color on the last bar. */
 interface TaggedPlot {
@@ -49,6 +53,14 @@ interface TaggedPlot {
 }
 
 /** A tag placed on a pane: the scale column, the band it wants, and what it shows. */
+/** A bid or ask chip on the price scale, placed: `top` is where it sits after making room. */
+export interface QuoteChip {
+    side: 'bid' | 'ask';
+    top: number;
+    text: string;
+    color: string;
+}
+
 interface IndicatorTag {
     column: number;
     slot: AxisTagSlot;
@@ -220,12 +232,15 @@ export class ChromeRenderer {
             }
         }
 
-        // ── axes + indicator/compare tags + current-price line + countdown ──
+        // ── axes + bid/ask lines + indicator/compare tags + current-price line + countdown + bid/ask chips ──
         this.drawPriceAxes(ctx, scene, coords, theme, dataW, panes);
         this.drawMergedScaleColumns(ctx, scene, coords, dataW);
         this.drawPaneSeparators(ctx, scene, theme, fullW, panes);
-        this.drawIndicatorTags(ctx, scene, coords, theme, dataW, fullW, panes, pricePane);
+        this.drawBidAskLines(ctx, scene, coords, dataW, pricePane);
+        const quoteChips = this.quoteChips(scene, coords, pricePane);
+        this.drawIndicatorTags(ctx, scene, coords, theme, dataW, fullW, panes, pricePane, quoteChips);
         this.drawPriceLineAndCountdown(ctx, scene, coords, theme, dataW, pricePane);
+        this.drawQuoteChips(ctx, theme, dataW, quoteChips);
         this.drawTimeAxis(ctx, scene, coords, theme, dataW, dataH, fullH);
         this.drawMarkLane(ctx, scene, coords, theme, dataW, dataH);
     }
@@ -422,7 +437,7 @@ export class ChromeRenderer {
      * A plot gets no tag when it is off the price scale (`display.priceScale`), has no value or
      * an invisible color on the last bar (`color = na`, a fill anchor), or sits outside its pane.
      */
-    private drawIndicatorTags(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, fullW: number, panes: PaneNode[], pricePane: PaneNode | null): void {
+    private drawIndicatorTags(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, fullW: number, panes: PaneNode[], pricePane: PaneNode | null, quoteChips: readonly QuoteChip[] = []): void {
         const showValues = scene.showIndicatorValueLabels;
         const showNames = scene.showIndicatorNameLabels;
         const hasOptIn = scene.showPriceLabel && [...scene.indicators.values()].some((m) => m.priceAxisLabel === true);
@@ -486,6 +501,8 @@ export class ChromeRenderer {
                 // The last-price chip shares the master column, and with names on every row.
                 const slots = group.map((t) => t.slot);
                 if (priceChip && key === 0) slots.push(priceChip);
+                // The bid and ask chips are already placed (around the last-price chip): tags make room for them too.
+                if (pane === pricePane && key === 0) for (const q of quoteChips) slots.push({ top: q.top, height: TAG_H, fixed: true });
                 const tops = spreadAxisTags(slots, top, bottom);
                 group.forEach((t, i) => {
                     const chipTop = tops[i]!;
@@ -525,6 +542,86 @@ export class ChromeRenderer {
             ctx.restore();
         }
         ctx.textAlign = 'start';
+    }
+
+    /**
+     * The bid and ask chips for the price scale (`showBidAskLabels`), from the host's live
+     * `quote`: each in its own color, centered on its price, and stepped away from the
+     * last-price chip (which never moves) so neither covers it — the ask on the side of higher
+     * prices, the bid on the side of lower ones, even when either equals the last price. A side
+     * outside the pane, or pushed out of it, gets no chip; so does a hidden price series or pane.
+     */
+    quoteChips(scene: SceneGraph, coords: CoordinateSystem, pricePane: PaneNode | null): QuoteChip[] {
+        const quote = scene.quote;
+        if (!scene.showBidAskLabels || !quote || !pricePane || scene.bars.length === 0 || scene.candlesHidden || pricePane.collapsed || !(pricePane.bounds.height > 0)) return [];
+        const top = pricePane.bounds.top;
+        const bottom = top + pricePane.bounds.height;
+        // Which way higher prices go on this scale (an inverted scale draws them lower).
+        const up = coords.priceToY(1, pricePane.scale, pricePane.bounds) <= coords.priceToY(0, pricePane.scale, pricePane.bounds) ? -1 : 1;
+        const wanted: Array<Omit<QuoteChip, 'top'> & { slot: AxisTagSlot }> = [];
+        for (const side of ['ask', 'bid'] as const) {
+            const price = quote[side];
+            if (price === null) continue;
+            const y = coords.priceToY(price, pricePane.scale, pricePane.bounds);
+            if (!(y >= top && y <= bottom)) continue;
+            const text = formatAxisValue(pricePane.scale, pricePane.bounds.height, price, percentScaleFor(scene, pricePane), scene.priceMintick, undefined, scene.format, 'lastPrice');
+            if (!text) continue;
+            // A hair toward its own side, so a bid or ask level with the last price (or each
+            // other) steps the right way: the ask toward higher prices, the bid toward lower.
+            const lean = (side === 'ask' ? 1 : -1) * up * 1e-3;
+            wanted.push({ side, text, color: side === 'ask' ? ASK_COLOR : BID_COLOR, slot: { top: y - TAG_H / 2 + lean, height: TAG_H } });
+        }
+        if (wanted.length === 0) return [];
+        const priceChip = this.priceChipSlot(scene, coords, pricePane);
+        const slots = wanted.map((w) => w.slot);
+        const tops = spreadAxisTags(priceChip ? [...slots, priceChip] : slots, top, bottom);
+        const chips: QuoteChip[] = [];
+        wanted.forEach((w, i) => {
+            const chipTop = tops[i]!;
+            if (chipTop < top || chipTop + TAG_H > bottom) return; // no room left in the pane
+            chips.push({ side: w.side, top: chipTop, text: w.text, color: w.color });
+        });
+        return chips;
+    }
+
+    /** The bid and ask chips on the price scale, as `quoteChips` placed them. */
+    private drawQuoteChips(ctx: CanvasRenderingContext2D, theme: VelaTheme, dataW: number, chips: readonly QuoteChip[]): void {
+        if (chips.length === 0) return;
+        const x = dataW + 1;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        for (const chip of chips) {
+            const w = ctx.measureText(chip.text).width + TAG_PAD;
+            ctx.fillStyle = chip.color;
+            ctx.fillRect(x, chip.top, w, TAG_H);
+            ctx.fillStyle = tagTextColor(chip.color, theme.background);
+            ctx.fillText(chip.text, x + w / 2, chip.top + TAG_H / 2);
+        }
+        ctx.textAlign = 'start';
+    }
+
+    /** The bid and ask as dotted lines across the price pane (`showBidAskLines`), at their own prices. */
+    private drawBidAskLines(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, dataW: number, pricePane: PaneNode | null): void {
+        const quote = scene.quote;
+        if (!scene.showBidAskLines || !quote || !pricePane || scene.bars.length === 0 || scene.candlesHidden || pricePane.collapsed || !(pricePane.bounds.height > 0)) return;
+        const top = pricePane.bounds.top;
+        const bottom = top + pricePane.bounds.height;
+        ctx.save();
+        ctx.lineWidth = 1;
+        setDash(ctx, 'dotted');
+        for (const side of ['ask', 'bid'] as const) {
+            const price = quote[side];
+            if (price === null) continue;
+            const y = coords.priceToY(price, pricePane.scale, pricePane.bounds);
+            if (!(y >= top && y <= bottom)) continue;
+            const yy = Math.round(y) + 0.5;
+            ctx.strokeStyle = side === 'ask' ? ASK_COLOR : BID_COLOR;
+            ctx.beginPath();
+            ctx.moveTo(0, yy);
+            ctx.lineTo(dataW, yy);
+            ctx.stroke();
+        }
+        ctx.restore();
     }
 
     /** What a plot's name label reads: the indicator's short name, plus the plot's own name

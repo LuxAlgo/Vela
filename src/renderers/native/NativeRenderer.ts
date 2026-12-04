@@ -30,6 +30,7 @@ import { ENGLISH_FORMAT } from '../../core/format/formatters';
 import type { FormatSurface } from '../../core/format/types';
 import { closedBarIndex, isSameBar, isNewerBar, type OHLCV } from '../../core/model/ohlcv';
 import type { Millis } from '../../core/model/time';
+import { cleanQuote } from '../../core/model/quote';
 import type { VolumeLayerData, VpvrLayerData } from '../../core/model/volume-layers';
 import type { Pane } from '../../core/model/scene';
 import type { IndicatorModel, PaneAxisBand } from '../../core/model/indicator';
@@ -454,7 +455,7 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     readonly name = 'native';
-    readonly features: readonly string[] = ['logScale', 'currentPriceLine', 'priceLabel', 'countdown', 'indicatorValueLabels', 'indicatorNameLabels', 'upColor', 'downColor', 'glow', 'animZoom', 'animPan', 'animScroll', 'animAutoscale', 'animLiveBar', 'intro', 'zoomAnchor', 'axisDrag', 'paneResize', 'freePan', 'candleZOrder', 'candleVisible', 'seriesOrder', 'highlights', 'sessionZones', 'gridlines', 'axisLabels', 'scaleMode', 'invertScale', 'scalePriceOnly', 'paneScales', 'autoScale', 'timezone', 'keyboard', 'historyChords', 'priceStyle', 'shownPriceStyle', 'priceBaseline', 'baselinePrice', 'previousClose', 'settings', 'attribution', 'dialogHost', 'tradeMarkers', 'marks', 'indicatorTitles', 'indicatorValues', 'crosshairOverride', 'drawingsInteractive', 'priceAxisTicks'];
+    readonly features: readonly string[] = ['logScale', 'currentPriceLine', 'priceLabel', 'countdown', 'indicatorValueLabels', 'indicatorNameLabels', 'bidAskLabels', 'bidAskLines', 'quote', 'upColor', 'downColor', 'glow', 'animZoom', 'animPan', 'animScroll', 'animAutoscale', 'animLiveBar', 'intro', 'zoomAnchor', 'axisDrag', 'paneResize', 'freePan', 'candleZOrder', 'candleVisible', 'seriesOrder', 'highlights', 'sessionZones', 'gridlines', 'axisLabels', 'scaleMode', 'invertScale', 'scalePriceOnly', 'paneScales', 'autoScale', 'timezone', 'keyboard', 'historyChords', 'priceStyle', 'shownPriceStyle', 'priceBaseline', 'baselinePrice', 'previousClose', 'settings', 'attribution', 'dialogHost', 'tradeMarkers', 'marks', 'indicatorTitles', 'indicatorValues', 'crosshairOverride', 'drawingsInteractive', 'priceAxisTicks'];
 
     /** Apply a render feature live — mutate the field + invalidate, no engine re-run. */
     applyFeature(key: string, value: unknown): void {
@@ -484,6 +485,27 @@ export class NativeRenderer implements IChartRenderer {
             case 'indicatorNameLabels':
                 this.scene.showIndicatorNameLabels = Boolean(value);
                 break;
+            case 'bidAskLabels':
+            case 'bidAskLines': {
+                const on = Boolean(value);
+                const field = key === 'bidAskLabels' ? 'showBidAskLabels' : 'showBidAskLines';
+                if (this.scene[field] === on) return;
+                this.scene[field] = on;
+                this.scheduler?.invalidate(InvalidateLevel.Chrome);
+                // The host feeds the `quote` only while either shows: tell it the choice moved.
+                for (const cb of this.configChangedCbs) cb();
+                return;
+            }
+            case 'quote': {
+                // A live feed: many changes a second, each only moving chips and lines on the
+                // chrome canvas. Nothing to repaint while neither shows, or when it didn't move.
+                const next = cleanQuote(value);
+                const prev = this.scene.quote;
+                this.scene.quote = next;
+                if (next?.bid === prev?.bid && next?.ask === prev?.ask) return;
+                if (this.scene.showBidAskLabels || this.scene.showBidAskLines) this.scheduler?.invalidate(InvalidateLevel.Chrome);
+                return;
+            }
             case 'upColor':
                 this.candleUp = String(value);
                 if (this.theme) this.theme = this.deriveTheme(this.theme);
@@ -679,6 +701,9 @@ export class NativeRenderer implements IChartRenderer {
             case 'countdown': return this.scene.showCountdown;
             case 'indicatorValueLabels': return this.scene.showIndicatorValueLabels;
             case 'indicatorNameLabels': return this.scene.showIndicatorNameLabels;
+            case 'bidAskLabels': return this.scene.showBidAskLabels;
+            case 'bidAskLines': return this.scene.showBidAskLines;
+            case 'quote': return this.scene.quote ? { ...this.scene.quote } : null;
             case 'upColor': return this.candleUp;
             case 'downColor': return this.candleDown;
             case 'glow': return this.glowAmount;
@@ -838,6 +863,8 @@ export class NativeRenderer implements IChartRenderer {
     setSymbolName(name: string | undefined): void {
         if (this.scene.symbolName === name) return;
         this.scene.symbolName = name;
+        // Another market: the last one's bid and ask no longer apply.
+        this.scene.quote = null;
         this.scheduler?.invalidate(InvalidateLevel.Chrome);
     }
 
@@ -889,6 +916,8 @@ export class NativeRenderer implements IChartRenderer {
                 countdown: this.scene.showCountdown,
                 indicatorValueLabels: this.scene.showIndicatorValueLabels,
                 indicatorNameLabels: this.scene.showIndicatorNameLabels,
+                bidAskLabels: this.scene.showBidAskLabels,
+                bidAskLines: this.scene.showBidAskLines,
                 animateLastPrice: this.animLiveBar.on,
             },
             animations: {
@@ -1036,6 +1065,8 @@ export class NativeRenderer implements IChartRenderer {
         this.scene.showCountdown = next.priceScale.countdown;
         this.scene.showIndicatorValueLabels = next.priceScale.indicatorValueLabels;
         this.scene.showIndicatorNameLabels = next.priceScale.indicatorNameLabels;
+        this.scene.showBidAskLabels = next.priceScale.bidAskLabels;
+        this.scene.showBidAskLines = next.priceScale.bidAskLines;
         this.syncCountdownTimer();
         // animations: on/off only — the durations are the host's (EaseSetting remembers them)
         this.animLiveBar.toggle(next.priceScale.animateLastPrice);

@@ -268,6 +268,10 @@ export interface ChartConfig {
         indicatorValueLabels: boolean;
         /** Indicator plot names beside their value chips. */
         indicatorNameLabels: boolean;
+        /** The market's best bid and ask as chips on the price scale (needs the host's `quote`). */
+        bidAskLabels: boolean;
+        /** The market's best bid and ask as lines across the price pane (needs the host's `quote`). */
+        bidAskLines: boolean;
         /** Glide the forming bar (and the last-price line/label) toward each live tick
          *  instead of snapping. The duration comes from `animations.liveBar` / the
          *  `animLiveBar` feature; this is only the on/off switch the settings dialog shows. */
@@ -780,6 +784,8 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
             countdown: isBool(ps.countdown) ? ps.countdown : base.priceScale.countdown,
             indicatorValueLabels: isBool(ps.indicatorValueLabels) ? ps.indicatorValueLabels : base.priceScale.indicatorValueLabels,
             indicatorNameLabels: isBool(ps.indicatorNameLabels) ? ps.indicatorNameLabels : base.priceScale.indicatorNameLabels,
+            bidAskLabels: isBool(ps.bidAskLabels) ? ps.bidAskLabels : base.priceScale.bidAskLabels,
+            bidAskLines: isBool(ps.bidAskLines) ? ps.bidAskLines : base.priceScale.bidAskLines,
             animateLastPrice: isBool(ps.animateLastPrice) ? ps.animateLastPrice : base.priceScale.animateLastPrice,
         },
         animations: {

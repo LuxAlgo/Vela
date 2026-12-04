@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Bid and ask on the price scale.** A chart can now show the market's best bid and ask, like the last price. The price scale menu's **Labels** submenu has **Bid and ask labels**: a red tag at the ask and a blue tag at the bid on the price scale, kept clear of the last-price tag (the ask stays above it and the bid below when they are a tick apart or the same). **Levels** has **Bid and ask lines**: a dotted line across the chart at each. Either can be on without the other, both are off by default, and both are in the chart settings and saved with the chart. Vela draws what the host gives it: pass the live quote with `chart.renderer.set('quote', { bid, ask })` (either side may be `null`), and `null` to clear it. The quote is cleared when the chart loads another symbol, and nothing is drawn while there is no quote.
+
 ## [0.11.1]
 
 ### Added

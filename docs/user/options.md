@@ -243,6 +243,8 @@ new VelaWorkspace('#chart', {
       'scales.price-scale.countdown',        //     Countdown to bar close
       'scales.price-scale.indicator-value-labels', //     Indicator value labels
       'scales.price-scale.indicator-name-labels',  //     Indicator name labels
+      'scales.price-scale.bid-ask-labels',   //     Bid and ask labels
+      'scales.price-scale.bid-ask-lines',    //     Bid and ask lines
       'scales.price-scale.axis-labels',      //     Axis labels
       'scales.price-scale.border-color',     //     Scale border color
       'scales.crosshair',                    //   Crosshair group

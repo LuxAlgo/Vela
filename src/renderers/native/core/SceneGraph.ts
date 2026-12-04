@@ -1,4 +1,5 @@
 import type { OHLCV } from '../../../core/model/ohlcv';
+import type { cleanQuote } from '../../../core/model/quote';
 
 import type { VolumeLayerData, VpvrLayerData } from '../../../core/model/volume-layers';
 import type { PaneKind } from '../../../core/model/scene';
@@ -171,6 +172,13 @@ export class SceneGraph {
     showIndicatorValueLabels = true;
     /** Draw each tagged plot's name in a tinted chip just inside the plot, beside its value chip. */
     showIndicatorNameLabels = false;
+    /** Draw the market's best bid and ask (`quote`) as chips on the price scale. */
+    showBidAskLabels = false;
+    /** Draw the market's best bid and ask (`quote`) as lines across the price pane. */
+    showBidAskLines = false;
+    /** The market's best bid and ask, as the host's live feed last gave them (the `quote`
+     *  feature); null when it has none. Either side may be missing on its own. */
+    quote: ReturnType<typeof cleanQuote> = null;
     /** True while the active series has variable bar durations (tick charts, etc.):
      *  suppresses the wall-clock bar countdown, preserves same-millisecond bars, and
      *  formats crosshair stamps with seconds. */
