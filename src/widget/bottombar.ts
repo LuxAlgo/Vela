@@ -5,6 +5,7 @@ import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import { englishTranslator } from '../core/i18n/translator';
 import type { MessageLike, Translator } from '../core/i18n/types';
+import type { MarketSession } from '../core/options';
 import type { VisibleRangePreset } from '../core/visible-range';
 import type { Unsubscribe } from '../core/util/types';
 import { SecondClock, clockCorrection, type WallClock } from '../core/util/wall-clock';
@@ -92,23 +93,23 @@ const CSS = css`@layer vela.chrome {
     cursor: pointer;
 }
 .vela-bb-tz:hover { background: ${t.hover}; }
-.vela-bb-session { display: inline-flex; border: 1px solid ${t.border.strong}; border-radius: ${t.radius.sm}; overflow: hidden; margin-inline-start: 6px; }
-.vela-bb-session-btn {
+/* Between the time zone and the session dropdown; shown and hidden with the latter. */
+.vela-bb-sep { width: 1px; height: 16px; margin: 0 4px; flex: none; background: ${t.border.strong}; }
+.vela-bb-session {
     all: unset;
     box-sizing: border-box;
-    height: 24px;
+    height: 26px;
     display: inline-flex;
     align-items: center;
+    gap: 4px;
     padding: 0 8px;
-    color: ${t.fg.muted};
-    font-size: 11px;
+    border-radius: ${t.radius.sm};
     font-weight: 600;
+    color: ${t.fg.bright};
     cursor: pointer;
 }
-.vela-bb-session-btn:disabled { cursor: not-allowed; opacity: 0.55; }
-.vela-bb-session-btn:not(:disabled):hover { background: ${t.hover}; color: ${t.fg.bright}; }
-.vela-bb-session-btn.is-active { color: ${t.fg}; background: ${t.surface.elev}; }
-.vela-bb-session-btn.is-active:disabled { opacity: 0.8; }
+.vela-bb-session:hover { background: ${t.hover}; }
+.vela-bb-session-caret { display: inline-flex; color: ${t.fg.muted}; font-size: 10px; }
 .vela-bb-settings {
     all: unset;
     box-sizing: border-box;
@@ -138,8 +139,8 @@ export interface BottombarOptions {
     clock?: WallClock;
     onRange: (preset: RangePreset) => void;
     onTimezone: (zone: string) => void;
-    /** RTH/ETH toggled by the user. Fires only while the toggle is ENABLED (see {@link Bottombar.setSession}). */
-    onSession?: (session: 'regular' | 'extended') => void;
+    /** A session picked in the session dropdown, which shows only on a market that has sessions (see {@link Bottombar.setSession}). */
+    onSession?: (session: MarketSession) => void;
     onSettingsClick?: () => void;
     /** The workspace's translator (labels, the clock, the zone menu). Absent: English. */
     i18n?: Translator;
@@ -148,10 +149,19 @@ export interface BottombarOptions {
 const TEXT = {
     timeZone: msg('widget.bottombar.timeZone', 'Time zone'),
     session: msg('widget.bottombar.session', 'Session — regular (RTH) vs extended (ETH) hours'),
+    sessionAll: msg('widget.bottombar.sessionAll', 'Session — regular (RTH), extended (ETH) or all (ALL) hours'),
     regular: msg('widget.bottombar.regular', 'RTH'),
     extended: msg('widget.bottombar.extended', 'ETH'),
+    all: msg('widget.bottombar.all', 'ALL'),
+    regularHours: msg('widget.bottombar.session.regular', 'Regular trading hours'),
+    extendedHours: msg('widget.bottombar.session.extended', 'Extended trading hours'),
+    allHours: msg('widget.bottombar.session.all', 'All hours'),
     chartSettings: msg('widget.bottombar.chartSettings', 'Chart settings'),
 };
+
+/** A session's short name (the dropdown's trigger, a row's hint) and its full one (the row). */
+const SESSION_SHORT: Readonly<Record<MarketSession, MessageLike>> = { regular: TEXT.regular, extended: TEXT.extended, all: TEXT.all };
+const SESSION_LONG: Readonly<Record<MarketSession, MessageLike>> = { regular: TEXT.regularHours, extended: TEXT.extendedHours, all: TEXT.allHours };
 
 /** The range chips' labels; a chip's id stays its identity. */
 const RANGE_LABELS: Readonly<Record<string, MessageLike>> = {
@@ -179,8 +189,14 @@ export class Bottombar {
     private readonly tzMenu: DropdownMenu;
     private readonly settingsTip: Tooltip | null = null;
     private readonly rangeButtons = new Map<string, HTMLButtonElement>();
-    private readonly sessionButtons = new Map<'regular' | 'extended', HTMLButtonElement>();
-    private sessionEl: HTMLElement | null = null;
+    private readonly sessionButton: HTMLButtonElement;
+    private readonly sessionSep: HTMLElement;
+    private readonly sessionLabelEl: HTMLElement;
+    private readonly sessionMenu: DropdownMenu;
+    /** The session the dropdown shows as picked. */
+    private sessionShown: MarketSession = 'regular';
+    /** Whether the all-hours choice is offered (see {@link setSession}). */
+    private sessionAll = false;
     private timezone: string;
     private exchangeTimezone: string | undefined;
     private readonly unsubClock: Unsubscribe;
@@ -219,26 +235,25 @@ export class Bottombar {
         this.tzLabelEl = doc.createElement('span');
         this.tzLabelEl.textContent = tzButtonLabel(this.displayZone);
         this.tzButton.append(this.clockEl, this.tzLabelEl);
-        const session = doc.createElement('span');
+        // The session dropdown: its trigger reads the picked session's short name, its menu
+        // lists the sessions the active symbol has. Boots HIDDEN (sessions only apply to
+        // markets that have them); the host reveals it per active chart via `setSession`
+        // once symbol metadata declares sessions.
+        const session = doc.createElement('button');
         session.className = 'vela-bb-session';
-        this.sessionEl = session;
-        // Boots HIDDEN (sessions only apply to markets that have them); the host reveals
-        // it per active chart via `setSession` once symbol metadata declares sessions.
         session.style.display = 'none';
-        session.title = this.t(TEXT.session);
-        for (const [key, label] of [['regular', TEXT.regular], ['extended', TEXT.extended]] as const) {
-            const b = doc.createElement('button');
-            b.className = 'vela-bb-session-btn' + (key === 'regular' ? ' is-active' : '');
-            b.textContent = this.t(label);
-            b.disabled = true;
-            b.addEventListener('click', () => {
-                if (b.disabled) return;
-                this.setSession({ session: key, enabled: true }); // optimistic — the reload confirms
-                opts.onSession?.(key);
-            });
-            this.sessionButtons.set(key, b);
-            session.appendChild(b);
-        }
+        session.setAttribute('aria-label', this.t(TEXT.session));
+        this.sessionButton = session;
+        this.sessionLabelEl = doc.createElement('span');
+        this.sessionLabelEl.textContent = this.t(SESSION_SHORT.regular);
+        const caret = doc.createElement('span');
+        caret.className = 'vela-bb-session-caret';
+        caret.appendChild(iconEl('chevron-down', doc));
+        session.append(this.sessionLabelEl, caret);
+        this.sessionSep = doc.createElement('span');
+        this.sessionSep.className = 'vela-bb-sep';
+        this.sessionSep.setAttribute('aria-hidden', 'true');
+        this.sessionSep.style.display = 'none';
         const settingsBtn = doc.createElement('button');
         this.settingsBtn = settingsBtn;
         settingsBtn.className = 'vela-bb-settings';
@@ -246,7 +261,7 @@ export class Bottombar {
         settingsBtn.setAttribute('aria-label', this.t(TEXT.chartSettings));
         if (opts.onSettingsClick) settingsBtn.addEventListener('click', opts.onSettingsClick);
         this.settingsTip = new Tooltip(settingsBtn, { content: this.t(TEXT.chartSettings), triggerId: 'vela-bb-settings', host });
-        this.el.append(spacer, this.tzButton, session, settingsBtn);
+        this.el.append(spacer, this.tzButton, this.sessionSep, session, settingsBtn);
         host.appendChild(this.el);
 
         this.tzMenu = new DropdownMenu({
@@ -258,6 +273,19 @@ export class Bottombar {
             onSelect: (zone) => {
                 this.setTimezone(zone, this.exchangeTimezone);
                 opts.onTimezone(zone);
+            },
+        });
+
+        this.sessionMenu = new DropdownMenu({
+            trigger: this.sessionButton,
+            triggerId: 'vela-bb-session',
+            host,
+            side: 'top', align: 'end',
+            items: this.sessionItems(),
+            onSelect: (id) => {
+                const picked = id as MarketSession;
+                this.setSession({ session: picked, enabled: true, all: this.sessionAll }); // optimistic — the reload confirms
+                opts.onSession?.(picked);
             },
         });
 
@@ -296,21 +324,39 @@ export class Bottombar {
 
     /**
      * Reflect the ACTIVE chart's session posture. `enabled: false` (a continuous
-     * market, or metadata not landed yet) HIDES the toggle entirely — RTH/ETH is
-     * meaningless there. Enabled, the chips appear and the active one tracks the
-     * chart's current session.
+     * market, or metadata not landed yet) HIDES the dropdown entirely — a session is
+     * meaningless there. Enabled, its trigger reads the chart's current session and its
+     * menu lists the regular and the extended sessions. `all: true` (the symbol declares
+     * an all-hours tape) adds the all-hours row; without it an `all` session reads as
+     * the extended tape it shows.
      */
-    setSession(state: { session: 'regular' | 'extended'; enabled: boolean }): void {
-        if (this.sessionEl) this.sessionEl.style.display = state.enabled ? '' : 'none';
-        for (const [key, b] of this.sessionButtons) {
-            b.disabled = !state.enabled;
-            b.classList.toggle('is-active', key === (state.enabled ? state.session : 'regular'));
-        }
+    setSession(state: { session: MarketSession; enabled: boolean; all?: boolean }): void {
+        const all = state.enabled && state.all === true;
+        const shown: MarketSession = !state.enabled ? 'regular' : state.session === 'all' && !all ? 'extended' : state.session;
+        this.sessionButton.style.display = state.enabled ? '' : 'none';
+        this.sessionSep.style.display = state.enabled ? '' : 'none';
+        if (all === this.sessionAll && shown === this.sessionShown) return;
+        this.sessionAll = all;
+        this.sessionShown = shown;
+        this.renderSession();
+    }
+
+    /** The trigger's label and the menu's rows, from the picked session and what the symbol offers. */
+    private renderSession(): void {
+        this.sessionButton.setAttribute('aria-label', this.t(this.sessionAll ? TEXT.sessionAll : TEXT.session));
+        this.sessionLabelEl.textContent = this.t(SESSION_SHORT[this.sessionShown]);
+        this.sessionMenu.setItems(this.sessionItems());
+    }
+
+    private sessionItems() {
+        const offered: readonly MarketSession[] = this.sessionAll ? ['regular', 'extended', 'all'] : ['regular', 'extended'];
+        return offered.map((id) => ({ id, label: this.t(SESSION_LONG[id]), hint: this.t(SESSION_SHORT[id]), checked: id === this.sessionShown }));
     }
 
     destroy(): void {
         this.unsubClock();
         this.tzMenu.destroy();
+        this.sessionMenu.destroy();
         this.settingsTip?.destroy();
         this.el.remove();
     }
@@ -327,9 +373,7 @@ export class Bottombar {
     relocalize(): void {
         for (const [id, b] of this.rangeButtons) b.textContent = this.t(RANGE_LABELS[id] ?? id);
         this.tzButton.setAttribute('aria-label', this.t(TEXT.timeZone));
-        if (this.sessionEl) this.sessionEl.title = this.t(TEXT.session);
-        this.sessionButtons.get('regular')!.textContent = this.t(TEXT.regular);
-        this.sessionButtons.get('extended')!.textContent = this.t(TEXT.extended);
+        this.renderSession();
         this.settingsBtn.setAttribute('aria-label', this.t(TEXT.chartSettings));
         this.settingsTip?.setContent(this.t(TEXT.chartSettings));
         this.tzMenu.setItems(this.tzItems());
