@@ -24,8 +24,10 @@ const TEXT = {
     countdown: msg('widget.contextMenu.countdown', 'Countdown to bar close'),
     indicatorValueLabels: msg('widget.contextMenu.indicatorValueLabels', 'Indicator value labels'),
     indicatorNameLabels: msg('widget.contextMenu.indicatorNameLabels', 'Indicator name labels'),
+    bidAskLabels: msg('widget.contextMenu.bidAskLabels', 'Bid and ask labels'),
     levels: msg('widget.contextMenu.levels', 'Levels'),
     priceLine: msg('widget.contextMenu.priceLine', 'Last price line'),
+    bidAskLines: msg('widget.contextMenu.bidAskLines', 'Bid and ask lines'),
     moreSettings: msg('widget.contextMenu.moreSettings', 'More settings…'),
     timezone: msg('widget.contextMenu.timezone', 'Time zone'),
     resetView: msg('widget.contextMenu.resetView', 'Reset chart view'),
@@ -135,6 +137,10 @@ export interface PriceAxisState {
     countdown: boolean;
     indicatorValueLabels: boolean;
     indicatorNameLabels: boolean;
+    /** The market's best bid and ask as chips on the price scale. */
+    bidAskLabels: boolean;
+    /** The market's best bid and ask as lines across the price pane. */
+    bidAskLines: boolean;
     priceLine: boolean;
 }
 
@@ -161,12 +167,16 @@ export function priceAxisItems(s: PriceAxisState, i18n?: Translator | null): Men
                 { id: 'toggle:countdown', label: t(TEXT.countdown), checked: s.countdown },
                 { id: 'toggle:indicatorValueLabels', label: t(TEXT.indicatorValueLabels), checked: s.indicatorValueLabels },
                 { id: 'toggle:indicatorNameLabels', label: t(TEXT.indicatorNameLabels), checked: s.indicatorNameLabels },
+                { id: 'toggle:bidAskLabels', label: t(TEXT.bidAskLabels), checked: s.bidAskLabels },
             ],
         },
         {
             id: 'levels',
             label: t(TEXT.levels),
-            submenu: [{ id: 'toggle:currentPriceLine', label: t(TEXT.priceLine), checked: s.priceLine }],
+            submenu: [
+                { id: 'toggle:currentPriceLine', label: t(TEXT.priceLine), checked: s.priceLine },
+                { id: 'toggle:bidAskLines', label: t(TEXT.bidAskLines), checked: s.bidAskLines },
+            ],
         },
         settingsItem('price-axis', t(TEXT.moreSettings)),
     ];
