@@ -38,9 +38,6 @@
     "src/renderers/shared/IndicatorInputsDialog.ts": {
         "declaration-no-important": 1
     },
-    "src/widget/bottombar.ts": {
-        "selector-class-pattern": 2
-    },
     "src/widget/data-window.ts": {
         "no-descending-specificity": 1
     },

@@ -181,6 +181,12 @@ describe('sanitizeState (the applyState gate)', () => {
         ]);
     });
 
+    it('keeps the all-hours session through sanitize and an encode/decode round trip', () => {
+        const state = { version: 1, layout: '1', charts: [{ id: 'c1', symbol: 'NASDAQ:AAPL', session: 'all' }] };
+        expect(sanitizeState(state)?.charts).toEqual([{ id: 'c1', symbol: 'NASDAQ:AAPL', session: 'all' }]);
+        expect(decodeState(encodeState(state as WorkspaceState))?.charts[0]?.session).toBe('all');
+    });
+
     it('filters non-string favorite entries, dropping empty sets entirely', () => {
         const doc = sanitizeState({
             version: 1,

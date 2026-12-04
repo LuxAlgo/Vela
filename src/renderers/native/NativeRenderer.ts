@@ -960,7 +960,7 @@ export class NativeRenderer implements IChartRenderer {
                 return { upColor: s.columns.upColor ?? wash.upColor, downColor: s.columns.downColor ?? wash.downColor };
             })(),
             series: { style: this.chosenStyle, baseline: this.scene.baselineValue, spacing: this.coords.spacingScale },
-            sessions: { premarketColor: s.sessions.premarketColor, postmarketColor: s.sessions.postmarketColor, extendedColor: s.sessions.extendedColor },
+            sessions: { premarketColor: s.sessions.premarketColor, postmarketColor: s.sessions.postmarketColor, extendedColor: s.sessions.extendedColor, overnightColor: s.sessions.overnightColor },
         };
     }
 
@@ -1098,7 +1098,7 @@ export class NativeRenderer implements IChartRenderer {
         };
         s.columns = { upColor: next.columns.upColor, downColor: next.columns.downColor };
         // session shading
-        s.sessions = { premarketColor: next.sessions.premarketColor, postmarketColor: next.sessions.postmarketColor, extendedColor: next.sessions.extendedColor };
+        s.sessions = { premarketColor: next.sessions.premarketColor, postmarketColor: next.sessions.postmarketColor, extendedColor: next.sessions.extendedColor, overnightColor: next.sessions.overnightColor };
         // series
         this.setPriceStyle(next.series.style);
         // Re-read the active style's candle override: setPriceStyle no-ops when the style
@@ -4844,10 +4844,10 @@ function sanitizeHighlights(value: unknown): HighlightArea[] {
 }
 
 /** Coerce arbitrary input into clean session bands (pre/post or the single extended
- *  phase), or null (no session structure). */
+ *  phase, plus the optional overnight phase), or null (no session structure). */
 function sanitizeSessionZones(value: unknown): SessionZones | null {
     if (value == null || typeof value !== 'object') return null;
-    const v = value as { pre?: unknown; post?: unknown; extended?: unknown };
+    const v = value as { pre?: unknown; post?: unknown; extended?: unknown; overnight?: unknown };
     const windows = (raw: unknown): Array<readonly [number, number]> => {
         if (!Array.isArray(raw)) return [];
         const out: Array<readonly [number, number]> = [];
@@ -4859,7 +4859,8 @@ function sanitizeSessionZones(value: unknown): SessionZones | null {
         }
         return out.sort((a, b) => a[0] - b[0]);
     };
-    return { pre: windows(v.pre), post: windows(v.post), extended: windows(v.extended) };
+    const overnight = windows(v.overnight);
+    return { pre: windows(v.pre), post: windows(v.post), extended: windows(v.extended), ...(overnight.length > 0 ? { overnight } : {}) };
 }
 
 /** Whether a value is one of the supported price-series styles (built-ins + SDK-registered). */

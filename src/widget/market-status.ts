@@ -5,16 +5,19 @@
 // provider without the capability) keep the constructor's permanent 'open' — exactly
 // the pre-calendar behavior.
 import type { DataControl } from '../core/DataControl';
+import { declaresAllSession } from '../core/options';
 import type { MarketStatus } from './statusline';
 import { parseSessionSpec } from './session-shading';
 
 /** One `[start, end)` open window, epoch ms — the `getCalendar` wire shape. */
 export type CalendarWindow = readonly [number, number];
 
-/** The two window sets a status derivation reads: RTH and the full tape. */
+/** The window sets a status derivation reads: RTH, the extended tape and — only for a
+ *  symbol that declares one — the all-hours tape. */
 export interface MarketWindows {
     regular: ReadonlyArray<CalendarWindow>;
     extended: ReadonlyArray<CalendarWindow>;
+    all?: ReadonlyArray<CalendarWindow>;
 }
 
 /** The civil date (`YYYY-MM-DD`) of `ms` in `tz`; empty string when the tz is bogus.
@@ -47,6 +50,7 @@ function isWeekday(ms: number, tz: string): boolean {
  *    tapes (no same-day pre/post split exists); otherwise `pre` when the
  *    day's regular open still lies ahead within the SAME extended window, `post`
  *    otherwise;
+ *  - inside the all-hours tape but outside the extended one → `overnight`;
  *  - otherwise closed — spelled `holiday` when a WEEKDAY (market tz) carries no
  *    extended window at all (a skipped trading day), plain `closed` for nights and
  *    weekends. A window "belongs" to the civil day its start falls on.
@@ -59,6 +63,7 @@ export function deriveMarketStatus(now: number, w: MarketWindows, tz: string, ov
         if (overnight) return 'extended';
         return w.regular.some(([s]) => s >= now && s < ext[1]) ? 'pre' : 'post';
     }
+    if (w.all && within(w.all)) return 'overnight';
     if (isWeekday(now, tz)) {
         const today = civilDate(now, tz);
         if (today !== '' && !w.extended.some(([s]) => civilDate(s, tz) === today)) return 'holiday';
@@ -66,10 +71,10 @@ export function deriveMarketStatus(now: number, w: MarketWindows, tz: string, ov
     return 'closed';
 }
 
-/** The next window edge (either set) strictly after `now`, or null when none is known. */
+/** The next window edge (any set) strictly after `now`, or null when none is known. */
 export function nextStatusBoundary(now: number, w: MarketWindows): number | null {
     let next: number | null = null;
-    for (const ws of [w.regular, w.extended]) {
+    for (const ws of [w.regular, w.extended, w.all ?? []]) {
         for (const [s, e] of ws) {
             for (const t of [s, e]) {
                 if (t > now && (next == null || t < next)) next = t;
@@ -129,17 +134,20 @@ export class MarketStatusTracker {
         const tz = typeof si?.timezone === 'string' && si.timezone !== '' ? si.timezone : 'Etc/UTC';
         const now = Date.now();
         const range = { from: now - FETCH_BACK_MS, to: now + FETCH_AHEAD_MS };
-        const [regular, extended] = await Promise.all([
+        // The all-hours calendar is asked only of a symbol that declares that tape.
+        const hasAll = declaresAllSession(si);
+        const [regular, extended, all] = await Promise.all([
             provider.getCalendar(resolved.ticker, { ...range, session: 'regular' }).catch(() => null),
             provider.getCalendar(resolved.ticker, { ...range, session: 'extended' }).catch(() => null),
+            hasAll ? provider.getCalendar(resolved.ticker, { ...range, session: 'all' }).catch(() => null) : undefined,
         ]);
         if (my !== this.epoch) return;
-        if (!regular || !extended) {
+        if (!regular || !extended || all === null) {
             // Transient fetch failure: keep the badge as it stands and retry.
             this.arm(my, data, symbol, RETRY_MS);
             return;
         }
-        const w: MarketWindows = { regular, extended };
+        const w: MarketWindows = all ? { regular, extended, all } : { regular, extended };
         // Roll tapes (overnight `session_extended`) badge the single extended-hours
         // state — pre/post is a day-split vocabulary they don't have.
         const overnight = parseSessionSpec(si)?.overnight === true;

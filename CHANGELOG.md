@@ -2,6 +2,17 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **All Hours, a third trading session.** On a market that trades outside its extended hours, such as stocks with an overnight session, the chart can now show every session. Pass `session: 'all'` as a chart option or to `chart.setMarket`, pick **All hours** in the bottom bar's session dropdown, or choose it in the chart settings. The overnight hours are shaded in a color of their own, which you can change in the settings beside the pre-market and post-market colors, and the market status badge reads **Overnight**, with a moon icon, while the market is open outside its extended hours. The choice appears for a symbol whose data source declares `session_all` in its symbol info, the whole tape with every session (`'2100-2000'` for a trading day that starts at 21:00 the evening before). The source then receives `session: 'all'` with its bar, live and calendar requests. On any other symbol nothing changes: the third choice is not shown, and a chart set to `'all'` shows and requests the extended session. The regular and extended sessions work as before.
+
+### Changed
+
+- **A clearer market status badge.** The badge now wears the same color as the chart's shading for each session: amber before the open, blue after the close and in extended hours, purple overnight. Pre-Market and Post-Market show a half sun with its rays over the horizon and an arrow up or down, which reads at the badge's small size, Market Closed shows a circle with a bar across it, and Market Holiday a calendar crossed out.
+- **The session switch in the bottom bar is now a dropdown.** On a market with trading sessions, the bar shows the current session's short name (RTH, ETH or ALL); clicking it opens a menu that lists the sessions the symbol has — regular trading hours, extended trading hours and, where the market has one, all hours — with the current one marked. It replaces the row of RTH and ETH buttons, picks the same sessions, and still hides on a market without sessions.
+
 ## [0.11.0]
 
 ### Added

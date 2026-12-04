@@ -17,7 +17,7 @@ export interface SeriesAdapterContext {
     readonly ticker: string;
     /** Requested chart timeframe (e.g. `'100T'`). */
     readonly timeframe: string;
-    /** Trading session (`'regular'` | `'extended'`), when declared. */
+    /** Trading session (`'regular'` | `'extended'` | `'all'`), when declared. */
     readonly session?: string;
     /** Cached per-symbol metadata from the owning provider, when available. */
     symbolInfo(): Promise<SymbolInfo | undefined>;

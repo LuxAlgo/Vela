@@ -7,7 +7,7 @@
 // layout change — its state then round-trips through the workspace pool, so shrinking
 // 4 → 2 → 4 restores the third and fourth exactly, indicators and drawings included).
 import { Vela } from '../Vela';
-import { normalizeSession, type MarketSession, type NativeBackend, type VelaOptions, type VelaTheme } from '../core/options';
+import { normalizeSession, declaresAllSession, effectiveSession, type MarketSession, type NativeBackend, type VelaOptions, type VelaTheme } from '../core/options';
 import type { OHLCV } from '../core/model/ohlcv';
 import type { VisibleRangePreset } from '../core/visible-range';
 import type { VisibleRange } from '../core/ports/IChartRenderer';
@@ -58,9 +58,11 @@ import type { ActiveCompareItem } from '../widget/compare-picker';
 const TEXT = {
     regularHours: msg('workspace.settings.regularHours', 'Regular hours (RTH)'),
     extendedHours: msg('workspace.settings.extendedHours', 'Extended hours (ETH)'),
+    allHours: msg('workspace.settings.allHours', 'All hours'),
     extendedColor: msg('workspace.settings.extendedColor', 'Extended hours'),
     premarketColor: msg('workspace.settings.premarketColor', 'Pre-market'),
     postmarketColor: msg('workspace.settings.postmarketColor', 'Post-market'),
+    overnightColor: msg('workspace.settings.overnightColor', 'Overnight'),
     tradingSession: msg('workspace.settings.tradingSession', 'Trading session'),
     session: msg('workspace.settings.session', 'Session'),
     advanced: msg('workspace.settings.advanced', 'Advanced'),
@@ -308,6 +310,11 @@ export class ChartCell {
     /** Latched: the symbol's extended tape wraps midnight (an overnight roll market) —
      *  one extended-hours shading phase instead of the pre/post split. */
     private sessionOvernightFlag = false;
+    /** Latched: the symbol declares an all-hours tape (`session_all`) — the third session
+     *  choice is offered. Without it a stored `all` session shows the extended tape. */
+    private sessionAllFlag = false;
+    /** Latched: that tape has hours outside the extended one to shade (the Overnight swatch). */
+    private sessionAllShadeFlag = false;
     /** Latched: the symbol's own trading zone (`SymbolInfo.timezone`) — what the exchange
      *  rule resolves to on this cell. Undefined until metadata lands or when none is declared. */
     private exchangeZone: string | undefined;
@@ -718,9 +725,22 @@ export class ChartCell {
         return this.sessionAvailableFlag;
     }
 
-    /** This cell's shown session (`regular` when unset — the provider default). */
+    /** Does this cell's symbol declare an all-hours tape (the `all` session choice)?
+     *  Asynchronous like {@link sessionAvailable}, and only ever true alongside it. */
+    get sessionAllAvailable(): boolean {
+        return this.sessionAllFlag;
+    }
+
+    /** This cell's chosen session (`regular` when unset — the provider default). */
     get session(): MarketSession {
         return normalizeSession(this.state.session) ?? 'regular';
+    }
+
+    /** The session actually on screen: a chosen `all` on a symbol that declares no
+     *  all-hours tape is the extended one (the choice itself is kept for a symbol that does). */
+    get shownSession(): MarketSession {
+        const session = this.session;
+        return session === 'all' && !this.sessionAllFlag ? 'extended' : session;
     }
 
     /** Switch this cell's shown session in place (a reload — RTH and ETH are different bars). */
@@ -785,16 +805,21 @@ export class ChartCell {
             // overlays below (shading, settings) read the cell state. That pass follows.
             if (this.state.symbol !== symbol) return;
             const available = typeof si?.session === 'string' && si.session !== '' && si.session !== '24x7';
-            const overnight = parseSessionSpec(si)?.overnight === true;
+            const spec = parseSessionSpec(si);
+            const overnight = spec?.overnight === true;
+            const all = available && declaresAllSession(si);
+            const allShade = all && spec?.all !== undefined;
             const zone = typeof si?.timezone === 'string' && si.timezone !== '' ? si.timezone : undefined;
             const zoneChanged = zone !== this.exchangeZone;
             if (zoneChanged) {
                 this.exchangeZone = zone;
                 this.applyTimezone(); // a no-op unless the workspace follows the exchange
             }
-            if (available !== this.sessionAvailableFlag || overnight !== this.sessionOvernightFlag || zoneChanged) {
+            if (available !== this.sessionAvailableFlag || overnight !== this.sessionOvernightFlag || all !== this.sessionAllFlag || allShade !== this.sessionAllShadeFlag || zoneChanged) {
                 this.sessionAvailableFlag = available;
                 this.sessionOvernightFlag = overnight;
+                this.sessionAllFlag = all;
+                this.sessionAllShadeFlag = allShade;
                 this.deps.onMarketChanged(this.id); // re-project the shared bottombar toggle + zone label
                 this.pushSettingsSections(); // the Trading session group follows the symbol
             }
@@ -848,13 +873,13 @@ export class ChartCell {
         const metadata = this.timeframeMetadata;
         const symbol = this.symbol;
         if (!chart || metadata?.symbol !== symbol) return;
-        const session = this.session;
+        const session = this.shownSession;
         const revision = ++this.timeframeChoicesRevision;
         const isAvailable = this.timeframeAvailabilityFor(chart, symbol, metadata.info, session);
         const next: string[] = [];
         for (const tf of this.deps.timeframes?.() ?? []) {
             if (!await isAvailable(tf)) next.push(tf);
-            if (revision !== this.timeframeChoicesRevision || this.inner !== chart || this.metadataProbeSymbol !== symbol || this.session !== session) return;
+            if (revision !== this.timeframeChoicesRevision || this.inner !== chart || this.metadataProbeSymbol !== symbol || this.shownSession !== session) return;
         }
         const previous = this.unavailableTimeframes();
         if (next.length === previous.length && next.every((v, i) => v === previous[i])) return;
@@ -882,7 +907,7 @@ export class ChartCell {
         if (!isCurrent()) return undefined;
         const info = await chart.data.symbolInfo(symbol).catch(() => undefined);
         if (!isCurrent()) return undefined;
-        const isAvailable = this.timeframeAvailabilityFor(chart, symbol, info, market.session ?? 'regular');
+        const isAvailable = this.timeframeAvailabilityFor(chart, symbol, info, effectiveSession(market.session ?? 'regular', info));
         const available = await isAvailable(tf);
         return isCurrent() ? available : undefined;
     }
@@ -898,18 +923,18 @@ export class ChartCell {
         const requestedSpan = Math.max(this.state.bars ?? 1000, this.rangeBars) * timeframeMs(this.timeframe);
         const fallbackSpan = Number.isFinite(requestedSpan) ? Math.max(3 * 86_400_000, requestedSpan) : 3 * 86_400_000;
         const range = chart.getVisibleRange() ?? { from: now - fallbackSpan, to: now };
-        this.sessionShading.track(chart.data, symbol, { session: this.session, timeframe: this.timeframe, range });
+        this.sessionShading.track(chart.data, symbol, { session: this.shownSession, timeframe: this.timeframe, range });
     }
 
     /** The session-shade colors live in the renderer CONFIG (persisted with it, edited
      *  live by the dialog swatch) — the cell only proxies them into its settings rows. */
-    private sessionShadeColor(key: 'premarketColor' | 'postmarketColor' | 'extendedColor'): string {
+    private sessionShadeColor(key: 'premarketColor' | 'postmarketColor' | 'extendedColor' | 'overnightColor'): string {
         const cfg = this.inner?.renderer.getConfig() as { sessions?: Record<string, unknown> } | null | undefined;
         const v = cfg?.sessions?.[key];
         return typeof v === 'string' ? v : '';
     }
 
-    private setSessionShadeColor(key: 'premarketColor' | 'postmarketColor' | 'extendedColor', color: string): void {
+    private setSessionShadeColor(key: 'premarketColor' | 'postmarketColor' | 'extendedColor' | 'overnightColor', color: string): void {
         this.inner?.renderer.applyConfig({ sessions: { [key]: color } });
         this.deps.onStateDirty(); // the colors persist with the renderer config document
     }
@@ -917,9 +942,10 @@ export class ChartCell {
     /**
      * (Re)contribute this cell's settings-dialog sections: status line parts, the
      * per-cell fetch depth, the watermark toggle, and — only while the cell's symbol
-     * HAS sessions — the Trading session group (RTH/ETH switch + the session shading
-     * colors: pre/post-market on day-split tapes, one extended-hours swatch on
-     * overnight roll markets) inside the Symbol tab. Bars/watermark/titles are
+     * HAS sessions — the Trading session group (RTH/ETH switch, with All hours on a
+     * symbol that declares that tape, + the session shading colors: pre/post-market on
+     * day-split tapes, joined by Overnight when the all-hours tape adds hours to shade,
+     * one extended-hours swatch on overnight roll markets) inside the Symbol tab. Bars/watermark/titles are
      * persistable cell state; a depth-only reload is silent, so mark dirty here.
      * Re-run whenever a gate changes (the dialog reads the sections on open).
      */
@@ -951,6 +977,17 @@ export class ChartCell {
                       get: () => this.sessionShadeColor('postmarketColor'),
                       set: (v: string) => this.setSessionShadeColor('postmarketColor', v),
                   },
+                  ...(this.sessionAllShadeFlag
+                      ? [
+                            {
+                                kind: 'color' as const,
+                                label: TEXT.overnightColor,
+                                id: 'overnight-color',
+                                get: () => this.sessionShadeColor('overnightColor'),
+                                set: (v: string) => this.setSessionShadeColor('overnightColor', v),
+                            },
+                        ]
+                      : []),
               ];
         // The `id` fields are the sections' stable visibility ids (`settings.hidden`,
         // docs/user/options.md) — same reserved ids as the widget's sections.
@@ -966,9 +1003,10 @@ export class ChartCell {
                     options: [
                         ['regular', TEXT.regularHours],
                         ['extended', TEXT.extendedHours],
+                        ...(this.sessionAllFlag ? ([['all', TEXT.allHours]] as const) : []),
                     ] as const,
-                    get: () => (this.session === 'extended' ? 'extended' : 'regular'),
-                    set: (v: string) => this.setSession(v === 'extended' ? 'extended' : 'regular'),
+                    get: () => this.shownSession,
+                    set: (v: string) => this.setSession(normalizeSession(v) ?? 'regular'),
                 },
                 ...shadeRows,
             ],
@@ -1214,7 +1252,7 @@ export class ChartCell {
     /** The workspace timeframe choices the cell's current symbol cannot serve. */
     unavailableTimeframes(): readonly string[] {
         const unavailable = this.unavailableTfs;
-        return unavailable?.symbol === this.symbol && unavailable.session === this.session ? unavailable.choices : [];
+        return unavailable?.symbol === this.symbol && unavailable.session === this.shownSession ? unavailable.choices : [];
     }
 
     /** The style ids the symbol's data cannot draw — greyed in the style pickers. Empty while
