@@ -55,8 +55,10 @@ function chart(initial: Drawing) {
         resetSettings: () => resets.push(1),
         remove: () => {},
         templates: () => templates,
+        // Like the chart: a name already saved is replaced where it stands, a new one goes last.
         saveTemplate: (name) => {
-            templates = [...templates, { name, settings: { style: { ...live.style } } }];
+            const entry = { name, settings: { style: { ...live.style } } };
+            templates = templates.some((t) => t.name === name) ? templates.map((t) => (t.name === name ? entry : t)) : [...templates, entry];
         },
         removeTemplate: (name) => {
             templates = templates.filter((t) => t.name !== name);
@@ -195,6 +197,206 @@ describe("styles on a drawing's toolbar", () => {
         // The bar stays open around the menu: saving is not a dismissal.
         expect(s.$('.vela-dpop')).not.toBeNull();
         s.popup.destroy();
+    });
+
+    it("Enter in the name field saves the style without also pressing the new style's row", () => {
+        const s = setup(make('trendline', 'd', { style: { lineColor: '#ff8800', lineWidth: 3, lineStyle: 'dotted' } }));
+        s.openMenu();
+        s.row('Save as style…').click();
+        const name = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+        name.value = 'Weekly';
+        const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+        name.dispatchEvent(enter);
+        // The browser turns an Enter it is not told to skip into a press of the newly focused row.
+        expect(enter.defaultPrevented).toBe(true);
+        expect(s.templates().map((t) => t.name)).toEqual(['Weekly']);
+        s.popup.destroy();
+    });
+
+    describe('saving over a saved style', () => {
+        /** A trend line whose tool has three saved styles, with the menu on its saving view. */
+        const saving = () => {
+            const s = setup(make('trendline', 'd', { style: { lineColor: '#089981', lineWidth: 2, lineStyle: 'solid' } }));
+            for (const name of ['Breakout', 'Breakdown', 'Bear zone']) s.actions.saveTemplate!(name);
+            s.actions.patch({ 'style.lineColor': '#ff8800' });
+            s.popup.open([s.live()], { x: 100, y: 200, w: 80, h: 40 }, s.actions);
+            s.openMenu();
+            s.row('Save as style…').click();
+            const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+            const type = (text: string): void => {
+                input.value = text;
+                input.dispatchEvent(new Event('input'));
+            };
+            const key = (k: string): KeyboardEvent => {
+                const ev = new KeyboardEvent('keydown', { key: k, cancelable: true, bubbles: true });
+                input.dispatchEvent(ev);
+                return ev;
+            };
+            const options = (): string[] => s.$$('.vela-dsp-menu [role="option"]').map((o) => o.textContent ?? '');
+            const button = (): string => s.$('.vela-dsp-mname button')!.textContent ?? '';
+            const caption = (): string | null => {
+                const c = s.$<HTMLElement>('.vela-dsp-mcap')!;
+                return c.hidden ? null : c.textContent;
+            };
+            const askButton = (label: string): HTMLButtonElement => s.$$<HTMLButtonElement>('.vela-dsp-menu [role="alertdialog"] button').find((b) => b.textContent === label)!;
+            return { ...s, input, type, key, options, button, caption, askButton };
+        };
+
+        it('Save as lists the saved styles under the name field, ready to save over', () => {
+            const s = saving();
+            expect(document.activeElement).toBe(s.input);
+            expect(s.options()).toEqual(['Breakout', 'Breakdown', 'Bear zone']);
+            expect(s.caption()).toBe('Replace a saved style');
+            expect(s.button()).toBe('Save');
+            expect(s.input.getAttribute('aria-expanded')).toBe('true');
+            s.popup.destroy();
+        });
+
+        it('typing narrows the list to the saved names that contain the text, in any case, and marks the match', () => {
+            const s = saving();
+            s.type('br');
+            expect(s.options()).toEqual(['Breakout', 'Breakdown']);
+            expect(s.$$('.vela-dsp-menu [role="option"] .vela-dsp-hit').map((h) => h.textContent)).toEqual(['Br', 'Br']);
+            s.type('weekly');
+            expect(s.options()).toEqual([]);
+            expect(s.caption()).toBeNull();
+            expect(s.input.getAttribute('aria-expanded')).toBe('false');
+            expect(s.button()).toBe('Save');
+            s.popup.destroy();
+        });
+
+        it('picking a saved style fills its name in and the button turns to Replace, naming the style it replaces', () => {
+            const s = saving();
+            s.type('br');
+            s.$$<HTMLElement>('.vela-dsp-menu [role="option"]')[1]!.click();
+            expect(s.input.value).toBe('Breakdown');
+            expect(s.button()).toBe('Replace');
+            expect(s.caption()).toBe('Replaces your saved “Breakdown”');
+            // Nothing is saved until the user confirms.
+            expect(s.templates().map((t) => t.settings.style?.lineColor)).toEqual(['#089981', '#089981', '#089981']);
+            expect(document.activeElement).toBe(s.input);
+            s.popup.destroy();
+        });
+
+        it('the arrow keys walk the list and Enter picks the highlighted name without saving', () => {
+            const s = saving();
+            s.type('b');
+            s.key('ArrowDown');
+            s.key('ArrowDown');
+            const active = s.input.getAttribute('aria-activedescendant')!;
+            expect(document.getElementById(active)?.textContent).toBe('Breakdown');
+            expect(document.getElementById(active)?.getAttribute('aria-selected')).toBe('true');
+            s.key('ArrowUp');
+            s.key('ArrowUp'); // wraps to the last name
+            expect(document.getElementById(s.input.getAttribute('aria-activedescendant')!)?.textContent).toBe('Bear zone');
+            expect(s.key('Enter').defaultPrevented).toBe(true);
+            expect(s.input.value).toBe('Bear zone');
+            expect(s.templates()).toHaveLength(3);
+            expect(s.button()).toBe('Replace');
+            s.popup.destroy();
+        });
+
+        it('saving under a saved name in another case replaces that style once confirmed, keeping its name and its place', () => {
+            const s = saving();
+            s.type('  BREAKDOWN ');
+            expect(s.button()).toBe('Replace');
+            s.key('Enter');
+            s.askButton('Replace').click();
+            expect(s.templates().map((t) => [t.name, t.settings.style?.lineColor])).toEqual([
+                ['Breakout', '#089981'],
+                ['Breakdown', '#ff8800'],
+                ['Bear zone', '#089981'],
+            ]);
+            // Back on the list, with the keyboard on the replaced style.
+            expect(document.activeElement).toBe(s.row('Breakdown'));
+            s.popup.destroy();
+        });
+
+        it('replacing a saved style first asks "Replace “name”?", with Cancel focused and nothing saved yet', () => {
+            const s = saving();
+            s.type('breakout');
+            s.key('Enter');
+            const ask = s.$<HTMLElement>('.vela-dsp-menu [role="alertdialog"]')!;
+            expect(ask).not.toBeNull();
+            expect(document.getElementById(ask.getAttribute('aria-labelledby')!)?.textContent).toBe('Replace “Breakout”?');
+            expect(document.getElementById(ask.getAttribute('aria-describedby')!)?.textContent).toBe("Its saved look is replaced with this drawing's. This can't be undone.");
+            // The question stands in for the field, so a second Enter has nothing to save.
+            expect(s.$('.vela-dsp-mname')).toBeNull();
+            expect(document.activeElement).toBe(s.askButton('Cancel'));
+            expect(s.templates().map((t) => t.settings.style?.lineColor)).toEqual(['#089981', '#089981', '#089981']);
+            s.popup.destroy();
+        });
+
+        it('pressing Replace on a saved name asks the same question as Enter', () => {
+            const s = saving();
+            s.type('Bear zone');
+            s.$<HTMLButtonElement>('.vela-dsp-mname button')!.click();
+            expect(s.$('.vela-dsp-menu [role="alertdialog"]')).not.toBeNull();
+            expect(s.templates()).toHaveLength(3);
+            s.popup.destroy();
+        });
+
+        it('Cancel goes back to the name field with the name kept, and nothing is replaced', () => {
+            const s = saving();
+            s.type('Breakout');
+            s.key('Enter');
+            s.askButton('Cancel').click();
+            const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+            expect(input.value).toBe('Breakout');
+            expect(document.activeElement).toBe(input);
+            expect(s.$('.vela-dsp-menu [role="alertdialog"]')).toBeNull();
+            expect(s.$('.vela-dsp-mname button')!.textContent).toBe('Replace');
+            expect(s.templates().map((t) => t.settings.style?.lineColor)).toEqual(['#089981', '#089981', '#089981']);
+            s.popup.destroy();
+        });
+
+        it('Escape on the question goes back to the name field instead of closing the menu; the next Escape closes it', () => {
+            const s = saving();
+            s.type('Breakout');
+            s.key('Enter');
+            document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            expect(s.$('.vela-dsp-menu')).not.toBeNull();
+            const input = s.$<HTMLInputElement>('.vela-dsp-mname input')!;
+            expect(document.activeElement).toBe(input);
+            expect(input.value).toBe('Breakout');
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            expect(s.$('.vela-dsp-menu')).toBeNull();
+            expect(s.templates()).toHaveLength(3);
+            s.popup.destroy();
+        });
+
+        it('closing the menu while it asks leaves no Escape handler behind', () => {
+            const s = saving();
+            s.type('Breakout');
+            s.key('Enter');
+            s.openMenu(); // the styles button toggles the menu closed
+            expect(s.$('.vela-dsp-menu')).toBeNull();
+            s.popup.open([s.live()], { x: 100, y: 200, w: 80, h: 40 }, s.actions);
+            s.openMenu();
+            expect(s.$('.vela-dsp-menu')).not.toBeNull();
+            document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            expect(s.$('.vela-dsp-menu')).toBeNull();
+            s.popup.destroy();
+        });
+
+        it('saving under a new name does not ask', () => {
+            const s = saving();
+            s.type('Breakout 2');
+            s.key('Enter');
+            expect(s.$('.vela-dsp-menu [role="alertdialog"]')).toBeNull();
+            expect(s.templates().map((t) => t.name)).toEqual(['Breakout', 'Breakdown', 'Bear zone', 'Breakout 2']);
+            s.popup.destroy();
+        });
+
+        it('with no saved styles, Save as shows the name field alone', () => {
+            const s = setup(make('trendline'));
+            s.openMenu();
+            s.row('Save as style…').click();
+            expect(s.$$('.vela-dsp-menu [role="option"]')).toHaveLength(0);
+            expect(s.$<HTMLElement>('.vela-dsp-mcap')!.hidden).toBe(true);
+            expect(s.$('.vela-dsp-mname input')!.getAttribute('aria-expanded')).toBe('false');
+            s.popup.destroy();
+        });
     });
 
     it('reset to default from the toolbar puts the drawing back to its tool defaults, and a dragged toolbar stays put', () => {

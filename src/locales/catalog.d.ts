@@ -545,6 +545,11 @@ export interface VelaCoreMessageCatalog {
     'drawing.settings.prices': string;
     'drawing.settings.profile': string;
     'drawing.settings.ratios': string;
+    'drawing.settings.replace': string;
+    'drawing.settings.replaceNote': string;
+    'drawing.settings.replaceSaved': string;
+    'drawing.settings.replaceTitle': string;
+    'drawing.settings.replacesStyle': string;
     'drawing.settings.resetToDefault': string;
     'drawing.settings.reverse': string;
     'drawing.settings.right': string;

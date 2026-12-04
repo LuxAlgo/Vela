@@ -22,7 +22,7 @@ import type {
     SnapMode,
     ToolbarDefinition,
 } from '../../../core/drawings';
-import { applyToolDefaults, captureToolDefaults, deserializeDrawing, getDrawingType, reportDrawingError, resetDrawingSettings, reviveDrawing, shownOnTimeframe, Callout, Magnifier, TextLabel } from '../../../core/drawings';
+import { applyToolDefaults, captureToolTemplate, deserializeDrawing, getDrawingType, reportDrawingError, resetDrawingSettings, reviveDrawing, shownOnTimeframe, Callout, Magnifier, TextLabel } from '../../../core/drawings';
 import { formatTimeStamp } from '../chrome/ticks';
 import type { Unsubscribe } from '../../../core/util/types';
 import type { DrawingActionView } from '../../../core/ports/IChartRenderer';
@@ -1452,7 +1452,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             extras: () => this.drawingActions?.(id) ?? [],
             saveTemplate: (name) => {
                 const d = live();
-                if (d) this.emit({ kind: 'template-save', type: d.type, name, settings: captureToolDefaults(d) });
+                if (d) this.emit({ kind: 'template-save', type: d.type, name, settings: captureToolTemplate(d) });
             },
             removeTemplate: (name) => this.emit({ kind: 'template-remove', type: drawing.type, name }),
             applyToolSettings: (settings) => {

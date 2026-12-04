@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { TypedEventBus } from '../src/core/events/EventBus';
 import type { VelaEventMap } from '../src/core/events/types';
 import { DrawingController } from '../src/core/drawings/DrawingController';
-import { captureToolDefaults, createDrawing, type DrawingIntent, type DrawingToolTemplate, type IDrawingsRendererPort } from '../src/core/drawings';
+import { applyToolDefaults, captureToolDefaults, captureToolTemplate, createDrawing, type DrawingIntent, type DrawingToolTemplate, type IDrawingsRendererPort } from '../src/core/drawings';
 import type { IChartRenderer } from '../src/core/ports/IChartRenderer';
 
 class FakePort implements IDrawingsRendererPort {
@@ -51,14 +51,14 @@ describe('saved styles for a drawing tool', () => {
         expect(announced).toEqual(['trendline']);
     });
 
-    it('saving under a name already in use replaces that style', () => {
+    it('saving under a name already in use replaces that style where it stands in the list', () => {
         const { ctrl } = setup();
         ctrl.saveToolTemplate('trendline', 'Weekly', RED);
         ctrl.saveToolTemplate('trendline', 'Daily', BLUE);
         ctrl.saveToolTemplate('trendline', 'Weekly', BLUE);
         expect(ctrl.toolTemplates().trendline?.map((t) => [t.name, t.settings.style?.lineColor])).toEqual([
-            ['Daily', '#0000ff'],
             ['Weekly', '#0000ff'],
+            ['Daily', '#0000ff'],
         ]);
     });
 
@@ -96,5 +96,51 @@ describe('saved styles for a drawing tool', () => {
         const { ctrl } = setup();
         ctrl.saveToolTemplate('fibretracement', 'OTE only', captureToolDefaults(fib));
         expect(ctrl.toolTemplates().fibretracement?.[0]?.settings.props?.levels).toEqual([{ ratio: 0.705, color: '#123456', enabled: true }]);
+    });
+});
+
+describe("a saved style's words", () => {
+    const text = (value: string) =>
+        createDrawing('text', { paneId: 'price', anchors: [{ time: 0, price: 1 }], text: { value, size: 'large', hAlign: 'left', vAlign: 'top', color: '#f7c948' } })!;
+
+    it('a style saved from a labelled drawing keeps its words through a reload', () => {
+        const a = setup();
+        a.port.fire({ kind: 'template-save', type: 'text', name: 'Breakout', settings: captureToolTemplate(text('Breakout level')) });
+        // A reload: the host hands the saved styles, as JSON, to a fresh chart.
+        const b = setup();
+        b.ctrl.setToolTemplates(JSON.parse(JSON.stringify(a.ctrl.toolTemplates())));
+        const style = b.ctrl.toolTemplates().text?.[0];
+        expect(style?.settings.text?.value).toBe('Breakout level');
+        expect(b.port.pushed.text?.[0]?.settings.text?.value).toBe('Breakout level');
+        const blank = text('');
+        applyToolDefaults(blank, style!.settings);
+        expect(blank.text?.value).toBe('Breakout level');
+        expect(blank.text?.color).toBe('#f7c948');
+    });
+
+    it("a style with words replaces the drawing's words; one without words keeps them", () => {
+        const labelled = text('Old note');
+        applyToolDefaults(labelled, captureToolTemplate(text('Breakout level')));
+        expect(labelled.text?.value).toBe('Breakout level');
+        // A style saved before styles kept words, or saved from an empty label.
+        const kept = text('My note');
+        applyToolDefaults(kept, { text: { color: '#ff0000' } });
+        applyToolDefaults(kept, captureToolTemplate(text('')));
+        expect(kept.text?.value).toBe('My note');
+        expect(kept.text?.color).toBe('#f7c948');
+    });
+
+    it('a label of only spaces is not saved as words', () => {
+        expect(captureToolTemplate(text('   ')).text).not.toHaveProperty('value');
+        const { ctrl } = setup();
+        ctrl.setToolTemplates({ text: [{ name: 'Blank', settings: { text: { value: ' \n ', color: '#fff' } } }] });
+        expect(ctrl.toolTemplates().text?.[0]?.settings.text).toEqual({ color: '#fff' });
+    });
+
+    it("a tool's remembered settings never carry words, so the next drawing starts empty", () => {
+        const { ctrl } = setup();
+        expect(captureToolDefaults(text('Breakout level')).text).not.toHaveProperty('value');
+        ctrl.setToolDefaults({ text: { text: { value: 'Leaked', color: '#fff' } } });
+        expect(ctrl.toolDefaults().text?.text).toEqual({ color: '#fff' });
     });
 });
