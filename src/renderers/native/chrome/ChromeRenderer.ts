@@ -169,6 +169,21 @@ export class ChromeRenderer {
      *  `surface` (background + text) paints the axis-scale gutters — the host passes the live
      *  chart background so the scales read as part of the plot, with contrast-corrected text.
      *  Falls back to the theme's own colors when no surface is supplied. */
+    /** The chips this frame put on each pane's own price scale (the last price and its
+     *  countdown, indicator values), by pane id: user drawings' price chips make room around them. */
+    private scaleChips = new Map<string, AxisTagSlot[]>();
+
+    /** The chips the last frame put on a pane's own price scale, top to bottom as painted. */
+    axisChips(paneId: string): readonly AxisTagSlot[] {
+        return this.scaleChips.get(paneId) ?? [];
+    }
+
+    private takeScaleChip(paneId: string, slot: AxisTagSlot): void {
+        const list = this.scaleChips.get(paneId);
+        if (list) list.push(slot);
+        else this.scaleChips.set(paneId, [slot]);
+    }
+
     render(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, surface?: { background: string; textColor: string }): void {
         const ctx = this.ctx;
         const canvas = this.canvas;
@@ -184,6 +199,7 @@ export class ChromeRenderer {
         this.axisTextColor = surface?.textColor ?? theme.textColor;
         beginPlotFrame(ctx, dpr);
         ctx.clearRect(0, 0, fullW, fullH);
+        this.scaleChips = new Map();
         // Paint the price-axis (right) + time-axis (bottom) gutters opaquely so drawings or
         // series pixels beneath never bleed into the scales. Data/drawings stay clear of
         // these strips, so this only ever covers the axis areas.
@@ -226,6 +242,10 @@ export class ChromeRenderer {
         this.drawPaneSeparators(ctx, scene, theme, fullW, panes);
         this.drawIndicatorTags(ctx, scene, coords, theme, dataW, fullW, panes, pricePane);
         this.drawPriceLineAndCountdown(ctx, scene, coords, theme, dataW, pricePane);
+        if (pricePane && !pricePane.collapsed) {
+            const chip = this.priceChipSlot(scene, coords, pricePane);
+            if (chip) this.takeScaleChip(pricePane.id, chip);
+        }
         this.drawTimeAxis(ctx, scene, coords, theme, dataW, dataH, fullH);
         this.drawMarkLane(ctx, scene, coords, theme, dataW, dataH);
     }
@@ -493,6 +513,7 @@ export class ChromeRenderer {
                     const y = chipTop + TAG_H / 2;
                     const fill = rgbaCss(t.color, 1);
                     if (showValues || t.solidPill) {
+                        if (t.column === 0) this.takeScaleChip(pane.id, { top: chipTop, height: TAG_H, fixed: true });
                         const x = axisColumnX(dataW, t.column) + 1;
                         const w = ctx.measureText(t.text).width + TAG_PAD;
                         ctx.fillStyle = fill;

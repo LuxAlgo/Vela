@@ -9,6 +9,8 @@ import { toHex6, withAlpha } from '../../../core/color';
 import { barTransformFor } from '../../../core/price-styles/BarTransform';
 import type { OHLCV } from '../../../core/model/ohlcv';
 import { valueDecimals } from '../chrome/ticks';
+import { placeAxisTags } from '../chrome/axisTags';
+import { cssRgba, rgbaCss } from '../chrome/tagColors';
 import { msg } from '../../../core/i18n/message';
 import { localizeNumberText, textOf } from '../../../core/i18n/text';
 import { englishTranslator } from '../../../core/i18n/translator';
@@ -80,6 +82,22 @@ export function handleIdsFor(targets: PaintTargets): ReadonlySet<string> {
 
 /** The height of an axis tag, the same as the chart's own axis chips. */
 const AXIS_CHIP_H = 16;
+
+/** How the price scale a drawing's chips share reads: the chips already on it, which keep
+ *  their places, and a price as the scale writes it ('' or null: the pane shows no values). */
+export interface AxisScale {
+    taken?(paneId: string): readonly { top: number; height: number }[];
+    text?(price: number, paneId: string): string | null;
+}
+
+/** A drawing's price chip color: its line, or its fill when the line is not drawn. */
+function priceLabelColor(d: Drawing, theme: VelaTheme): string {
+    const line = d.style.lineColor;
+    if (line && !isTransparentStrokeColor(line)) return line;
+    const fill = d.style.fillColor;
+    if (fill && !isTransparentStrokeColor(fill)) return fill;
+    return theme.textColor;
+}
 
 /** Images shapes paint, by source: loaded once per page, shared by every chart. */
 const IMAGES = new Map<string, { img: HTMLImageElement; ready: boolean; waiting: Set<() => void> }>();
@@ -395,9 +413,16 @@ export class DrawingPainter {
     }
 
     /**
-     * The axis tags the visible drawings ask for: a chip in the price gutter at a price, or
-     * on the time strip at a time. They paint outside the plot, so they are drawn here and
-     * not with the shapes (which are clipped to their pane).
+     * The chips the visible drawings put on the axes. On the price scale: each drawing's own
+     * prices while its Price labels setting is on (see `Drawing.showsPriceLabels`), and the
+     * price tags a custom tool's shapes ask for. On the time strip: a custom tool's time tags.
+     * They paint outside the plot, so they are drawn here and not with the shapes (which are
+     * clipped to their pane).
+     *
+     * A pane's price chips make room for each other and for the chips its scale already shows
+     * (`scale.taken`: the last price, indicator values), which keep their places. A chip with
+     * no room left in its pane is left off. `scale.text` reads a price as the scale does (its
+     * precision, a percent or indexed scale); without it a chip reads the drawing's own format.
      */
     paintAxisTags(
         ctx: CanvasRenderingContext2D,
@@ -406,42 +431,79 @@ export class DrawingPainter {
         theme: VelaTheme,
         timeText: (time: number) => string,
         targets: PaintTargets = {},
+        scale: AxisScale = {},
     ): void {
         this.setTargets(targets);
         ctx.save();
         ctx.font = `11px ${theme.fontFamily}`;
         ctx.textBaseline = 'middle';
         ctx.setLineDash([]);
+        const panes = new Map<string, { top: number; bottom: number; chips: Array<{ y: number; text: string; bg: string }> }>();
+        const timeChips: Array<{ x: number; text: string; bg: string }> = [];
         for (const d of drawings) {
-            if (!d.visible || typeof d.shapes !== 'function') continue;
+            if (!d.visible) continue;
             // A pane that is gone or hidden shows none of its drawings, tags included.
             const rect = proj.paneRect ? proj.paneRect(d.paneId) : undefined;
             if (rect === null || (rect && rect.height <= 0)) continue;
+            const top = rect ? rect.top : 0;
+            const bottom = rect ? rect.top + rect.height : proj.height;
+            const priceChip = (price: number, text: string | undefined, bg: string): void => {
+                const y = proj.yOf(price, d.paneId);
+                if (y == null || y < top || y > bottom) return;
+                const label = text ?? this.scaleText(price, d.paneId, proj, scale);
+                if (!label) return;
+                let pane = panes.get(d.paneId);
+                if (!pane) panes.set(d.paneId, (pane = { top, bottom, chips: [] }));
+                pane.chips.push({ y, text: label, bg });
+            };
+            if (d.showsPriceLabels()) {
+                const bg = priceLabelColor(d, theme);
+                for (const price of d.priceLabelPrices()) priceChip(price, undefined, bg);
+            }
+            if (typeof d.shapes !== 'function') continue;
             for (const s of this.shapesOf(d, proj, theme)) {
                 if (s.kind !== 'tag') continue;
                 const bg = s.color ?? d.style.lineColor;
                 if (s.axis === 'price') {
-                    const y = proj.yOf(s.value, d.paneId);
-                    if (y == null || (rect && (y < rect.top || y > rect.top + rect.height))) continue;
-                    const text = s.text ?? this.i18n.format.price(s.value, { decimals: proj.priceDecimals?.(d.paneId) ?? valueDecimals(s.value), grouping: true, surface: 'drawing' });
-                    this.axisChip(ctx, proj.width + 1, y - AXIS_CHIP_H / 2, text, bg, 'left');
+                    priceChip(s.value, s.text, bg);
                 } else {
                     const x = proj.xOf(s.value);
                     if (x < 0 || x > proj.width) continue;
-                    this.axisChip(ctx, x, proj.height + 1, s.text ?? timeText(s.value), bg, 'center');
+                    timeChips.push({ x, text: s.text ?? timeText(s.value), bg });
                 }
             }
         }
+        for (const [paneId, pane] of panes) {
+            const tops = placeAxisTags(
+                pane.chips.map((c) => ({ top: c.y - AXIS_CHIP_H / 2, height: AXIS_CHIP_H })),
+                scale.taken?.(paneId) ?? [],
+                pane.top,
+                pane.bottom,
+            );
+            pane.chips.forEach((c, i) => {
+                const chipTop = tops[i];
+                if (chipTop != null) this.axisChip(ctx, proj.width + 1, chipTop, c.text, c.bg, 'left');
+            });
+        }
+        for (const c of timeChips) this.axisChip(ctx, c.x, proj.height + 1, c.text, c.bg, 'center');
         ctx.restore();
         this.targets = {};
     }
 
+    /** A price as the scale reads it, or in the drawing's own format without one. */
+    private scaleText(price: number, paneId: string, proj: Projector, scale: AxisScale): string {
+        if (scale.text) return scale.text(price, paneId) ?? '';
+        return this.i18n.format.price(price, { decimals: proj.priceDecimals?.(paneId) ?? valueDecimals(price), grouping: true, surface: 'drawing' });
+    }
+
+    /** One axis chip, solid like the scale's own chips, with its text dark or light enough to read. */
     private axisChip(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, align: 'left' | 'center'): void {
         const w = ctx.measureText(text).width + 8;
         const rx = align === 'left' ? x : x - w / 2;
-        ctx.fillStyle = bg;
+        const fill = rgbaCss(cssRgba(bg), 1);
+        ctx.fillStyle = fill;
         ctx.fillRect(rx, y, w, AXIS_CHIP_H);
-        ctx.fillStyle = contrastColor(bg);
+        ctx.fillStyle = contrastColor(fill);
         ctx.textAlign = 'center';
         ctx.fillText(text, rx + w / 2, y + AXIS_CHIP_H / 2 + 1);
     }

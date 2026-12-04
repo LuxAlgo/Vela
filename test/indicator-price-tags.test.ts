@@ -110,7 +110,7 @@ function setup(models: IndicatorModel[], opts: SetupOptions = {}) {
     const { canvas, chips, texts } = fakeCanvas();
     const chrome = new ChromeRenderer();
     chrome.mount(canvas);
-    return { scene: s, render: () => chrome.render(s, coords, opts.theme ?? DARK_THEME), chips, texts };
+    return { scene: s, chrome, render: () => chrome.render(s, coords, opts.theme ?? DARK_THEME), chips, texts };
 }
 
 /** `#rrggbb` for any `#rrggbb` / `rgb()` / `rgba()` fill, so chips compare by color. */
@@ -372,5 +372,19 @@ describe('spreading price-scale labels apart', () => {
         const tops = spreadAxisTags([chip(290), chip(292), chip(294)], 0, 300);
         expect(overlaps(tops)).toBe(false);
         expect(Math.max(...tops) + 16).toBeLessThanOrEqual(300);
+    });
+});
+
+describe('the chips a price scale already shows', () => {
+    it('are known by pane, so a drawing\'s price chip can make room for the last price and indicator values', () => {
+        const { chrome, render } = setup([indicator('ema', 'EMA', [plot('EMA', '#2962ff', 105)])], { priceLabel: true });
+        render();
+        const chips = [...chrome.axisChips('price')].sort((a, b) => a.top - b.top);
+        // The EMA at 105 (y = 75) and the last price at 100 (y = 150), each a 16px chip.
+        expect(chips.map((c) => [c.top, c.height])).toEqual([
+            [67, 16],
+            [142, 16],
+        ]);
+        expect(chrome.axisChips('study')).toEqual([]);
     });
 });

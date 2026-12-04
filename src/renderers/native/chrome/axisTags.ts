@@ -81,3 +81,43 @@ export function spreadAxisTags(slots: readonly AxisTagSlot[], minTop: number, ma
     }
     return out;
 }
+
+/**
+ * Where chips go on a price scale that already shows other chips which stay put (the
+ * last-price chip, indicator values): the result is each chip's top, in input order, or null
+ * for a chip that finds no room in `[minTop, maxBottom]`.
+ *
+ * Chips are taken in price order, highest first. Each sits on its own price when that is free
+ * and otherwise as close to it as it can, just above or below whatever is in the way, without
+ * passing the chip placed before it, so the chips keep their price order. A chip that has no
+ * room left below its neighbor takes the nearest free spot anywhere.
+ */
+export function placeAxisTags(
+    wanted: readonly { top: number; height: number }[],
+    taken: readonly { top: number; height: number }[],
+    minTop: number,
+    maxBottom: number,
+): (number | null)[] {
+    const out: (number | null)[] = wanted.map(() => null);
+    const placed = taken.map((r) => ({ top: r.top, height: r.height }));
+    const order = wanted.map((_, i) => i).sort((a, b) => wanted[a]!.top - wanted[b]!.top || a - b);
+    const eps = 1e-6;
+    let floor = minTop;
+    for (const i of order) {
+        const { top: want, height: h } = wanted[i]!;
+        const fits = (y: number, from: number): boolean =>
+            y >= from - eps && y + h <= maxBottom + eps && !placed.some((r) => y < r.top + r.height - eps && r.top < y + h - eps);
+        const candidates = [want, ...placed.flatMap((r) => [r.top - h, r.top + r.height]), minTop, maxBottom - h];
+        const nearest = (from: number): number | null => {
+            let best: number | null = null;
+            for (const y of candidates) if (fits(y, from) && (best === null || Math.abs(y - want) < Math.abs(best - want))) best = y;
+            return best;
+        };
+        const y = nearest(floor) ?? nearest(minTop);
+        if (y === null) continue;
+        out[i] = y;
+        placed.push({ top: y, height: h });
+        floor = Math.max(floor, y + h);
+    }
+    return out;
+}

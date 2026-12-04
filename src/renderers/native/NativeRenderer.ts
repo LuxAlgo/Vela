@@ -1766,6 +1766,13 @@ export class NativeRenderer implements IChartRenderer {
             snap: (pt, paneId, mode, cursorPx) => this.snapToCandle(pt, paneId, mode, cursorPx),
             setSnapMode: (mode) => this.setSnapMode(mode),
             setToolbarGutter: (px) => this.setToolbarGutter(px),
+            scaleChips: (paneId) => this.chrome.axisChips(paneId),
+            scaleText: (price, paneId) => {
+                const pane = this.scene.panes.get(paneId);
+                if (!pane) return '';
+                const mintick = paneId === PRICE_PANE_ID ? this.scene.priceMintick : undefined;
+                return formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(this.scene, pane), mintick, pane.axisFormat, this.scene.format, 'priceAxis');
+            },
         });
         this.userDrawings.historyChords = this.historyChordsEnabled; // may be set before init()
         this.userDrawings.setDrawingActions(this.drawingActionsProvider); // may be set before init()
