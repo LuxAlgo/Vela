@@ -23,6 +23,7 @@ and Vela projects them into its chrome; it never edits Vela's DOM.
 | A computed study without a script | `registerNativeIndicator` |
 | A heatmap: values over time and price as colored cells (an order book, liquidation levels) | `defineHeatmap` (`source(ctx)` fills `ctx.grid`; `view.scale` maps values to colors; add it with `chart.addNativeIndicator(type)`) |
 | Buttons or badges on legend rows | `registerLegendAction`, `registerLegendCallout` |
+| Your own settings surface for an indicator, in place of the built-in dialog | `registerIndicatorSettings` (`when(indicator)`, `open(ctx, indicator)`; it answers the legend gear, a double-click on the row and the object tree's settings entry) |
 | A drawing tool the user places from the drawing toolbar | `defineDrawing` (`shapes(ctx)` returns what to paint; the `using-vela-drawing-tools` skill has a full example) |
 | A button on a selected drawing's toolbar and settings dialog, or a row in its menus | `registerDrawingAction` (`when(drawing)`, `run(ctx, drawing)`; list `'menu'` in `surfaces` for a row in the toolbar's overflow menu and in the right-click menu over a drawing) |
 | State saved with the chart's document | `registerStatePersistence` |

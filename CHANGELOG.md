@@ -4,6 +4,10 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin can give an indicator its own settings surface.** `registerIndicatorSettings({ id, when, open })` opens what you build in place of the built-in settings dialog, for the indicators `when` picks: from the gear on the legend row, a double-click on the row, the object tree's settings entry and `chart.renderer.openIndicatorSettings(id)`. Every other indicator keeps the dialog. The indicator's inputs are unchanged, so your surface reads and writes them through the chart, and a saved layout behaves as before. Legend actions, callouts and settings surfaces can now tell native indicators apart: the indicator they receive carries `nativeType`. A custom renderer supports it by implementing `setIndicatorSettingsOpener`; one that does not keeps opening its own dialog.
+
 ### Fixed
 
 - **A zoomed-out heatmap no longer paints a stretch that holds no column.** A heatmap column lasts until its `end`, and the time from there to the next column shows nothing: a period nobody recorded, for example. Zoomed in, that was already so. Zoomed out far enough for several columns to share a pixel, the columns on each side of such a stretch could be drawn as one, and their values ran across it as bands: the last column before it and the first one after, painted over hours where there was nothing. The stretch now stays empty at every zoom, on the GPU and on the canvas painter, and the pointer reads nothing there. Columns are also shared out by the pixels they really cover, so a thin wall beside a long empty stretch keeps its pixel.

@@ -459,6 +459,16 @@ export interface IChartRenderer {
     openIndicatorSettings?(indicatorId: string): void;
 
     /**
+     * Let the HOST open an indicator's settings itself (the shells wire the plugin registry
+     * through this — see `registerIndicatorSettings`). The opener is asked wherever this
+     * renderer would open its settings dialog (the legend gear, a double-click on the row,
+     * {@link openIndicatorSettings}); `true` means it showed a surface of its own, and the
+     * built-in dialog stays closed. Pass `null` to detach. Optional — a renderer without it
+     * always opens its own dialog.
+     */
+    setIndicatorSettingsOpener?(opener: ((indicatorId: string) => boolean) | null): void;
+
+    /**
      * Hide (`false`) or show (`true`) a mounted indicator's visuals while keeping its legend row
      * (marked hidden). Optional — a renderer that can't suppress an indicator omits it (and the
      * core's hide still works for resource suspension; only the in-chart legend eye is unavailable).
