@@ -63,6 +63,8 @@ const mark = (top: number, bottom: number, color: string): Mark => ({ top: Math.
 interface SceneOptions {
     candle?: Partial<CandleStyle>;
     barColor?: { time: number; color: string };
+    /** Flip the price scale (the chart's "Invert scale"): high prices at the bottom. */
+    invert?: boolean;
 }
 
 function sceneFor(bars: OHLCV[], spacing: number, opts: SceneOptions = {}): { scene: SceneGraph; coords: CoordinateSystem } {
@@ -71,7 +73,7 @@ function sceneFor(bars: OHLCV[], spacing: number, opts: SceneOptions = {}): { sc
     Object.assign(scene.style.candle, { wickUpColor: WICK_UP, wickDownColor: WICK_DOWN, borderUpColor: BORDER_UP, borderDownColor: BORDER_DOWN }, opts.candle);
     const pane = scene.ensurePane('price', 'price', 0, 3);
     pane.bounds = { top: 0, height: PANE_H };
-    pane.scale = { min: 0, max: 20 };
+    pane.scale = { min: 0, max: 20, invert: opts.invert };
     if (opts.barColor) {
         const model = {
             id: 'ind', title: 'I', overlay: true, paneId: 'price',
@@ -94,7 +96,7 @@ function paintCanvas(bars: OHLCV[], spacing: number, opts?: SceneOptions): Mark[
     const { scene, coords } = sceneFor(bars, spacing, opts);
     const marks: Mark[] = [];
     const st = { fillStyle: '', strokeStyle: '' };
-    let path: number[] = [];
+    let path: number[][] = [];
     const noop = (): void => undefined;
     const ctx = {
         set fillStyle(v: string) { st.fillStyle = v; },
@@ -107,10 +109,12 @@ function paintCanvas(bars: OHLCV[], spacing: number, opts?: SceneOptions): Mark[
         lineCap: 'butt',
         setTransform: noop, clearRect: noop, save: noop, restore: noop,
         closePath: noop, rect: noop, clip: noop, arcTo: noop, arc: noop, setLineDash: noop, fill: noop,
+        // Each moveTo starts a subpath; a stroke records one mark per subpath, so a wick
+        // drawn as two pieces (above and below the body) reads as two marks, as in WebGL2.
         beginPath: () => { path = []; },
-        moveTo: (_x: number, y: number) => path.push(y),
-        lineTo: (_x: number, y: number) => path.push(y),
-        stroke: () => { if (path.length > 0) marks.push(mark(Math.min(...path), Math.max(...path), st.strokeStyle)); },
+        moveTo: (_x: number, y: number) => path.push([y]),
+        lineTo: (_x: number, y: number) => path[path.length - 1]!.push(y),
+        stroke: () => { for (const sub of path) marks.push(mark(Math.min(...sub), Math.max(...sub), st.strokeStyle)); },
         fillRect: (_x: number, y: number, _w: number, h: number) => marks.push(mark(y, y + h, st.fillStyle)),
         strokeRect: (_x: number, y: number, _w: number, h: number) => marks.push(mark(y, y + h, st.strokeStyle)),
         createLinearGradient: () => ({ addColorStop: noop }),
@@ -268,5 +272,59 @@ describe('both backends paint the same sticks', () => {
         for (const spacing of [WICK_TIER, AGGREGATE_TIER]) {
             expect(paintGl(THREE, spacing, { candle }), `${spacing} px per bar`).toEqual(paintCanvas(THREE, spacing, { candle }));
         }
+    });
+});
+
+describe.each(BACKENDS)('%s: on an inverted price scale, candles keep their wicks', (_name, paint) => {
+    /** The pane spans 0..20 over 100 px, flipped: price 0 at the top. */
+    const yInv = (price: number): number => 5 * price;
+    const INVERTED = { invert: true };
+
+    it('wide candles paint the wick on both sides of the body', () => {
+        // The reported bug: with the scale inverted the high sits below the body, and
+        // both wick pieces were cut to nothing.
+        expect(paint([UP_BAR, DOWN_BAR], FULL_TIER, INVERTED)).toEqual([
+            { top: yInv(8), bottom: yInv(10), color: WICK_UP }, // the low, now above the body
+            { top: yInv(12), bottom: yInv(14), color: WICK_UP }, // the high, now below it
+            { top: yInv(10), bottom: yInv(12), color: UP },
+            { top: yInv(6), bottom: yInv(9), color: WICK_DOWN },
+            { top: yInv(12), bottom: yInv(13), color: WICK_DOWN },
+            { top: yInv(9), bottom: yInv(12), color: DOWN },
+        ]);
+    });
+
+    it('a doji keeps its wick on both sides', () => {
+        expect(paint([DOJI], FULL_TIER, INVERTED)).toEqual([
+            { top: yInv(9), bottom: yInv(10), color: WICK_UP },
+            { top: yInv(10) + 1, bottom: yInv(12), color: WICK_UP },
+            { top: yInv(10), bottom: yInv(10) + 1, color: UP },
+        ]);
+    });
+
+    it('candles too thin for a body paint a stick from low to high', () => {
+        expect(paint(THREE, WICK_TIER, INVERTED)).toEqual([
+            { top: yInv(8), bottom: yInv(14), color: WICK_UP },
+            { top: yInv(6), bottom: yInv(13), color: WICK_DOWN },
+            { top: yInv(9), bottom: yInv(12), color: WICK_UP },
+        ]);
+    });
+
+    it('zoomed all the way out, every pixel column still paints its candles', () => {
+        // At 0.5 px per bar the four bars land in three columns: [0], [1, 2], [3].
+        const FOUR = [bar(0, 10, 14, 8, 12), bar(60_000, 10, 15, 9, 11), bar(120_000, 11, 13, 7, 13), bar(180_000, 12, 13, 6, 9)];
+        expect(paint(FOUR, AGGREGATE_TIER, INVERTED)).toEqual([
+            { top: yInv(8), bottom: yInv(14), color: WICK_UP },
+            { top: yInv(7), bottom: yInv(15), color: WICK_UP },
+            { top: yInv(6), bottom: yInv(13), color: WICK_DOWN },
+        ]);
+        expect(paint(FOUR, AGGREGATE_TIER, { ...INVERTED, candle: WICK_OFF })).toEqual([
+            { top: yInv(10), bottom: yInv(12), color: UP },
+            { top: yInv(10), bottom: yInv(13), color: UP },
+            { top: yInv(9), bottom: yInv(12), color: DOWN },
+        ]);
+    });
+
+    it('zoomed all the way out, a lone doji keeps one device pixel', () => {
+        expect(paint([DOJI], AGGREGATE_TIER, { ...INVERTED, candle: WICK_OFF })).toEqual([{ top: yInv(10), bottom: yInv(10) + 1, color: UP }]);
     });
 });

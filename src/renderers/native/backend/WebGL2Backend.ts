@@ -1019,6 +1019,10 @@ export class WebGL2Backend implements IRenderBackend {
             } else if (cs.wickVisible) {
                 const hY = snapY(coords.priceToY(bar.high, pane.scale, pane.bounds), coords.dpr);
                 const lY = snapY(coords.priceToY(bar.low, pane.scale, pane.bounds), coords.dpr);
+                // An inverted scale puts the high BELOW the low: take the wick's ends by
+                // position, not by price, or both pieces outside the body come out empty.
+                const wickTop = Math.min(hY, lY);
+                const wickBottom = Math.max(hY, lY);
                 b.alpha = this.candleStructureAlpha;
                 // barcolor() recolors only the BODY (TV semantics): the wick keeps the
                 // direction color while a body is drawn. At stick-only zoom the stick IS
@@ -1027,10 +1031,10 @@ export class WebGL2Backend implements IRenderBackend {
                 if (drawBody) {
                     // Draw the wick only outside the body, so it never shows through it — including
                     // hollow bodies and semi-transparent fills.
-                    b.rect(g.wickX, hY, g.wickW, Math.max(0, bodyTop - hY), wCol);
-                    b.rect(g.wickX, bodyTop + bodyH, g.wickW, Math.max(0, lY - (bodyTop + bodyH)), wCol);
+                    b.rect(g.wickX, wickTop, g.wickW, Math.max(0, bodyTop - wickTop), wCol);
+                    b.rect(g.wickX, bodyTop + bodyH, g.wickW, Math.max(0, wickBottom - (bodyTop + bodyH)), wCol);
                 } else {
-                    b.rect(g.wickX, hY, g.wickW, lY - hY, wCol);
+                    b.rect(g.wickX, wickTop, g.wickW, wickBottom - wickTop, wCol);
                 }
             }
             if (drawBody) {
@@ -1070,8 +1074,9 @@ export class WebGL2Backend implements IRenderBackend {
         const minH = extent === 'body' ? 1 / coords.dpr : 0;
         for (const s of aggregateCandleColumns(bars, i0, i1, (i) => coords.logicalToX(i), yOf, colorOf, extent)) {
             const c = parseColor(s.color);
-            const hY = yOf(s.hi);
-            b.rect(s.x - 0.5, hY, 1, Math.max(minH, yOf(s.lo) - hY), c);
+            // By position, not price: an inverted scale puts `hi` below `lo`.
+            const top = Math.min(yOf(s.hi), yOf(s.lo));
+            b.rect(s.x - 0.5, top, 1, Math.max(minH, Math.max(yOf(s.hi), yOf(s.lo)) - top), c);
         }
     }
 
