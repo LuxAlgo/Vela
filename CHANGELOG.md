@@ -34,6 +34,11 @@ All notable changes to Vela, newest first.
 - **The styles menu lists only the styles you saved.** The ready-made Support, Resistance and Projection looks for lines, and Demand and Supply for zones, are gone, and a style no longer shows a color chip beside its name. Drawings already styled with one keep their look.
 - **A layer placed below the data starts its indicator behind the candles.** A native indicator that paints through a renderer layer used to start in front of the candles whatever the layer's `placement`. One whose layer declares `placement: 'below-data'` now starts behind them, where the layer says it belongs. The user can still restack it from the object tree, and a saved order is kept.
 
+### Added
+
+- **Native indicators can read the visible range at startup.** Call `ctx.getVisibleRange?.()`
+  in `start()` to plan the first data load for the chart's current view.
+
 ### Fixed
 
 - **Touch keeps working after the device loses track of a finger.** Some Android browsers and in-app views never report that a finger lifted. The next touch then started a zoom with a single finger, which stopped the chart with an error, or the chart ignored every touch after it. A finger the chart can no longer follow (one whose lift never came, one another element took over, or one that was down when the page was hidden) is now let go, and the next touch pans, zooms, taps and draws as usual. Zooming still needs two fingers on the screen.

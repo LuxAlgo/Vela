@@ -205,6 +205,11 @@ override the instance's `title`, `shortTitle`, `paneHint`, and `ownScale`, opt i
 independent visible-bar normalization in percent/indexed mode (`percentBaseline: 'own'`),
 and request a colored last-value + name chip on the price axis (`priceAxisLabel: true`).
 
+A native that fetches its own data can read `ctx.getVisibleRange?.()` in `start()`
+to plan the initial load. The range comes from the renderer when read, and is
+`null` until the renderer has a visible range. Set `reactsToViewport: true` to
+receive later range changes through `onViewport(range)`.
+
 A [bar replay](../user/api-reference.md#chartreplay--the-bar-replay-control-surface)
 restarts every native when it starts and when it ends, the way a market switch does. While
 it runs, `ctx.live` is `false` and `ctx.bars()` ends at the replay cursor, so a native that
