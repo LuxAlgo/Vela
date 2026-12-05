@@ -30,6 +30,7 @@ import type { RangePreset } from '../widget/bottombar';
 import { indicatorLedger, ledgerEntryName, ledgerNativeType, type LedgerManifestEntry, type LedgerNativeEntry, type ResolvedIndicator } from '../widget/indicators';
 import { inputDeltas, type InputValue, type SymbolPickerFn } from '../core/model/inputs';
 import {
+    indicatorSettingsOpenerFor,
     legendActionsProviderFor,
     legendCalloutsProviderFor,
     drawingActionsProviderFor,
@@ -455,6 +456,9 @@ export class ChartCell {
         this.inner.renderer.setLegendActions(legendActionsProviderFor(this.inner, () => deps.context()));
         this.inner.renderer.setLegendCallouts(legendCalloutsProviderFor(this.inner, () => deps.context()));
         this.inner.renderer.setDrawingActions(drawingActionsProviderFor(this.inner, () => deps.context()));
+        // Contributed settings surfaces: asked each time settings open, so the registry
+        // is read then and a late registration needs no re-wiring.
+        this.inner.renderer.setIndicatorSettingsOpener(indicatorSettingsOpenerFor(this.inner, () => deps.context()));
         // The cell owns ONE unified undo timeline (drawings + indicator ops), driven by
         // the workspace keymap. The drawings layer must not self-serve Ctrl+Z/Y or the
         // two histories desync (its preempt would pop the core drawing stack while the

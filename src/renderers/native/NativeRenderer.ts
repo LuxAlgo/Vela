@@ -292,6 +292,8 @@ export class NativeRenderer implements IChartRenderer {
     private legendCalloutsProvider: ((indicatorId: string) => LegendCalloutView[]) | null = null;
     /** Host override of the legend's fold toggle — held here so a remount re-applies it. */
     private legendOverviewAction: (() => void) | null = null;
+    /** Host opener of indicator settings — held here so a rebuild of the legend re-wires it. */
+    private indicatorSettingsOpener: ((indicatorId: string) => boolean) | null = null;
     // ── keyboard navigation / accessibility (item 11) ──
     private keyboard: KeyboardController | null = null;
     private keyboardEnabled = true;
@@ -1801,6 +1803,7 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI.setLegendActions(this.legendActionsProvider);
         this.inputsUI.setLegendCallouts(this.legendCalloutsProvider);
         this.inputsUI.setLegendOverviewAction(this.legendOverviewAction);
+        this.inputsUI.setSettingsOpener(this.indicatorSettingsOpener);
         this.inputsUI.setOnChange((c) => {
             for (const cb of this.inputChangeCbs) cb({ indicatorId: c.indicatorId, key: c.key, value: c.value, ...(c.kind ? { kind: c.kind } : {}) });
         });
@@ -2552,6 +2555,11 @@ export class NativeRenderer implements IChartRenderer {
 
     openIndicatorSettings(indicatorId: string): void {
         this.inputsUI?.openSettingsFor(indicatorId);
+    }
+
+    setIndicatorSettingsOpener(opener: ((indicatorId: string) => boolean) | null): void {
+        this.indicatorSettingsOpener = opener;
+        this.inputsUI?.setSettingsOpener(opener);
     }
 
     /**
