@@ -318,7 +318,9 @@ Changing the rows empties the grid.
 **Columns.** A column is the values at one moment. Its `time` is when it starts (epoch
 milliseconds), and it lasts until the next column starts, or until its own `end`. Columns
 are independent of the chart's bars: several per bar, one per bar or one per several all
-work, and each lands on the time it covers. Give the values in one of three forms:
+work, and each lands on the time it covers. The time between a column's `end` and the next
+column shows nothing, at every zoom: give `end` to the column before a period you have no
+data for, or it is drawn across that period. Give the values in one of three forms:
 
 | Form | Shape |
 |---|---|
