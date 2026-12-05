@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Candles keep their wicks on an inverted scale.** With **Invert scale** on, the high sits below the body and the low above it. Candles wide enough for a body lost both wicks, and zoomed far out, where candles share a pixel column, candles and OHLC bars disappeared. Both now draw, on the GPU and on the canvas painter.
+
 ## [0.11.1]
 
 ### Added
