@@ -11,6 +11,7 @@ All notable changes to Vela, newest first.
 ### Fixed
 
 - **A zoomed-out heatmap no longer paints a stretch that holds no column.** A heatmap column lasts until its `end`, and the time from there to the next column shows nothing: a period nobody recorded, for example. Zoomed in, that was already so. Zoomed out far enough for several columns to share a pixel, the columns on each side of such a stretch could be drawn as one, and their values ran across it as bands: the last column before it and the first one after, painted over hours where there was nothing. The stretch now stays empty at every zoom, on the GPU and on the canvas painter, and the pointer reads nothing there. Columns are also shared out by the pixels they really cover, so a thin wall beside a long empty stretch keeps its pixel.
+- **A drawing's quick toolbar fits a narrow chart.** The toolbar was one row however wide it grew, so on a narrow chart, such as a phone in portrait, a long toolbar ran past the chart's edge and its last buttons (settings, lock, delete and more) were cut off out of reach. It now stays inside the chart and wraps onto a second row when it has to, with those four buttons kept together. On a chart wide enough for one row nothing changes.
 
 ## [0.11.1]
 
