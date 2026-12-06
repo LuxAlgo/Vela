@@ -95,7 +95,10 @@ settings panel, laid out the same way for every tool:
 
 Sections fold to a one-line summary and reopen as you left them. Edits are live; **Cancel** (or
 Escape) puts the drawing back as it was when the panel opened, points and timeframes included.
-The panel leaves the chart usable: you can still drag the drawing's points while it is open.
+The panel leaves the chart usable: you can still drag the drawing's points while it is open. A resize does
+not close it either: when the chart changes size (the window is resized, a phone's on-screen
+keyboard opens, or your code calls `chart.resize()`), the panel, the popup and an inline text edit
+stay open, and the panel and popup move back inside the chart if they no longer fit.
 
 **Styles.** The bookmark button at the start of a selected drawing's toolbar, and the style
 menu in the panel's header, list the styles you saved for the tool, by name. **Save as style…**
