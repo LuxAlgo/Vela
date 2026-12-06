@@ -236,6 +236,8 @@ installed, or install them from the repository with \`npx skills add LuxAlgo/Vel
   settings, part CSS and the cascade layers.
 - [What to change, and where](docs/what-to-change.md): one table, a kind of change per row.
 - [Writing a component](docs/writing-a-component.md): the one-file shape and its rules.
+- [AI components](docs/ai-components.md): the \`ai-*\` components of a chat with a model, and
+  how streaming, untrusted text and logos are handled.
 - Plain CSS themes: \`dist/themes/dark.css\`, \`dist/themes/light.css\`.
 - Command line: \`npx @luxalgo/vela-ui add <component>\` prints its import, \`--source\` copies it
   as a component of the project's own, \`check\` validates the project (see README.md).

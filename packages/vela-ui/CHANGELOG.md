@@ -3,6 +3,36 @@
 All notable changes to `@luxalgo/vela-ui`, newest first. Vela's own changes, including how it
 uses the kit, are in [Vela's changelog](../../CHANGELOG.md).
 
+## [0.4.7]
+
+### Added
+
+- **An overnight market session color and icon.** `SESSION_OVERNIGHT`, a purple, joins the
+  session colors in `@luxalgo/vela-ui/palette`, and the `market-overnight` icon, a moon with a
+  star, joins the market status icons.
+
+### Changed
+
+- **Session colors that match the chart's session shading, and simpler market status icons.**
+  `SESSION_PRE` is now the warning amber (`WARNING`) and `SESSION_POST` the accent blue
+  (`ACCENT`), the colors Vela shades pre-market and post-market hours with, instead of a
+  nearby orange and a sky blue. `market-pre` and `market-post` are now a half sun with its
+  rays over the horizon and an arrow up or down, `market-closed` is a circle with a bar across it, and
+  `market-holiday` is a calendar crossed out.
+
+## [0.4.6]
+
+### Added
+
+- **Components for an AI chat.** Fourteen `ai-*` components draw a chat with a model: a
+  conversation that follows a response as it streams, user and assistant messages, markdown
+  that renders while it arrives, code blocks with a copy button, a prompt input with file
+  attachments and a send button that turns into a stop button, a model selector with a search
+  palette, folding reasoning, tool calls and sources, suggestions, message actions, a
+  shimmering line of text and a loader. They take the kit's themes and are built with
+  `create…` functions like every other component. A page that imports none of them carries
+  none of them. See [AI components](docs/ai-components.md).
+
 ## [0.4.5]
 
 ### Added

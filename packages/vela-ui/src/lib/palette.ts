@@ -39,10 +39,12 @@ export const MARKER = '#ff5d00';
 export const VALID = '#0ecb81';
 export const INVALID = '#f6465d';
 
-/** Market-session states beside the theme's up-colored "open": pre-market dawn amber,
- *  post-market dusk sky, and the shared closed/holiday gray (statusline badge). */
-export const SESSION_PRE = '#f97316';
-export const SESSION_POST = '#0ea5e9';
+/** Market-session colors beside the theme's up-colored "open", one per session: the status
+ *  badge wears them and the chart's session shading washes them — pre-market amber,
+ *  post-market and extended-hours blue, overnight purple — plus the closed/holiday gray. */
+export const SESSION_PRE = WARNING;
+export const SESSION_POST = ACCENT;
+export const SESSION_OVERNIGHT = '#9333ea';
 export const SESSION_OFF = '#9ca3af';
 
 /** Default color of a plain line/area series — a softer blue than {@link ACCENT}, which is

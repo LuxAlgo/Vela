@@ -26,6 +26,19 @@ describe('mergeConfig — validating reducer (item 15)', () => {
         expect(out.layout).toEqual(base.layout); // untouched section
     });
 
+    it('carries the overnight session color: a default, a valid patch applies, junk keeps the base', () => {
+        const base = baseConfig();
+        expect(base.sessions.overnightColor).toMatch(/^rgba?\(|^#/);
+        // The badge's session colors feed the shading defaults: pre/post washes stay as they were.
+        expect(base.sessions.premarketColor).toBe('rgba(255,152,0,0.08)');
+        expect(base.sessions.postmarketColor).toBe('rgba(41,98,255,0.08)');
+        expect(mergeConfig(base, { sessions: { overnightColor: '#6366f133' } }).sessions.overnightColor).toBe('#6366f133');
+        expect(mergeConfig(base, { sessions: { overnightColor: 7 } }).sessions.overnightColor).toBe(base.sessions.overnightColor);
+        const r = new NativeRenderer();
+        r.applyConfig({ sessions: { overnightColor: '#11223344' } });
+        expect(r.getConfig().sessions.overnightColor).toBe('#11223344');
+    });
+
     it('drops malformed fields (keeps the base value)', () => {
         const base = baseConfig();
         const out = mergeConfig(base, {

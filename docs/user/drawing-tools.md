@@ -97,10 +97,12 @@ Sections fold to a one-line summary and reopen as you left them. Edits are live;
 Escape) puts the drawing back as it was when the panel opened, points and timeframes included.
 The panel leaves the chart usable: you can still drag the drawing's points while it is open.
 
-**Styles.** The panel's header menu lists the tool's styles: ready-made looks (support,
-resistance and projection for line tools; demand and supply for areas) and the ones you saved
-with **Save as style…**. Hover a style to preview it on the drawing and click it to apply it.
-**Reset to default** returns the drawing to the tool's factory look.
+**Styles.** The bookmark button at the start of a selected drawing's toolbar, and the style
+menu in the panel's header, list the styles you saved for the tool, by name. **Save as style…**
+saves the drawing's current look under a name, and the × beside a style (or **Delete** on a
+focused one) deletes it. Hover a style
+to preview it on the drawing and click it to apply it. **Reset to default** returns the drawing to
+the tool's factory look. The button is hidden while several drawings are selected.
 
 **Text is typed on the chart.** Placing a text annotation opens a blinking caret at the click point
 next to an `Enter Text` placeholder, framed by a thin gray box that marks the text as being edited,
@@ -359,7 +361,7 @@ whether it falls in that pattern's ideal Fibonacci band.
 | Tool | Type key | What it does |
 |---|---|---|
 | Date & Price Range | `datepricerange` | A box reporting the time span + price/% change it covers. |
-| Long/Short Position | `position` | An entry/stop/target box: click the entry, then drag in the profit direction (up for a long, down for a short). Shows risk:reward, percentages, the amount lost at the stop, and position size from your risk % and account balance (size is editable and back-solves the risk %). The settings panel has a long/short switch (mirrors the levels across the entry), exact level values in price or points, and per-label display toggles; zone colors and label styling sit on the quick bar. |
+| Long/Short Position | `position` | An entry/stop/target box: click the entry, then drag in the profit direction (up for a long, down for a short). Shows risk:reward, percentages, the amount lost at the stop, and position size from your risk % and account balance (size is editable and back-solves the risk %). Once a candle inside the box reaches the entry, the box follows the trade: the stretch price has covered since the fill is shaded darker, a dashed line runs from the fill to the current price, and the header shows the open profit or loss; when the target or stop is hit, both stop at that candle and the header reads **Target hit** or **Stopped** (a candle reaching both counts as stopped). **Show trade progress** turns this off. The settings panel has a long/short switch (mirrors the levels across the entry), exact level values in price or points, and per-label display toggles; zone colors and label styling sit on the quick bar. |
 | Magnifier | `magnifier` | A press-drag-release rectangle whose interior shows the same market at a **lower timeframe**, rendered in the chart's own price style *and colors* (candles, bars, line, area, Heikin Ashi; line with markers and step line show as a line, columns as an area; custom chart types fall back to candles) at true time/price positions. The timeframe chip on the rectangle's bottom-left corner is a dropdown — click it to switch — and the same pick leads the quick bar, beside the up/down color overrides and the border style; **Auto** subdivides the chart's timeframe, and both pickers offer only timeframes below the chart's own. The finer bars load in the background and follow live data; when the chart is already at the finest timeframe, or the area needs more bars than the tool will fetch, a notice inside the rectangle says so. Needs a market with a ranged data source (offline `data` arrays have nothing to fetch). |
 | Anchored VWAP | `anchoredvwap` | Click a bar: the volume-weighted average price accumulates from it across every bar to its right, with ±σ bands and a fill between them. It follows the bars: the curve updates as the anchor is dragged or new bars arrive. |
 | Fixed Range Volume Profile | `fixedrangevp` | Two times bound a range, and the volume of its bars is bucketed into equal price rows: a histogram with its point of control, its value area high and low, and optional developing levels. An estimate from the chart's own bars, updated as an end is dragged or new bars arrive. |

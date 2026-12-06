@@ -104,6 +104,16 @@ export class RendererControl {
     }
 
     /**
+     * Wire the HOST-CONTRIBUTED settings surfaces (the shells route the plugin registry
+     * through this; see `registerIndicatorSettings`). Silent on a renderer without the
+     * seam — every indicator keeps the built-in dialog there, same graceful degradation
+     * as {@link setLegendActions}.
+     */
+    setIndicatorSettingsOpener(opener: ((indicatorId: string) => boolean) | null): void {
+        this.renderer.setIndicatorSettingsOpener?.(opener);
+    }
+
+    /**
      * Export the current chart as a PNG data URL, or null if the active renderer
      * doesn't support it (warns). DOM overlays (tables, legend) are not included.
      */

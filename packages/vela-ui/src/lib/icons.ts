@@ -114,30 +114,25 @@ registerIcon(
 registerIcon('search', S('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/>'));
 registerIcon('bell', S('<path d="M8 2a4 4 0 0 0-4 4v2.5L2.5 11v1h11v-1L12 8.5V6a4 4 0 0 0-4-4z"/><path d="M6.5 13.5a1.5 1.5 0 0 0 3 0"/>'));
 
-// ── market status (statusline badge): sun / sunrise / sunset / moon / holiday ──
+// ── market status (statusline badge): sun / sunrise / sunset / moon / closed / holiday ──
 // 24-grid bodies at the tier-B stroke — 1.8/24 carries the same apparent weight as the
 // 16-grid chrome icons, so the badge glyph sits evenly beside them.
 registerIcon(
     'market-open',
     svg24('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>'),
 );
-registerIcon(
-    'market-pre',
-    svg24('<path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>'),
-);
-registerIcon(
-    'market-post',
-    svg24('<path d="M12 10V2"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m16 14-4 4-4-4"/><path d="M16 6a4 4 0 0 0-8 0"/>'),
-);
+// Sunrise and sunset share the horizon, the half sun and its rays; the chevron alone tells
+// them apart at the badge's 12px.
+const HALF_SUN = '<path d="M2 21h20"/><path d="M8 17a4 4 0 0 1 8 0"/><path d="M2 17h2"/><path d="M20 17h2"/><path d="m5.64 10.64 1.41 1.41"/><path d="m18.36 10.64-1.41 1.41"/>';
+registerIcon('market-pre', svg24(`<path d="m9 9 3-3 3 3"/>${HALF_SUN}`));
+registerIcon('market-post', svg24(`<path d="m9 6 3 3 3-3"/>${HALF_SUN}`));
 registerIcon(
     'market-extended',
     svg24('<path d="M22 22H2"/><path d="M12 3a5 5 0 0 0 7.5 7.5A7.5 7.5 0 1 1 12 3Z"/>'),
 );
-registerIcon('market-closed', svg24('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'));
-registerIcon(
-    'market-holiday',
-    svg24('<path d="m10 20-1.25-2.5L6 16"/><path d="M10 4 8.75 6.5 6 8"/><path d="m14 20 1.25-2.5L18 16"/><path d="m14 4 1.25 2.5L18 8"/><path d="m17 10-5 5-5-5"/><path d="M4 12h16"/>'),
-);
+registerIcon('market-overnight', svg24('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/><path d="M19 3v4"/><path d="M21 5h-4"/>'));
+registerIcon('market-closed', svg24('<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'));
+registerIcon('market-holiday', svg24('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M8 3v4"/><path d="M16 3v4"/><path d="m10 13.5 4 4"/><path d="m14 13.5-4 4"/>'));
 
 // ── disclosure, row actions and menu verbs (side panels, nested menus) ──
 registerIcon('chevron-right', S('<path d="m6 3.5 4.5 4.5L6 12.5"/>'));
@@ -224,6 +219,7 @@ registerIcon(
     // Pen + two stacked panes — drawing onto every linked chart at once.
     svg24('<path d="M13.8 4.2a2.1 2.1 0 0 1 3 3L8.5 15.5l-3.5 1 1-3.5Z"/><rect x="12.5" y="13.5" width="6" height="4.8" rx="1"/><path d="M15.5 18.3v1a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-2.8a1 1 0 0 0-1-1h-1"/>'),
 );
+registerIcon('bookmark', svg24('<path d="M7.5 3.5h9A1.5 1.5 0 0 1 18 5v15.2l-6-4.1-6 4.1V5a1.5 1.5 0 0 1 1.5-1.5Z"/>'));
 registerIcon('brush', svg24('<path d="M9.5 12 17 4.5a2.12 2.12 0 0 1 3 3L12.5 15"/><path d="M7 14a3 3 0 0 0-3 3c0 1.3-1.2 1.5-1.5 2 .8.9 2 1.5 3.5 1.5a3.5 3.5 0 0 0 3.5-3.5 3 3 0 0 0-2.5-3Z"/>'));
 registerIcon(
     'bucket',

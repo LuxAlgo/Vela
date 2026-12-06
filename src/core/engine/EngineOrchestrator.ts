@@ -8,7 +8,7 @@ import type { IndicatorModel } from '../model/indicator';
 import type { ValuePatch, SeriesValueDelta } from '../model/patch';
 import { isLineLikeSeries } from '../model/series';
 import type { InputSchema, InputValue } from '../model/inputs';
-import { normalizeSession, type VelaTheme, type MarketConfig, type MarketSwitch, type MarketSnapshot, type AddIndicatorOptions, type PriceStyle, type MoveTarget, type PaneInfo } from '../options';
+import { normalizeSession, effectiveSession, type MarketSession, type VelaTheme, type MarketConfig, type MarketSwitch, type MarketSnapshot, type AddIndicatorOptions, type PriceStyle, type MoveTarget, type PaneInfo } from '../options';
 import type { PaneController } from '../PanesControl';
 import type { PaneAction } from '../ports/IChartRenderer';
 import type { CodeUpdateResult, IndicatorHandle } from '../IndicatorHandle';
@@ -384,6 +384,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         return engine;
     }
 
+    /**
+     * The session the chart's bars actually run on — what every consumer context carries:
+     * `all` on a symbol that declares no `session_all` is `extended` (the feed loaded that
+     * tape). Read from the feed's metadata, which the load that precedes any consumer warmed.
+     */
+    private servedSession(): MarketSession | undefined {
+        const session = this.config.market.session;
+        return session === 'all' ? effectiveSession(session, this.feed.symbolInfo?.(this.config.market)) : session;
+    }
+
     /** Market metadata for an execution (Vela owns the bars). */
     private market(): ExecutionMarket {
         return {
@@ -391,7 +401,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             timeframe: this.config.market.timeframe ?? '60',
             symbolInfo: this.feed.symbolInfo?.(this.config.market),
             chartStyle: this.priceStyle,
-            session: this.config.market.session,
+            session: this.servedSession(),
         };
     }
 
@@ -1727,7 +1737,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             symbol: this.config.market.symbol ?? 'TEST',
             timeframe: this.config.market.timeframe ?? '60',
             live: (this.config.live ?? false) && this.replayQueue === null,
-            session: this.config.market.session,
+            session: this.servedSession(),
             bars: () => this.bars,
             data: this.dataControl,
             pushData: (data) => {
@@ -2710,19 +2720,19 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 symbol: this.config.market.symbol ?? 'TEST',
                 timeframe: this.config.market.timeframe ?? '60',
                 live: this.config.live && this.replayQueue === null,
-                session: this.config.market.session,
+                session: this.servedSession(),
                 bars: () => this.bars,
                 getVisibleRange: () => alive ? this.getVisibleRange() : null,
                 data: this.dataControl,
                 fetchSeries: (symbol, timeframe, range) =>
-                    this.fetchSeries(symbol, timeframe, { ...(this.config.market.session ? { session: this.config.market.session } : {}), ...range }),
+                    this.fetchSeries(symbol, timeframe, { ...(this.servedSession() ? { session: this.servedSession() } : {}), ...range }),
                 subscribeSeries: (symbol, timeframe, onBar) => {
                     if (!alive || !this.config.live || this.replayQueue !== null) return () => {};
                     const parsed = parseExtendedTicker(symbol);
                     const cfg: MarketConfig = {
                         symbol: parsed.symbol,
                         timeframe,
-                        ...(this.config.market.session ? { session: this.config.market.session } : {}),
+                        ...(this.servedSession() ? { session: this.servedSession() } : {}),
                     };
                     const rawOff = this.feed.subscribe(cfg, (bar) => {
                         if (alive) onBar(bar);

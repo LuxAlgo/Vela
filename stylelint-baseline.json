@@ -23,9 +23,8 @@
     },
     "src/renderers/native/drawings/DrawingSettingsPanel.ts": {
         "declaration-no-important": 1,
-        "declaration-property-value-disallowed-list": 1,
-        "no-descending-specificity": 4,
-        "vela/token-values": 2
+        "no-descending-specificity": 2,
+        "vela/token-values": 1
     },
     "src/renderers/native/drawings/DrawingSettingsPopup.ts": {
         "declaration-no-important": 1
@@ -38,9 +37,6 @@
     },
     "src/renderers/shared/IndicatorInputsDialog.ts": {
         "declaration-no-important": 1
-    },
-    "src/widget/bottombar.ts": {
-        "selector-class-pattern": 2
     },
     "src/widget/data-window.ts": {
         "no-descending-specificity": 1

@@ -64,7 +64,7 @@ export interface NativeIndicatorContext {
     /** Whether the chart streams live data. False during a bar replay — entering and
      *  leaving replay RESTARTS the indicator, so this never changes within one context. */
     readonly live: boolean;
-    /** The chart's trading session (`'regular'` | `'extended'`); undefined = regular /
+    /** The chart's trading session (`'regular'` | `'extended'` | `'all'`); undefined = regular /
      *  no session model. A session switch reloads the market and RESTARTS the
      *  indicator, so this never changes within one context's lifetime. */
     readonly session?: string;

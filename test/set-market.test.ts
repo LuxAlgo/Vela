@@ -22,7 +22,7 @@ import type {
     ExecutionSession,
     ExecutionMarket,
 } from '../src/core/ports/ScriptingEngine';
-import type { MarketDataFeed, BarRange } from '../src/core/ports/MarketDataFeed';
+import type { MarketDataFeed, BarRange, SymbolInfo } from '../src/core/ports/MarketDataFeed';
 import type { MarketConfig } from '../src/core/options';
 import type { OHLCV } from '../src/core/model/ohlcv';
 import type { Pane } from '../src/core/model/scene';
@@ -500,6 +500,41 @@ describe('setMarket — in-place market switch', () => {
         await chart.ready();
         await flush();
         expect(engine.markets).toHaveLength(1);
+        expect(engine.markets[0]!.session).toBe('extended');
+    });
+
+    it("hands engines 'all' only when the symbol declares an all-hours tape, 'extended' otherwise", async () => {
+        class InfoFeed extends SwitchFeed {
+            symbolInfo(cfg: MarketConfig): SymbolInfo {
+                return { ticker: cfg.symbol ?? '', session: '0930-1600', session_extended: '0400-2000', ...(cfg.symbol === 'AAA' ? { session_all: '2100-2000' } : {}) };
+            }
+        }
+        const engine = new RecordingEngine();
+        const chart = make({ symbol: 'AAA', timeframe: '60', session: 'all', volume: false }, { renderer: new FakeRenderer(), engines: [engine], dataFeed: new InfoFeed() });
+        chart.addIndicator('rec');
+        await chart.ready();
+        await flush();
+        expect(engine.markets[0]!.session).toBe('all');
+        expect(chart.market.session).toBe('all');
+
+        // BBB declares none: the chart keeps the choice, every consumer runs the extended tape.
+        await chart.setMarket({ symbol: 'BBB' });
+        await flush();
+        expect(engine.markets[1]).toMatchObject({ symbol: 'BBB', session: 'extended' });
+        expect(chart.market.session).toBe('all');
+
+        // …and the choice is back in force on a symbol that declares the tape.
+        await chart.setMarket({ symbol: 'AAA' });
+        await flush();
+        expect(engine.markets[2]).toMatchObject({ symbol: 'AAA', session: 'all' });
+    });
+
+    it("a feed that states no symbol metadata never hands 'all' to an engine", async () => {
+        const engine = new RecordingEngine();
+        const chart = make({ symbol: 'AAA', timeframe: '60', session: 'all', volume: false }, { renderer: new FakeRenderer(), engines: [engine], dataFeed: new SwitchFeed() });
+        chart.addIndicator('rec');
+        await chart.ready();
+        await flush();
         expect(engine.markets[0]!.session).toBe('extended');
     });
 

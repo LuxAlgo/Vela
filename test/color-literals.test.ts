@@ -6,6 +6,7 @@ const SANCTIONED = [
     'packages/vela-ui/src/lib/theme.ts', // the built-in themes
     'packages/vela-ui/src/lib/tokens.ts', // the --vela-* token derivation
     'src/core/drawings/levelPalette.ts', // the fib/gann level convention
+    'src/heatmap/ramps.ts', // the heatmap color ramps
 ];
 
 /** Escape hatch for a color that is deliberately fixed and belongs nowhere else — the line

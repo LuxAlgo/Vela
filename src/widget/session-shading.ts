@@ -1,9 +1,10 @@
 // Session-zone expansion + tracker behind the session chart shading (pre/post-market on
-// day-split tapes, one extended-hours phase on overnight roll tapes). The bands are
+// day-split tapes, one extended-hours phase on overnight roll tapes, plus the overnight
+// phase of an all-hours tape). The bands are
 // computed LOCALLY from the symbol's declared session vocabulary (`syminfo.session`,
 // e.g. `0930-1600`, optional `session_extended`, e.g. `0400-2000` or overnight
-// `1700-1600`, both in the market's `timezone`) — the same timestamps the time axis
-// already understands — so shading is
+// `1700-1600`, optional `session_all`, e.g. `2100-2000`, all in the market's `timezone`)
+// — the same timestamps the time axis already understands — so shading is
 // synchronous: it paints the moment symbol info is known and follows any pan/zoom depth
 // with zero network round trips. Holiday precision is deliberately NOT this feature's
 // job: a non-trading day has no bars, so its (unshaded) hours collapse out of the bar
@@ -21,11 +22,13 @@ import { timeframeMs } from './timeframe';
 /** The `sessionZones` feature payload: `[start, end)` epoch-ms bands per phase.
  *  Day-split tapes populate `pre`/`post`; overnight roll tapes (the extended window
  *  wraps midnight) have no same-day split and populate the single `extended` phase
- *  instead. */
+ *  instead. `overnight` — the hours an all-hours tape trades outside the extended one —
+ *  is present only in the all-hours view of a symbol that declares that tape. */
 export interface SessionZonesUpdate {
     pre: CalendarWindow[];
     post: CalendarWindow[];
     extended: CalendarWindow[];
+    overnight?: CalendarWindow[];
 }
 
 /** One `[start, end)` window as minutes into the market's civil day. */
@@ -43,6 +46,10 @@ export interface SessionSpec {
     /** Roll markets (`1700-1600`): one continuous extended phase, no same-day pre/post
      *  split exists. */
     overnight: boolean;
+    /** The all-hours tape (`session_all`), when declared on a day-split market beside a
+     *  same-day extended window it contains; `end <= start` when it wraps midnight (the
+     *  trading day starts the evening before). Absent otherwise — roll tapes included. */
+    all?: DayWindow;
     timezone: string;
 }
 
@@ -51,7 +58,8 @@ const MINUTE_MS = 60_000;
 
 /** Parse an `HHMM-HHMM` vocabulary into civil-day minutes. Overnight windows
  *  (`start >= end` — a tape that wraps midnight) only make sense for the extended
- *  spelling on roll markets; callers opt in via `allowOvernight`. */
+ *  spelling on roll markets and for the all-hours spelling; callers opt in via
+ *  `allowOvernight`. */
 function parseWindow(text: unknown, allowOvernight = false): DayWindow | null {
     if (typeof text !== 'string') return null;
     const m = /^(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(text);
@@ -71,7 +79,9 @@ function parseWindow(text: unknown, allowOvernight = false): DayWindow | null {
  * markets, the trading day runs evening-to-evening) marks the spec `overnight`:
  * one continuous extended phase instead of a pre/post split. Without an extended
  * vocabulary the full civil day bounds the bands; hours no bar ever occupies collapse
- * out of the bar axis.
+ * out of the bar axis. `session_all` (the tape with every session — `2100-2000`) is kept
+ * only beside a declared same-day `session_extended` it contains: its hours outside that
+ * window are the overnight phase of the all-hours view.
  */
 export function parseSessionSpec(si: SymbolInfo | undefined): SessionSpec | null {
     const session = si?.['session'];
@@ -88,8 +98,13 @@ export function parseSessionSpec(si: SymbolInfo | undefined): SessionSpec | null
         if (ext.start >= regular.end && ext.end >= regular.end) return { regular, extended: ext, overnight: true, timezone };
         return { regular, extended: { start: 0, end: 1440 }, overnight: false, timezone };
     }
-    const extended = ext && ext.start <= regular.start && ext.end >= regular.end ? ext : { start: 0, end: 1440 };
-    return { regular, extended, overnight: false, timezone };
+    const declared = ext !== null && ext.start <= regular.start && ext.end >= regular.end;
+    const extended = declared ? ext : { start: 0, end: 1440 };
+    const all = declared ? parseWindow(si?.['session_all'], true) : null;
+    // A wrapped span holds the extended window in its same-day tail; a same-day one must
+    // bracket it. Anything else declares nothing beyond the extended tape.
+    const contains = all !== null && all.end >= extended.end && (all.start >= all.end || all.start <= extended.start);
+    return { regular, extended, overnight: false, ...(all && contains ? { all } : {}), timezone };
 }
 
 const dtfCache = new Map<string, Intl.DateTimeFormat | null>();
@@ -161,17 +176,23 @@ function mergeAbutting(bands: CalendarWindow[]): CalendarWindow[] {
  * timezone. Day-split tapes emit pre/post per weekday; overnight roll tapes emit the
  * single `extended` phase — Sun–Thu evening heads (Friday has none), each trading day's
  * continuation up to the regular open, and the post-close tail — merged across midnight
- * into seamless bands. Per civil day, one offset sample at NOON anchors the minute
+ * into seamless bands. With `allHours` on a spec that carries an all-hours tape, the
+ * hours of that tape outside the extended window join as `overnight`: Sun–Thu evening
+ * heads when the tape wraps, each trading day's stretch up to the extended open, and any
+ * tail past the extended close. Per civil day, one offset sample at NOON anchors the minute
  * marks: DST transitions land in the small hours, so the noon offset is the day's
  * prevailing one for every session edge. Iterating in 24 h steps and de-duplicating by
  * civil date absorbs the 23/25 h transition days.
  */
-export function expandSessionZones(spec: SessionSpec, from: number, to: number): SessionZonesUpdate {
+export function expandSessionZones(spec: SessionSpec, from: number, to: number, allHours = false): SessionZonesUpdate {
     const pre: CalendarWindow[] = [];
     const post: CalendarWindow[] = [];
     const extended: CalendarWindow[] = [];
+    const all = allHours ? spec.all : undefined;
+    const wraps = all !== undefined && all.start >= all.end;
+    const overnight: CalendarWindow[] = [];
     const dtf = civilFormatter(spec.timezone);
-    if (!dtf || !Number.isFinite(from) || !Number.isFinite(to)) return { pre, post, extended };
+    if (!dtf || !Number.isFinite(from) || !Number.isFinite(to)) return { pre, post, extended, ...(all ? { overnight } : {}) };
     const seen = new Set<number>();
     for (let cursor = from - DAY_MS; cursor < to + DAY_MS; cursor += DAY_MS) {
         const civil = civilParts(dtf, cursor);
@@ -179,7 +200,7 @@ export function expandSessionZones(spec: SessionSpec, from: number, to: number):
         if (!Number.isFinite(key) || seen.has(key)) continue;
         seen.add(key);
         const sunday = civil.weekday === 'Sun';
-        if (civil.weekday === 'Sat' || (sunday && !spec.overnight)) continue;
+        if (civil.weekday === 'Sat' || (sunday && !spec.overnight && !wraps)) continue;
         // Civil midnight spelled as UTC; the noon offset turns civil minutes into epochs.
         const naive = Date.UTC(civil.year, civil.month - 1, civil.day);
         const noonGuess = naive + 720 * MINUTE_MS;
@@ -194,10 +215,20 @@ export function expandSessionZones(spec: SessionSpec, from: number, to: number):
             if (civil.weekday !== 'Fri') extended.push([at(spec.extended.start), at(1440)]);
             continue;
         }
+        if (all) {
+            // The evening head belongs to the NEXT trading date: Sunday has one, Friday none.
+            if (wraps && civil.weekday !== 'Fri') overnight.push([at(all.start), at(1440)]);
+            if (!sunday) {
+                const head = wraps ? 0 : all.start;
+                if (head < spec.extended.start) overnight.push([at(head), at(spec.extended.start)]);
+                if (spec.extended.end < all.end) overnight.push([at(spec.extended.end), at(all.end)]);
+            }
+        }
+        if (sunday) continue;
         if (spec.extended.start < spec.regular.start) pre.push([at(spec.extended.start), at(spec.regular.start)]);
         if (spec.regular.end < spec.extended.end) post.push([at(spec.regular.end), at(spec.extended.end)]);
     }
-    return { pre, post, extended: mergeAbutting(extended) };
+    return { pre, post, extended: mergeAbutting(extended), ...(all ? { overnight: mergeAbutting(overnight) } : {}) };
 }
 
 /** Recompute coverage reaches this far beyond the visible span on each side, so
@@ -212,7 +243,9 @@ const COVER_PAD_MIN_MS = 2 * DAY_MS;
  *  - empty bands — sessions exist but there are no pre/post bar slots to shade: the
  *    REGULAR tape is shown, or the timeframe is daily+ (each bar aggregates whole
  *    sessions, so a band would just tint full-day candles);
- *  - the expanded bands — the extended tape is shown. The renderer clips them to the
+ *  - the expanded bands — the extended tape is shown, or the all-hours one: on a symbol
+ *    that declares that tape it adds the overnight phase, on any other it is the
+ *    extended tape and shades as such. The renderer clips them to the
  *    loaded bar slots, so nothing paints before history or ahead of the current bar.
  */
 export class SessionShadingTracker {
@@ -272,7 +305,7 @@ export class SessionShadingTracker {
             if (force) this.onZones(null);
             return;
         }
-        if (this.session !== 'extended' || !this.intraday) {
+        if (this.session === 'regular' || !this.intraday) {
             // No extended-hours bars on screen: the regular tape collapses those hours
             // out of the bar axis, and a daily+ bar aggregates its whole day — either way
             // a band would land on the wrong pixels. Keep the structure known, shade nothing.
@@ -286,6 +319,6 @@ export class SessionShadingTracker {
         const pad = Math.max(to - from, COVER_PAD_MIN_MS);
         const covered = { from: from - pad, to: to + pad };
         this.covered = covered;
-        this.onZones(expandSessionZones(this.spec, covered.from, covered.to));
+        this.onZones(expandSessionZones(this.spec, covered.from, covered.to, this.session === 'all'));
     }
 }
