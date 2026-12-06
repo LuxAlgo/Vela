@@ -109,6 +109,10 @@ export {
     type RendererLayerArgs,
     type BasePaintingModulation,
 } from './renderers/native/layers';
+// HEATMAPS: a time × price grid of values painted as colored cells. `defineHeatmap`
+// registers a heatmap type from one description (its data source, its color scale, its
+// look); the type is then added to a chart like any native indicator.
+export * from './heatmap';
 export {
     registerWidgetAction,
     unregisterWidgetAction,
@@ -122,6 +126,9 @@ export {
     registerLegendAction,
     unregisterLegendAction,
     legendActions,
+    registerIndicatorSettings,
+    unregisterIndicatorSettings,
+    indicatorSettings,
     registerLegendCallout,
     unregisterLegendCallout,
     legendCallouts,
@@ -144,6 +151,7 @@ export {
     type ExternalIndicatorEntry,
     type EngineFactory,
     type LegendActionDescriptor,
+    type IndicatorSettingsDescriptor,
     type LegendCalloutDescriptor,
     type LegendCalloutSpec,
     type LegendCalloutContent,

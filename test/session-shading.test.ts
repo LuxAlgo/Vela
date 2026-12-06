@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { expandSessionZones, parseSessionSpec, SessionShadingTracker, type SessionZonesUpdate } from '../src/widget/session-shading';
 import { bandEdgeSlot, clipHighlightRect } from '../src/renderers/native/backdrop/BackdropRenderer';
 import { barTimeToLogical } from '../src/renderers/native/core/bar-time';
+import { SceneGraph } from '../src/renderers/native/core/SceneGraph';
+import { OVERNIGHT_SHADE, mergeConfig } from '../src/renderers/native/core/chartConfig';
+import { NativeRenderer } from '../src/renderers/native/NativeRenderer';
 import type { DataControl } from '../src/core/DataControl';
 import type { SymbolInfo } from '../src/core/ports/MarketDataFeed';
 
@@ -205,6 +208,167 @@ describe('SessionShadingTracker', () => {
         expect(zones.pre).toEqual([]);
         expect(zones.post).toEqual([]);
         tracker.stop();
+    });
+});
+
+/** A day-split market that also declares an all-hours tape: the trading day runs from
+ *  21:00 the evening before to 20:00, with one closed hour (20:00–21:00) between days. */
+const ALL_HOURS = { ...US_EQUITIES, session_all: '2100-2000' };
+
+describe('parseSessionSpec — the all-hours tape', () => {
+    it('keeps a wrapping session_all beside the same-day extended window it contains', () => {
+        expect(parseSessionSpec(ALL_HOURS)).toEqual({
+            regular: { start: 9 * 60 + 30, end: 16 * 60 },
+            extended: { start: 4 * 60, end: 20 * 60 },
+            overnight: false, // NOT a roll tape: the extended window stays a same-day split
+            all: { start: 21 * 60, end: 20 * 60 },
+            timezone: 'America/New_York',
+        });
+    });
+
+    it('keeps a same-day session_all that brackets the extended window', () => {
+        expect(parseSessionSpec({ ...US_EQUITIES, session_all: '0200-2200' })?.all).toEqual({ start: 120, end: 22 * 60 });
+    });
+
+    it('ignores a session_all that does not contain the extended window, or has none to contain', () => {
+        expect(parseSessionSpec({ ...US_EQUITIES, session_all: '2100-1800' })?.all).toBeUndefined(); // tail ends before 20:00
+        expect(parseSessionSpec({ ...US_EQUITIES, session_all: '0500-2000' })?.all).toBeUndefined(); // opens after 04:00
+        expect(parseSessionSpec({ ...US_EQUITIES, session_all: 'always' })?.all).toBeUndefined();
+        expect(parseSessionSpec({ ticker: 'AAPL', session: '0930-1600', session_all: '2100-2000', timezone: 'America/New_York' })?.all).toBeUndefined();
+    });
+
+    it('leaves an overnight roll tape exactly as it is', () => {
+        expect(parseSessionSpec({ ...OVERNIGHT_MARKET, session_all: '1615-1600' })).toEqual(parseSessionSpec(OVERNIGHT_MARKET));
+    });
+});
+
+describe('expandSessionZones — the all-hours view', () => {
+    const spec = parseSessionSpec(ALL_HOURS)!;
+    // The week of Mon 2026-12-07, EST (UTC-5): 21:00 ET = 02:00 UTC the next day.
+    const from = Date.UTC(2026, 11, 6);
+    const to = Date.UTC(2026, 11, 15);
+    const overlaps = (bands: ReadonlyArray<readonly [number, number]>, a: number, b: number): boolean => bands.some(([s, e]) => s < b && e > a);
+
+    it('shades three phases: overnight (21:00–04:00), pre (04:00–09:30), post (16:00–20:00)', () => {
+        const zones = expandSessionZones(spec, from, to, true);
+        // Sunday 21:00 ET runs unbroken across midnight into Monday's 04:00 ET extended open.
+        expect(zones.overnight).toContainEqual([Date.UTC(2026, 11, 7, 2), Date.UTC(2026, 11, 7, 9)]);
+        expect(zones.pre).toContainEqual([Date.UTC(2026, 11, 7, 9), Date.UTC(2026, 11, 7, 14, 30)]);
+        expect(zones.post).toContainEqual([Date.UTC(2026, 11, 7, 21), Date.UTC(2026, 11, 8, 1)]);
+        // Monday's own evening belongs to Tuesday's trading day.
+        expect(zones.overnight).toContainEqual([Date.UTC(2026, 11, 8, 2), Date.UTC(2026, 11, 8, 9)]);
+        expect(zones.extended).toEqual([]);
+    });
+
+    it('leaves the closed hour (20:00–21:00) unshaded', () => {
+        const zones = expandSessionZones(spec, from, to, true);
+        const closedFrom = Date.UTC(2026, 11, 8, 1); // Mon 20:00 ET
+        const closedTo = Date.UTC(2026, 11, 8, 2); // Mon 21:00 ET
+        for (const bands of [zones.pre, zones.post, zones.extended, zones.overnight!]) expect(overlaps(bands, closedFrom, closedTo)).toBe(false);
+    });
+
+    it('ends the week at Friday 20:00 and resumes on Sunday 21:00', () => {
+        const zones = expandSessionZones(spec, from, to, true);
+        // Thursday's evening still opens Friday's trading day…
+        expect(zones.overnight).toContainEqual([Date.UTC(2026, 11, 11, 2), Date.UTC(2026, 11, 11, 9)]);
+        // …but nothing lands between Fri 20:00 ET (Sat 01:00 UTC) and Sun 21:00 ET (Mon 02:00 UTC).
+        const gapFrom = Date.UTC(2026, 11, 12, 1);
+        const gapTo = Date.UTC(2026, 11, 14, 2);
+        for (const bands of [zones.pre, zones.post, zones.overnight!]) expect(overlaps(bands, gapFrom, gapTo)).toBe(false);
+        expect(zones.overnight).toContainEqual([gapTo, Date.UTC(2026, 11, 14, 9)]);
+    });
+
+    it('tracks the DST offset change across both transitions', () => {
+        // Spring forward, Sun 2026-03-08: Friday is EST (UTC-5), Sunday evening is EDT (UTC-4).
+        const spring = expandSessionZones(spec, Date.UTC(2026, 2, 5), Date.UTC(2026, 2, 10), true);
+        expect(spring.overnight).toContainEqual([Date.UTC(2026, 2, 6, 2), Date.UTC(2026, 2, 6, 9)]);
+        expect(spring.overnight).toContainEqual([Date.UTC(2026, 2, 9, 1), Date.UTC(2026, 2, 9, 8)]);
+        // Fall back, Sun 2026-11-01: Friday is EDT, Sunday evening is EST.
+        const fall = expandSessionZones(spec, Date.UTC(2026, 9, 29), Date.UTC(2026, 10, 3), true);
+        expect(fall.overnight).toContainEqual([Date.UTC(2026, 9, 30, 1), Date.UTC(2026, 9, 30, 8)]);
+        expect(fall.overnight).toContainEqual([Date.UTC(2026, 10, 2, 2), Date.UTC(2026, 10, 2, 9)]);
+    });
+
+    it('a same-day all-hours tape shades its stretches on both sides of the extended window', () => {
+        const sameDay = parseSessionSpec({ ...US_EQUITIES, session_all: '0200-2200' })!;
+        const zones = expandSessionZones(sameDay, from, to, true);
+        expect(zones.overnight).toContainEqual([Date.UTC(2026, 11, 7, 7), Date.UTC(2026, 11, 7, 9)]); // 02:00–04:00 ET
+        expect(zones.overnight).toContainEqual([Date.UTC(2026, 11, 8, 1), Date.UTC(2026, 11, 8, 3)]); // 20:00–22:00 ET
+        // No evening head: nothing on Sunday.
+        expect(overlaps(zones.overnight!, Date.UTC(2026, 11, 6, 5), Date.UTC(2026, 11, 7, 5))).toBe(false);
+    });
+
+    it('the extended view of the same symbol is exactly the view of one that declares no all-hours tape', () => {
+        const plain = parseSessionSpec(US_EQUITIES)!;
+        const zones = expandSessionZones(spec, from, to);
+        expect(zones).toStrictEqual(expandSessionZones(plain, from, to));
+        expect('overnight' in zones).toBe(false);
+    });
+
+    it('asking for all hours on a symbol that declares no such tape changes nothing', () => {
+        for (const si of [US_EQUITIES, OVERNIGHT_MARKET, { ...OVERNIGHT_MARKET, session_all: '1615-1600' }]) {
+            const plain = parseSessionSpec(si)!;
+            const zones = expandSessionZones(plain, from, to, true);
+            expect(zones).toStrictEqual(expandSessionZones(plain, from, to));
+            expect('overnight' in zones).toBe(false);
+        }
+    });
+});
+
+describe('SessionShadingTracker — the all-hours view', () => {
+    const monday = Date.UTC(2026, 11, 7);
+    const track = async (si: SymbolInfo, session: 'regular' | 'extended' | 'all', timeframe = '15'): Promise<SessionZonesUpdate | null> => {
+        const data = { symbolInfo: () => Promise.resolve<SymbolInfo>(si) } as unknown as DataControl;
+        const updates: Array<SessionZonesUpdate | null> = [];
+        const tracker = new SessionShadingTracker((zones) => updates.push(zones));
+        tracker.track(data, si.ticker, { session, timeframe, range: { from: monday, to: monday + DAY } });
+        await new Promise((r) => setTimeout(r, 0));
+        tracker.stop();
+        return updates[updates.length - 1]!;
+    };
+
+    it('reports the overnight phase beside pre and post', async () => {
+        const zones = (await track(ALL_HOURS, 'all'))!;
+        expect(zones.overnight).toContainEqual([Date.UTC(2026, 11, 7, 2), Date.UTC(2026, 11, 7, 9)]);
+        expect(zones.pre.length).toBeGreaterThan(0);
+        expect(zones.post.length).toBeGreaterThan(0);
+    });
+
+    it('the regular and extended views of that symbol stay as they were', async () => {
+        expect(await track(ALL_HOURS, 'regular')).toStrictEqual({ pre: [], post: [], extended: [] });
+        expect(await track(ALL_HOURS, 'extended')).toStrictEqual(await track(US_EQUITIES, 'extended'));
+    });
+
+    it('all hours on a symbol without that tape shades as its extended view does', async () => {
+        expect(await track(US_EQUITIES, 'all')).toStrictEqual(await track(US_EQUITIES, 'extended'));
+        expect(await track(OVERNIGHT_MARKET, 'all')).toStrictEqual(await track(OVERNIGHT_MARKET, 'extended'));
+    });
+
+    it('shades nothing on daily bars in the all-hours view either', async () => {
+        expect(await track(ALL_HOURS, 'all', 'D')).toStrictEqual({ pre: [], post: [], extended: [] });
+    });
+});
+
+describe('the overnight phase reaches the painted bands', () => {
+    it('wears the overnight color, and a payload without the phase paints as before', () => {
+        const scene = new SceneGraph();
+        scene.sessionZones = { pre: [[10, 20]], post: [[30, 40]], extended: [] };
+        const before = scene.sessionHighlightBands();
+        expect(before).toHaveLength(2);
+        scene.sessionZones = { pre: [[10, 20]], post: [[30, 40]], extended: [], overnight: [[0, 10]] };
+        const bands = scene.sessionHighlightBands();
+        expect(bands.slice(0, 2)).toEqual(before);
+        expect(bands[2]).toEqual({ from: 0, to: 10, color: scene.style.sessions.overnightColor });
+        expect(scene.style.sessions.overnightColor).not.toBe(scene.style.sessions.premarketColor);
+        expect(scene.style.sessions.overnightColor).not.toBe(scene.style.sessions.postmarketColor);
+    });
+
+    it('the overnight color is a validated, persisted part of the session colors', () => {
+        const base = new NativeRenderer().getConfig();
+        expect(base.sessions.overnightColor).toBe(OVERNIGHT_SHADE);
+        expect(mergeConfig(base, { sessions: { overnightColor: '#11223344' } }).sessions.overnightColor).toBe('#11223344');
+        expect(mergeConfig(base, { sessions: { overnightColor: 42 } }).sessions.overnightColor).toBe(base.sessions.overnightColor);
+        expect(mergeConfig(base, { sessions: { premarketColor: '#ff000022' } }).sessions.overnightColor).toBe(base.sessions.overnightColor);
     });
 });
 

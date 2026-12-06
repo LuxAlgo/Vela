@@ -1,6 +1,6 @@
 import type { MarketDataFeed, BarRange, SymbolInfo } from '../core/ports/MarketDataFeed';
 import type { DataProvider, ProviderInfo, ProviderCapabilities, SymbolDescriptor } from '../core/ports/DataProvider';
-import type { MarketConfig } from '../core/options';
+import { effectiveSession, type MarketConfig } from '../core/options';
 import type { OHLCV } from '../core/model/ohlcv';
 
 import type { Unsubscribe } from '../core/util/types';
@@ -191,7 +191,7 @@ export class MultiProviderFeed implements MarketDataFeed {
         // Warm symbol metadata for the engine. Fire-and-forget: one small request that
         // typically lands before the (heavier, paginated) bar load finishes.
         this.prefetchSymbolInfo(resolved);
-        return this.cache.load(canonical(cfg, resolved));
+        return this.cache.load(canonical(cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg, resolved));
     }
 
     /** Progressive twin of {@link load} — same resolution, the cache streams the batches. */
@@ -200,7 +200,21 @@ export class MultiProviderFeed implements MarketDataFeed {
         const resolved = await this.registry.whenResolvable(rawSymbol(cfg), { default: this.primaryProvider });
         this.primaryProvider = resolved.provider;
         this.prefetchSymbolInfo(resolved);
-        return this.cache.loadProgressive(canonical(cfg, resolved), onBatch, opts);
+        return this.cache.loadProgressive(canonical(cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg, resolved), onBatch, opts);
+    }
+
+    /**
+     * The config with the session its symbol actually serves (see `effectiveSession`): an
+     * `all` request on a symbol that declares no `session_all` runs — and caches — as
+     * `extended`. Only an `all` request waits on the symbol's metadata, and only when none
+     * is known yet; unknown or failed metadata counts as undeclared.
+     */
+    private async onServedSession(cfg: MarketConfig, resolved: Resolved): Promise<MarketConfig> {
+        if (cfg.session !== 'all') return cfg;
+        const known = this.symInfoCache.get(symKey(resolved))?.info;
+        const info = known ?? (await this.fetchSymbolInfo(resolved).catch(() => undefined));
+        const session = effectiveSession(cfg.session, info);
+        return session === cfg.session ? cfg : { ...cfg, session };
     }
 
     /**
@@ -226,7 +240,7 @@ export class MultiProviderFeed implements MarketDataFeed {
         // provider as the bare default. Unresolvable ⇒ empty (the engine degrades).
         const resolved = this.registry.resolve(rawSymbol(cfg), { default: this.primaryProvider });
         if (!resolved) return [];
-        return this.cache.loadRange(canonical(cfg, resolved), range);
+        return this.cache.loadRange(canonical(cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg, resolved), range);
     }
 
     /** Offline `data` has no source of ticks: the caller's bars are shown exactly as given,
@@ -235,7 +249,9 @@ export class MultiProviderFeed implements MarketDataFeed {
         if (cfg.data && cfg.data.length > 0) return () => {};
         const resolved = this.registry.resolve(rawSymbol(cfg), { default: this.primaryProvider });
         if (!resolved) return () => {};
-        return this.cache.subscribe(canonical(cfg, resolved), onBar);
+        // Synchronous by contract: the metadata the preceding load resolved decides, as there.
+        const session = effectiveSession(cfg.session, this.symInfoCache.get(symKey(resolved))?.info);
+        return this.cache.subscribe(canonical(session === cfg.session ? cfg : { ...cfg, session }, resolved), onBar);
     }
 }
 

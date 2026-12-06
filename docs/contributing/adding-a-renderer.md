@@ -109,6 +109,7 @@ The descriptor covers these fields. Some are tri-state (for example `native` / `
 | Contributed drawing actions (`setDrawingActions?`) | no | optional — inside the **Drawings** tier family: the shells wire `registerDrawingAction` through it, and the renderer shows the actions on its selected-drawing toolbar, in that toolbar's overflow menu and in its settings dialog, as each action's `toolbar`, `menu` and `settings` flags say; without it those buttons simply never show |
 | Legend overview override (`setLegendOverviewAction?`) | no | optional — inside the **Inputs UI** tier: a multi-chart shell replaces the legend's fold toggle with its own indicator-overview entry point; without it the inline fold stays |
 | Per-indicator settings opener (`openIndicatorSettings?`) | no | optional — inside the **Inputs UI** tier: host chrome (the object tree's action menu) opens one indicator's settings dialog programmatically; without it that menu entry never shows |
+| Contributed settings surfaces (`setIndicatorSettingsOpener?`) | no | optional — inside the **Inputs UI** tier: the shells wire `registerIndicatorSettings` through it, and the renderer asks the opener wherever it would open an indicator's settings dialog (`true`: the host showed its own surface); without it every indicator keeps the renderer's dialog |
 
 The optional-tier rows line up one-to-one with the optional tiers in the [conformance ladder](#a-conformance-ladder): a flag stays off until its tier lands.
 

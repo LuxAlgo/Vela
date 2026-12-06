@@ -57,6 +57,20 @@ describe('stackLayers', () => {
         expect(below).toEqual(['reveal', 'owned-back']);
     });
 
+    it('an unowned top layer sits over every layer, however high an owner was raised', () => {
+        const { below, above } = stackLayers(
+            [
+                { id: 'readout', placement: 'top', ownerZ: null }, // registered first
+                { id: 'owned-front', placement: 'above-data', ownerZ: 40 },
+                { id: 'style-channel', placement: 'above-data', ownerZ: null },
+                { id: 'owned-back', placement: 'below-data', ownerZ: -3 },
+            ],
+            0,
+        );
+        expect(below).toEqual(['owned-back']);
+        expect(above).toEqual(['style-channel', 'owned-front', 'readout']);
+    });
+
     it('ties keep registration order (stable sort)', () => {
         const { above } = stackLayers(
             [

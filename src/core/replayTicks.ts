@@ -3,7 +3,7 @@
 import type { OHLCV } from './model/ohlcv';
 import type { ReplayTick, ReplayTickSource } from './ReplayControl';
 import type { DataControl } from './DataControl';
-import type { MarketSnapshot } from './options';
+import { effectiveSession, type MarketSnapshot } from './options';
 
 /**
  * Ticks from the chart's own data provider at a finer `timeframe` (`'1'`, `'5'`, …): for
@@ -13,10 +13,16 @@ import type { MarketSnapshot } from './options';
  */
 export function lowerTimeframeTicks(chart: { readonly market: MarketSnapshot; readonly data: DataControl }, timeframe: string): ReplayTickSource {
     return async (bar, { end, signal }) => {
-        const { symbol, session } = chart.market;
+        const { symbol, session: shown } = chart.market;
         const resolved = symbol ? chart.data.resolve(symbol) : null;
         const provider = resolved ? chart.data.providerInstance(resolved.provider) : undefined;
         if (!resolved || !provider) return [];
+        // The provider is asked directly: `all` only reaches a symbol that declares it.
+        let session = shown;
+        if (shown === 'all' && symbol) {
+            session = effectiveSession(shown, await chart.data.symbolInfo(symbol).catch(() => undefined));
+            if (signal.aborted) return [];
+        }
         const bars = await provider.getBars(resolved.ticker, timeframe, { from: bar.time, to: end - 1, ...(session ? { session } : {}) });
         if (signal.aborted) return [];
         return barsToTicks(bars.filter((b) => b.time >= bar.time && b.time < end));

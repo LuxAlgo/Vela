@@ -4,6 +4,62 @@
 /** Every kit component's parts and settings, by name: what `checkTheme` checks a theme's
  *  `components` against. */
 export const KIT_COMPONENTS: Readonly<Record<string, { readonly parts: readonly string[]; readonly settings: readonly string[] }>> = {
+    'ai-actions': {
+        parts: ['root'],
+        settings: ['gap'],
+    },
+    'ai-attachments': {
+        parts: ['root', 'item', 'preview', 'image', 'info', 'name', 'meta', 'card-image'],
+        settings: ['radius', 'tile-size', 'gap'],
+    },
+    'ai-code-block': {
+        parts: ['root', 'header', 'language', 'body', 'code'],
+        settings: ['radius', 'font-mono', 'font-size', 'max-height'],
+    },
+    'ai-conversation': {
+        parts: ['root', 'viewport', 'content', 'empty'],
+        settings: ['max-width', 'gap', 'padding', 'scroll-shadow'],
+    },
+    'ai-loader': {
+        parts: ['root', 'dot'],
+        settings: ['size', 'gap', 'color'],
+    },
+    'ai-message': {
+        parts: ['root', 'attachments', 'content', 'actions'],
+        settings: ['gap', 'bubble-radius', 'bubble-background', 'bubble-max-width'],
+    },
+    'ai-model-selector': {
+        parts: ['root', 'logo', 'content', 'search', 'input', 'list', 'group', 'heading', 'item', 'name', 'hint', 'providers', 'check', 'empty'],
+        settings: ['width', 'list-height', 'item-radius', 'logo-size'],
+    },
+    'ai-prompt-input': {
+        parts: ['root', 'attachments', 'textarea', 'footer', 'tools', 'input'],
+        settings: ['radius', 'focus-ring', 'background', 'min-height', 'max-height', 'submit-radius'],
+    },
+    'ai-reasoning': {
+        parts: ['root', 'trigger', 'icon', 'label', 'chevron', 'content', 'body'],
+        settings: ['radius'],
+    },
+    'ai-response': {
+        parts: ['root', 'heading', 'paragraph', 'list', 'item', 'check', 'quote', 'rule', 'table-wrap', 'table', 'cell', 'link', 'code', 'image'],
+        settings: ['gap', 'font-size', 'line-height', 'code-radius', 'table-radius', 'font-mono'],
+    },
+    'ai-shimmer': {
+        parts: ['root'],
+        settings: ['color', 'highlight'],
+    },
+    'ai-sources': {
+        parts: ['root', 'trigger', 'icon', 'label', 'chevron', 'content', 'list', 'item', 'title', 'host'],
+        settings: ['radius'],
+    },
+    'ai-suggestions': {
+        parts: ['root'],
+        settings: ['gap', 'radius'],
+    },
+    'ai-tool': {
+        parts: ['root', 'trigger', 'icon', 'name', 'status', 'chevron', 'content', 'body', 'section', 'label', 'error'],
+        settings: ['radius', 'status-radius'],
+    },
     badge: {
         parts: ['root'],
         settings: ['radius'],

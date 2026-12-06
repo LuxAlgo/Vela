@@ -113,7 +113,8 @@ export const exampleProvider: DataProvider = {
    page a close-stamped API from beyond now or you drop it. A source that confirms a candle's
    final values after the next one opened can emit that candle again: it replaces the candle.
 4. **Answer the window asked for.** `range` is `{ from?, to?, limit?, session? }` in open
-   times; `to` absent means now. The cache asks again with a `from` that overlaps bars it holds:
+   times; `to` absent means now. `session` is `'regular'`, `'extended'` or `'all'` on a market
+   with trading sessions (`'all'` only for a symbol that declares `session_all`). The cache asks again with a `from` that overlaps bars it holds:
    return the window as is. You write no cache of your own.
 5. **Deep history comes in chunks.** The chart pages backward with `getBars({ to, limit })`;
    an empty answer ends the history, which is right for a source with a start date. A thrown
@@ -149,7 +150,10 @@ stay unresolved.
 
 The chart itself reads a few typed facts from `getSymbolInfo`, all optional: `timezone` (IANA,
 default `'Etc/UTC'`), `session` (regular hours, `'0930-1600'`; `'24x7'` when continuous),
-`session_extended` (`'0400-2000'`), `timeframes: { finest, default?, list? }` (the finest
+`session_extended` (`'0400-2000'`), `session_all` (the whole tape with every session, for a
+market that also trades outside its extended hours: `'2100-2000'`; it adds the All Hours
+session choice and the chart then asks `getBars`, `subscribe` and `getCalendar` for
+`session: 'all'`; leave it out otherwise), `timeframes: { finest, default?, list? }` (the finest
 timeframe served, every coarser one too unless `list` is the exhaustive set; `default` is the
 source's own frequency), `volume: false` for a symbol with no volume data, so the chart adds
 no volume indicator on its own, and `ohlc: false` for a symbol with one value per bar at every

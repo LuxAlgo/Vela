@@ -226,6 +226,18 @@ drives (`setChecked`, `setValue`) without reporting.
   stroke 1.2 for UI chrome, 24×24 at stroke 1.8 for drawing tools, always `currentColor`.
 - **No imports from Vela.** The kit is used without the chart; what it needs lives in
   `src/lib/`.
+- **Zag acts after the call returns.** A machine handles an event in a later microtask, so
+  its state is not the new one on the line after `api.setOpen(true)`, and a flag set around
+  the call is already reset when the machine reports. Remember what you asked for until the
+  machine says it (`src/lib/disclosure.ts`), and await the machine in tests.
+- **A machine finds its parts by id, in a document.** A component is often created before it
+  is attached, and a detached element's root has no lookup by id: pass `getRootNode` through
+  `lookupRootOf` (`src/lib/dom.ts`).
+- **A kit component you embed keeps its own slot.** Component CSS matches a slot exactly, so
+  a second slot on a kit Button removes its look. Style it from your own parent part
+  (`[data-slot='gauge-footer'] > [data-slot='button']`).
+- **Text from outside is text.** Build nodes with `h()`, never `innerHTML`, from what a model
+  or a server wrote, and pass every link through `safeUrl` (`src/lib/media.ts`).
 - **A machine must be stopped, not only removed.** Some machines register page-wide
   listeners (the switch's focus-visible tracking is one) that keep running, and keep their
   memory, after the element is gone. See `ownTeardown` above.

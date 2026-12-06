@@ -165,4 +165,6 @@ the closest one, such as `rsiSpec` in `oscillators.ts`:
 - `node_modules/@luxalgo/vela/docs/contributing/adding-an-engine.md`: the engine contract in depth
   (live streaming, history backfill, context snapshots, worker transports).
 - `node_modules/@luxalgo/vela/docs/contributing/plugin-sdk.md`: native indicators that paint
-  through renderer layers, legend-less natives, `paneAxis`.
+  through renderer layers, legend-less natives, `paneAxis`, and a settings surface of your own
+  in place of the built-in settings dialog (`registerIndicatorSettings`; the
+  `extending-vela-with-plugins` skill has an example).

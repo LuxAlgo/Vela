@@ -28,6 +28,7 @@ import { TextArea } from '@luxalgo/vela-ui/text-area';
 import { buildColorPicker } from '@luxalgo/vela-ui/color-picker';
 import { Popover, closeOpenPopovers } from '@luxalgo/vela-ui/popover';
 import { DrawingSettingsPanel, readPath, type DrawingPanelEnv } from './DrawingSettingsPanel';
+import { STYLE_MENU_TEXT, openStyleMenu } from './DrawingStyleMenu';
 import { css } from '@luxalgo/vela-ui/css';
 import { disposeWithin } from '@luxalgo/vela-ui/dispose';
 import { t } from '@luxalgo/vela-ui/t';
@@ -379,6 +380,11 @@ export class DrawingSettingsPopup {
 
         // Leading move handle — drag the whole toolbar anywhere on the chart.
         bar.appendChild(this.dragHandle());
+        // The drawing's styles lead the bar: one drawing's look is what a style saves and applies.
+        if (!multi && actions.applyToolSettings) {
+            bar.appendChild(this.stylesButton(actions));
+            bar.appendChild(this.divider());
+        }
 
         if (paths.has('glyph')) {
             const cur = common((d) => (d as unknown as { glyph?: string }).glyph ?? GLYPH_OPTIONS[0]!);
@@ -776,6 +782,70 @@ export class DrawingSettingsPopup {
             window.addEventListener('pointercancel', up);
         });
         return b;
+    }
+
+    /** The bar's styles button: the looks saved for the drawing's tool, saving its current look
+     *  and going back to the tool's defaults. A pick rebuilds the bar so its controls show the
+     *  new look, where the bar stands. */
+    private stylesButton(actions: SettingsActions): HTMLButtonElement {
+        const b = this.base(this.t(STYLE_MENU_TEXT.styles));
+        b.innerHTML = sized(BOOKMARK_ICON);
+        b.dataset.styles = '';
+        b.setAttribute('aria-label', this.t(STYLE_MENU_TEXT.styles));
+        b.setAttribute('aria-haspopup', 'menu');
+        b.setAttribute('aria-expanded', 'false');
+        b.addEventListener('pointerdown', (e) => e.stopPropagation());
+        b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (this.menuOwner === b) {
+                this.closeMenu();
+                return;
+            }
+            this.closeMenu();
+            this.hideTip();
+            const drawing = actions.resolve();
+            const bar = this.el;
+            if (!drawing || !bar) return;
+            // Where the bar stands now: a pick keeps it there, even if it was dragged.
+            const at = { left: bar.style.left, top: bar.style.top };
+            const pop = openStyleMenu(b, {
+                host: this.host,
+                theme: this.theme,
+                t: (m, values) => this.t(m, values),
+                live: () => actions.resolve() ?? drawing,
+                actions,
+                align: 'start',
+                focusFirst: e.detail === 0,
+                onApplied: (restoreFocus) => this.rebuildInPlace(bar, at, restoreFocus),
+                onSavedChange: () => this.panel.sync(),
+                onClose: () => {
+                    if (this.menuPop === pop) {
+                        this.menuPop = null;
+                        this.menuOwner = null;
+                    }
+                },
+            });
+            this.menuPop = pop;
+            this.menuOwner = b;
+        });
+        return b;
+    }
+
+    /** After a style change, show the bar for the drawing as it is now at `at`, where `was` stood:
+     *  rebuilt so its controls show the new look, unless the change already rebuilt it (a reset
+     *  reopens the bar). The keyboard stays on the styles button. */
+    private rebuildInPlace(was: HTMLElement, at: { left: string; top: string }, restoreFocus: boolean): void {
+        const cur = this.current;
+        const drawing = cur?.actions.resolve();
+        if (!cur || !drawing) return;
+        const focused = restoreFocus || was.contains(document.activeElement);
+        if (this.el === was) this.open([drawing], cur.anchor, cur.actions, this.onClose ?? undefined);
+        const el = this.el;
+        if (!el) return;
+        el.style.left = at.left;
+        el.style.top = at.top;
+        this.reposition();
+        if (focused) el.querySelector<HTMLElement>('[data-styles]')?.focus();
     }
 
     /** The trailing kebab overflow — duplicate, z-order actions, reset settings, then the
@@ -1287,6 +1357,7 @@ const KEBAB_ICON = icon('kebab');
 const CLONE_ICON = icon('clone');
 const RESET_ICON = icon('reset');
 const GEAR_ICON = icon('gear');
+const BOOKMARK_ICON = icon('bookmark');
 const CHEVRON_ICON = icon('chevron-down');
 const R2_ICON = icon('r-squared');
 const BANDS_ICON = icon('bands');

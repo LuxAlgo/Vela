@@ -949,7 +949,7 @@ export class VelaWorkspace {
                           this.bottombar?.setActiveRange(preset.id);
                       },
                       onTimezone: (zone) => this.setTimezone(zone),
-                      // RTH/ETH acts on the ACTIVE cell (like the range chips): sessions
+                      // RTH/ETH/ALL acts on the ACTIVE cell (like the range chips): sessions
                       // are a per-chart market dimension, not a shell preference.
                       onSession: (session) => this.active.setSession(session),
                       onSettingsClick: () => this.active.chart.renderer.openSettings(),
@@ -1895,7 +1895,7 @@ export class VelaWorkspace {
         this.objectTree.setSymbol(cell.symbol);
         this.dock.onChart(cell.chart); // every docked panel follows the active cell
         this.bottombar?.setActiveRange(cell.activeRangeId);
-        this.bottombar?.setSession({ session: cell.session, enabled: cell.sessionAvailable });
+        this.bottombar?.setSession({ session: cell.shownSession, enabled: cell.sessionAvailable, all: cell.sessionAllAvailable });
         this.projectTimezone(); // under the exchange rule the bar's zone is the active cell's
         this.indicatorPicker?.sync(); // the dialog may be open while the active cell changes
         this.glider.stop(); // a mid-glide switch must not steer the next cell's viewport
@@ -3022,7 +3022,7 @@ export class VelaWorkspace {
         this.mobileBar?.setSymbol(cell.symbol);
         this.mobileBar?.setTimeframe(cell.timeframe);
         this.objectTree.setSymbol(cell.symbol);
-        this.bottombar?.setSession({ session: cell.session, enabled: cell.sessionAvailable });
+        this.bottombar?.setSession({ session: cell.shownSession, enabled: cell.sessionAvailable, all: cell.sessionAllAvailable });
         this.projectTimezone(); // the new symbol's market zone, once its metadata lands
         // The chip highlight must track the cell through EVERY market path: a timeframe
         // change (cell API, contribution context, sync link) leaves range mode and a

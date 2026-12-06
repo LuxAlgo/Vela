@@ -1,10 +1,8 @@
-import { msg } from '../i18n/message';
 import type { MessageLike } from '../i18n/types';
 import type { Drawing } from './Drawing';
 import type { DrawingStyle, DrawingText } from './style';
 import { defaultText } from './style';
 import { clonePlain } from './document';
-import { BEARISH, BULLISH, NEUTRAL } from '../palette';
 
 /**
  * A tool's remembered settings — what the next drawing of that type starts from. Captured
@@ -89,24 +87,4 @@ export function sanitizeToolTemplates(raw: unknown): DrawingToolTemplate[] {
         if (name && settings) byName.set(name, { name, settings });
     }
     return [...byName.values()];
-}
-
-const LINE_TOOLS = new Set(['trendline', 'ray', 'extendedline', 'hline', 'hray', 'vline', 'crossline', 'infoline', 'trendangle']);
-const AREA_TOOLS = new Set(['box', 'rotatedrect', 'ellipse', 'circle', 'triangle', 'parallelchannel', 'disjointchannel', 'flattopbottom']);
-/** The looks every chart offers for a tool before the user saves any of their own. */
-export function builtinToolTemplates(type: string): DrawingToolTemplate[] {
-    if (LINE_TOOLS.has(type)) {
-        return [
-            { name: 'Support', label: msg('drawing.template.support', 'Support'), settings: { style: { lineColor: BULLISH, lineWidth: 2, lineStyle: 'solid' } } },
-            { name: 'Resistance', label: msg('drawing.template.resistance', 'Resistance'), settings: { style: { lineColor: BEARISH, lineWidth: 2, lineStyle: 'solid' } } },
-            { name: 'Projection', label: msg('drawing.template.projection', 'Projection'), settings: { style: { lineColor: NEUTRAL, lineWidth: 1, lineStyle: 'dashed' } } },
-        ];
-    }
-    if (AREA_TOOLS.has(type)) {
-        return [
-            { name: 'Demand', label: msg('drawing.template.demand', 'Demand'), settings: { style: { lineColor: BULLISH, fillColor: `${BULLISH}26` } } },
-            { name: 'Supply', label: msg('drawing.template.supply', 'Supply'), settings: { style: { lineColor: BEARISH, fillColor: `${BEARISH}26` } } },
-        ];
-    }
-    return [];
 }

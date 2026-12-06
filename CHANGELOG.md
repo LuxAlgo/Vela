@@ -4,9 +4,49 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin can give an indicator its own settings surface.** `registerIndicatorSettings({ id, when, open })` opens what you build in place of the built-in settings dialog, for the indicators `when` picks: from the gear on the legend row, a double-click on the row, the object tree's settings entry and `chart.renderer.openIndicatorSettings(id)`. Every other indicator keeps the dialog. The indicator's inputs are unchanged, so your surface reads and writes them through the chart, and a saved layout behaves as before. Legend actions, callouts and settings surfaces can now tell native indicators apart: the indicator they receive carries `nativeType`. A custom renderer supports it by implementing `setIndicatorSettingsOpener`; one that does not keeps opening its own dialog.
+
 ### Fixed
 
 - **Timeframe controls refresh when provider capabilities change.** An open mobile drawer reflects newly available metadata, and registering, replacing, or removing a data provider refreshes the active chart’s timeframe choices.
+- **A zoomed-out heatmap no longer paints a stretch that holds no column.** A heatmap column lasts until its `end`, and the time from there to the next column shows nothing: a period nobody recorded, for example. Zoomed in, that was already so. Zoomed out far enough for several columns to share a pixel, the columns on each side of such a stretch could be drawn as one, and their values ran across it as bands: the last column before it and the first one after, painted over hours where there was nothing. The stretch now stays empty at every zoom, on the GPU and on the canvas painter, and the pointer reads nothing there. Columns are also shared out by the pixels they really cover, so a thin wall beside a long empty stretch keeps its pixel.
+
+## [0.11.1]
+
+### Added
+
+- **All Hours, a third trading session.** On a market that trades outside its extended hours, such as stocks with an overnight session, the chart can now show every session. Pass `session: 'all'` as a chart option or to `chart.setMarket`, pick **All hours** in the bottom bar's session dropdown, or choose it in the chart settings. The overnight hours are shaded in a color of their own, which you can change in the settings beside the pre-market and post-market colors, and the market status badge reads **Overnight**, with a moon icon, while the market is open outside its extended hours. The choice appears for a symbol whose data source declares `session_all` in its symbol info, the whole tape with every session (`'2100-2000'` for a trading day that starts at 21:00 the evening before). The source then receives `session: 'all'` with its bar, live and calendar requests. On any other symbol nothing changes: the third choice is not shown, and a chart set to `'all'` shows and requests the extended session. The regular and extended sessions work as before. In TypeScript, `MarketSession` now includes `'all'`: code that copies a chart's session into a type of its own that lists only `'regular'` and `'extended'` must add it.
+
+### Changed
+
+- **A clearer market status badge.** The badge now wears the same color as the chart's shading for each session: amber before the open, blue after the close and in extended hours, purple overnight. Pre-Market and Post-Market show a half sun with its rays over the horizon and an arrow up or down, which reads at the badge's small size, Market Closed shows a circle with a bar across it, and Market Holiday a calendar crossed out.
+- **The session switch in the bottom bar is now a dropdown.** On a market with trading sessions, the bar shows the current session's short name (RTH, ETH or ALL); clicking it opens a menu that lists the sessions the symbol has — regular trading hours, extended trading hours and, where the market has one, all hours — with the current one marked. It replaces the row of RTH and ETH buttons, picks the same sessions, and still hides on a market without sessions.
+
+## [0.11.0]
+
+### Added
+
+- **Heatmap cells can draw as ellipses.** A heatmap's `mark` now takes `'ellipses'`: each cell draws a soft-edged ellipse as wide as its cell and as tall as its value makes it, flat for a small value and round for a large one. Large values side by side fuse into a band, so a size that rests at a price for a while reads as one mark that thickens and thins with it, and the smallest values stay visible as a row of fine marks. Every column keeps its own ellipse however far you zoom out. Give the scale a ramp whose low end is transparent and small values fade out instead of ending at a hard edge. Ellipses take labels, contour lines, two ramps split at a price and the pointer readout like the other marks, and draw the same on the GPU and on the canvas painter.
+
+## [0.10.21]
+
+### Added
+
+- **Apply and save a drawing's styles from its toolbar.** A selected drawing's toolbar now starts with a **Styles** button. It lists the styles you saved for that tool by name, so one click restyles the drawing, and hovering a style shows it on the drawing first. From the same menu you can save the drawing's current look under a name, delete a saved style, or reset the drawing to the tool's defaults, without opening its settings. The toolbar stays where you dragged it. The menu works from the keyboard too: the arrow keys move through it, Delete removes the focused style, and Escape closes it. With several drawings selected the button is hidden.
+- **Long and Short Position boxes follow the trade.** Once a candle reaches a position's entry, the box shows the trade as open: the stretch price has covered since the fill is shaded darker, from the fill candle to the newest one and from the entry to the current price, in the color of the zone price sits in, with a dashed line from the fill to the current price. The header adds `Open +x%` (or `−x%`). When a candle reaches the target or the stop, the shading and the line stop at that candle, a dot marks the exit, and the header reads `Target hit +x%` or `Stopped −x%`. Only candles inside the box count. A candle that reaches both the target and the stop counts as stopped, since the order within a candle is unknown, and the fill candle counts as reaching the target only when it closes at or past it. It works on live data and in bar replay. **Show trade progress** in the position's settings turns it off.
+- **Heatmaps.** An app or a plugin can now paint a heatmap on a chart: a grid of values over time and price, shown as colored cells behind or in front of the candles. Resting orders in a book, estimated liquidation levels and exposure by strike are all one description away. `defineHeatmap` from `@luxalgo/vela/plugin` registers a heatmap type: you say where its data comes from and how values become colors, then add it with `chart.addNativeIndicator(type)`. It gets a legend row, a settings dialog, a place in the object tree and in saved layouts, like any indicator, and it can sit on the price pane or in a pane of its own. Columns are keyed by time and need not match the chart's bars: several per bar, one per bar or one per several all land where they belong. Rows are price steps of equal height, or any heights for values at irregular prices, and a column can be given as one value per row or as price and size pairs. The color scale takes a built-in or custom ramp, explicit or automatic bounds, a square-root, logarithmic or power curve, flat color classes, a neutral middle for signed values, and two ramps split at a price or at the latest price. Cells draw as tiles, as bands blended between rows, as a surface blended in both directions, as dashes that thicken with the value, or as dots that grow with it. Contour lines can mark where the values cross the levels you choose, and a heatmap can draw lines of its own over its cells, such as the price of each column's largest value. A heatmap can also print each cell's value where it fits, show the newest column as bars against the right edge, show a color bar, and show a readout or a magnified card of the cells under the pointer. It stays fast on long histories: zoomed out, cells that share a pixel are combined so that thin walls stay visible, and a live update re-reads one column. Cells are colored on the GPU where the device has one, and by a canvas painter where it does not.
+
+- **A renderer layer can sit over every other layer.** `registerRendererLayer` takes `placement: 'top'` for a layer that must stay readable whatever is stacked under it, such as a readout or a legend. It sits over the layers of indicators the user brought to the front, which an `'above-data'` layer does not.
+
+### Changed
+
+- **The styles menu lists only the styles you saved.** The ready-made Support, Resistance and Projection looks for lines, and Demand and Supply for zones, are gone, and a style no longer shows a color chip beside its name. Drawings already styled with one keep their look.
+- **A layer placed below the data starts its indicator behind the candles.** A native indicator that paints through a renderer layer used to start in front of the candles whatever the layer's `placement`. One whose layer declares `placement: 'below-data'` now starts behind them, where the layer says it belongs. The user can still restack it from the object tree, and a saved order is kept.
+
+### Fixed
+
 - **Touch keeps working after the device loses track of a finger.** Some Android browsers and in-app views never report that a finger lifted. The next touch then started a zoom with a single finger, which stopped the chart with an error, or the chart ignored every touch after it. A finger the chart can no longer follow (one whose lift never came, one another element took over, or one that was down when the page was hidden) is now let go, and the next touch pans, zooms, taps and draws as usual. Zooming still needs two fingers on the screen.
 
 ## [0.10.20]

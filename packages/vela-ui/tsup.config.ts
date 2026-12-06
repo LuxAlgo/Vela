@@ -11,7 +11,11 @@ const components = Object.fromEntries(
         .filter((f) => f.endsWith('.ts'))
         .map((f) => [f.slice(0, -3), `src/components/${f}`]),
 );
-const LIB = ['css', 't', 'color', 'palette', 'tokens', 'theme', 'icons', 'styles', 'zag', 'headless', 'surface-events', 'surface-exit', 'kit-text', 'i18n', 'calendar', 'chart', 'dispose', 'placement', 'page'];
+const LIB = [
+    ...['css', 't', 'color', 'palette', 'tokens', 'theme', 'icons', 'styles', 'zag', 'headless', 'surface-events', 'surface-exit', 'kit-text', 'i18n', 'calendar', 'chart', 'dispose', 'placement', 'page'],
+    // What the AI components stand on, and a host building its own chat reuses.
+    ...['ai-icons', 'markdown', 'media', 'search', 'copy', 'disclosure', 'stick', 'dom'],
+];
 
 export default defineConfig({
     entry: {

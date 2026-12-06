@@ -1,6 +1,6 @@
 {
   "name": "@luxalgo/vela-ui",
-  "version": "0.4.5",
+  "version": "0.4.7",
   "description": "The component kit of Vela: one file per component, Zag state machines for behavior, CSS in cascade layers over design tokens.",
   "license": "Apache-2.0",
   "author": "LuxAlgo",
@@ -23,7 +23,7 @@
     "./theme.schema.json": "./dist/theme.schema.json",
     "./cli": "./cli/engine.mjs",
     "./stylelint": "./stylelint/index.mjs",
-        "./stylelint/lint": "./stylelint/lint.mjs",
+    "./stylelint/lint": "./stylelint/lint.mjs",
     "./*": {
       "types": "./dist/*.d.ts",
       "default": "./dist/*.js"
@@ -65,9 +65,12 @@
     }
   },
   "dependencies": {
+    "@zag-js/clipboard": "^1.47.0",
+    "@zag-js/collapsible": "^1.47.0",
     "@zag-js/core": "^1.42.0",
     "@zag-js/dialog": "^1.42.0",
     "@zag-js/dom-query": "^1.42.0",
+    "@zag-js/file-upload": "^1.47.0",
     "@zag-js/listbox": "^1.42.0",
     "@zag-js/menu": "^1.42.0",
     "@zag-js/number-input": "^1.42.0",

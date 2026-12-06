@@ -156,7 +156,8 @@ export interface DataProvider {
      * source — the single market-time truth for session-anchored consumers (market-status
      * badges, session profiles), which must never recompute a holiday themselves.
      * `range.session` selects the window set (`'regular'` default; `'extended'` = the
-     * full tape). Absent ⇒ the venue offers no calendar (continuous markets) and
+     * extended tape; `'all'` = every session, asked only for a symbol that declares
+     * `session_all`). Absent ⇒ the venue offers no calendar (continuous markets) and
      * consumers fall back to their own anchoring (e.g. UTC days).
      */
     getCalendar?(ticker: string, range: { from: number; to: number; session?: string }): Promise<ReadonlyArray<readonly [number, number]>>;
