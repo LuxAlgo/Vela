@@ -53,6 +53,34 @@ describe('deriveMarketStatus', () => {
     });
 });
 
+// The same week with an all-hours tape: each trading day runs from 21:00 ET the evening
+// before (01:00 UTC) to 20:00 ET (24:00 UTC) — one closed hour between days.
+const ALL_WEEK: MarketWindows = { ...FULL_WEEK, all: [10, 11, 12, 13, 14].map((d) => [D(d, 1, 0), D(d, 24, 0)] as const) };
+
+describe('deriveMarketStatus — the all-hours tape', () => {
+    it('open in the all-hours tape but outside the extended one → overnight', () => {
+        expect(deriveMarketStatus(D(12, 2), ALL_WEEK, NY)).toBe('overnight'); // Tue 22:00 ET
+        expect(deriveMarketStatus(D(10, 1, 30), ALL_WEEK, NY)).toBe('overnight'); // Sun 21:30 ET — a weekend evening
+        expect(deriveMarketStatus(D(11, 7, 59), ALL_WEEK, NY)).toBe('overnight'); // Tue 03:59 ET
+    });
+
+    it('every other state reads as it does without that tape', () => {
+        expect(deriveMarketStatus(D(11, 18), ALL_WEEK, NY)).toBe('open');
+        expect(deriveMarketStatus(D(11, 9), ALL_WEEK, NY)).toBe('pre');
+        expect(deriveMarketStatus(D(11, 21), ALL_WEEK, NY)).toBe('post');
+        expect(deriveMarketStatus(D(12, 0, 30), ALL_WEEK, NY)).toBe('closed'); // Tue 20:30 ET — the closed hour
+        expect(deriveMarketStatus(D(15, 16), ALL_WEEK, NY)).toBe('closed'); // Sat noon ET
+        const noMonday: MarketWindows = { ...week([11, 12, 13, 14]), all: [11, 12, 13, 14].map((d) => [D(d, 1, 0), D(d, 24, 0)] as const) };
+        expect(deriveMarketStatus(D(10, 16), noMonday, NY)).toBe('holiday');
+    });
+
+    it('the next boundary counts the all-hours edges too', () => {
+        // Tue 20:30 ET (closed hour): the next edge is the 21:00 ET evening open.
+        expect(nextStatusBoundary(D(12, 0, 30), ALL_WEEK)).toBe(D(12, 1));
+        expect(nextStatusBoundary(D(12, 0, 30), FULL_WEEK)).toBe(D(12, 8)); // without it: Wednesday's extended open
+    });
+});
+
 describe('nextStatusBoundary', () => {
     it('picks the nearest FUTURE edge across both window sets', () => {
         // Tue 05:00 ET (pre-market): the next edge is Tuesday's regular open.
@@ -121,6 +149,69 @@ describe('MarketStatusTracker', () => {
         tracker.track(fakeData(provider, rollSi), 'ROLL');
         await vi.advanceTimersByTimeAsync(1);
         expect(statuses).toEqual(['extended']);
+        tracker.stop();
+    });
+
+    it('a symbol that declares an all-hours tape asks for its calendar and badges overnight', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(D(12, 0, 59)); // Tue 20:59 ET — the closed hour, one minute before the evening open
+        const sessions: string[] = [];
+        const provider: FakeProvider = {
+            getCalendar: (_t, range) => {
+                sessions.push(range.session ?? '');
+                return Promise.resolve(range.session === 'regular' ? ALL_WEEK.regular : range.session === 'all' ? ALL_WEEK.all! : ALL_WEEK.extended);
+            },
+        };
+        const statuses: string[] = [];
+        const tracker = new MarketStatusTracker((s) => statuses.push(s));
+        const si = { ...EQUITY_SI, session_extended: '0400-2000', session_all: '2100-2000' };
+        tracker.track(fakeData(provider, si), 'AAPL');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(statuses).toEqual(['closed']);
+        expect(sessions.sort()).toEqual(['all', 'extended', 'regular']);
+        // The evening open passes — the armed boundary timer re-derives into overnight.
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(statuses).toEqual(['closed', 'overnight']);
+        tracker.stop();
+    });
+
+    it('a symbol without that tape is never asked for the all-hours calendar', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(D(12, 2)); // Tue 22:00 ET — overnight on a symbol that had the tape
+        const sessions: string[] = [];
+        const provider: FakeProvider = {
+            getCalendar: (_t, range) => {
+                sessions.push(range.session ?? '');
+                return Promise.resolve(range.session === 'regular' ? FULL_WEEK.regular : FULL_WEEK.extended);
+            },
+        };
+        const statuses: string[] = [];
+        const tracker = new MarketStatusTracker((s) => statuses.push(s));
+        tracker.track(fakeData(provider, { ...EQUITY_SI, session_extended: '0400-2000' }), 'AAPL');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(statuses).toEqual(['closed']);
+        expect(sessions.sort()).toEqual(['extended', 'regular']);
+        tracker.stop();
+    });
+
+    it('a failed all-hours calendar keeps the badge and retries, like the other two', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(D(12, 2));
+        let allCalls = 0;
+        const provider: FakeProvider = {
+            getCalendar: (_t, range) => {
+                if (range.session !== 'all') return Promise.resolve(range.session === 'regular' ? FULL_WEEK.regular : FULL_WEEK.extended);
+                allCalls += 1;
+                return allCalls === 1 ? Promise.reject(new Error('down')) : Promise.resolve(ALL_WEEK.all!);
+            },
+        };
+        const statuses: string[] = [];
+        const tracker = new MarketStatusTracker((s) => statuses.push(s));
+        tracker.track(fakeData(provider, { ...EQUITY_SI, session_all: '2100-2000' }), 'AAPL');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(statuses).toEqual([]); // no verdict on a partial calendar — never a wrong "closed"
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(statuses).toEqual(['overnight']);
         tracker.stop();
     });
 

@@ -505,6 +505,9 @@ export interface LegendIndicatorInfo {
      *  undefined for a NATIVE indicator. The `when` gate for actions that only make sense
      *  for one language, such as opening the row in that language's editor. */
     language?: string;
+    /** The type id of a NATIVE indicator (`IndicatorHandle.nativeType`); undefined for a
+     *  script. The `when` gate for contributions that belong to one native indicator. */
+    nativeType?: string;
 }
 
 /**
@@ -547,13 +550,15 @@ export function legendActions(): LegendActionDescriptor[] {
     return [...legendRegistry.values()].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
-/** The {@link LegendIndicatorInfo} of one indicator — natives carry neither `source` nor `language`. */
+/** The {@link LegendIndicatorInfo} of one indicator — natives carry neither `source` nor
+ *  `language`, scripts no `nativeType`. */
 function legendInfoOf(h: IndicatorHandle): LegendIndicatorInfo {
     return {
         id: h.id,
         title: h.title,
         ...(h.source !== undefined ? { source: h.source } : {}),
         ...(h.language !== undefined ? { language: h.language } : {}),
+        ...(h.nativeType !== undefined ? { nativeType: h.nativeType } : {}),
     };
 }
 
@@ -573,6 +578,64 @@ export function legendActionsProviderFor(chart: Vela, context: () => WidgetConte
         return legendActions()
             .filter((d) => !d.when || d.when(info))
             .map((d) => ({ id: d.id, icon: d.icon, tooltip: textOf(chart.i18n, d.tooltip), run: () => d.run(context(), legendInfoOf(find() ?? handle)) }));
+    };
+}
+
+// ── Indicator settings ─────────────────────────────────────────────────────────────
+
+/**
+ * A contributed SETTINGS SURFACE for some indicators: what opens in place of the built-in
+ * settings dialog wherever the chrome opens an indicator's settings (the legend row's gear,
+ * a double-click on the row, an object tree's settings entry). `when` picks the indicators
+ * it stands for; `open` receives the shell's {@link WidgetContext} and the indicator, and
+ * shows the surface. The indicator's inputs stay what they are: the surface reads and
+ * writes them through the chart (`ctx.chart.indicators()`, `setInputs`).
+ */
+export interface IndicatorSettingsDescriptor {
+    /** Stable id — re-registering an id replaces it. */
+    id: string;
+    /** Which one answers when several stand for an indicator: the lowest (default 0;
+     *  registration order breaks ties). */
+    order?: number;
+    /** Per-indicator gate — omitted ⇒ every indicator. */
+    when?: (indicator: LegendIndicatorInfo) => boolean;
+    open(ctx: WidgetContext, indicator: LegendIndicatorInfo): void;
+}
+
+const indicatorSettingsRegistry = new Map<string, IndicatorSettingsDescriptor>();
+
+/** Register (or replace) an indicator settings surface. Returns an unregister disposer. */
+export function registerIndicatorSettings(desc: IndicatorSettingsDescriptor): () => void {
+    indicatorSettingsRegistry.set(desc.id, desc);
+    return () => {
+        if (indicatorSettingsRegistry.get(desc.id) === desc) indicatorSettingsRegistry.delete(desc.id);
+    };
+}
+
+export function unregisterIndicatorSettings(id: string): void {
+    indicatorSettingsRegistry.delete(id);
+}
+
+/** Every registered settings surface, `order`-sorted (registration order breaks ties). */
+export function indicatorSettings(): IndicatorSettingsDescriptor[] {
+    return [...indicatorSettingsRegistry.values()].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
+/**
+ * The opener a shell hands to `chart.renderer.setIndicatorSettingsOpener` — resolves the
+ * indicator on THAT chart and opens the first contributed surface that stands for it, with
+ * a fresh context (the widget context rule). It answers whether one did: `false` leaves
+ * the built-in dialog to open. Read at call time, so a late registration needs no re-wiring.
+ */
+export function indicatorSettingsOpenerFor(chart: Vela, context: () => WidgetContext): (indicatorId: string) => boolean {
+    return (indicatorId) => {
+        const handle = chart.indicators().find((h) => h.id === indicatorId);
+        if (!handle) return false;
+        const info = legendInfoOf(handle);
+        const surface = indicatorSettings().find((d) => !d.when || d.when(info));
+        if (!surface) return false;
+        surface.open(context(), info);
+        return true;
     };
 }
 

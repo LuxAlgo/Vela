@@ -12,14 +12,29 @@ export type ProviderName = string;
 
 /**
  * Which trading session the chart shows, on markets that have one: `regular` = RTH
- * (09:30–16:00 for US equities), `extended` = ETH (pre/post-market included). The
- * provider owns the actual filtering — the flag rides every data request. Meaningless
- * (and ignored end-to-end) on continuous markets like crypto.
+ * (09:30–16:00 for US equities), `extended` = ETH (pre/post-market included), `all` =
+ * every session the market trades, including any outside the extended tape (an overnight
+ * session). The provider owns the actual filtering — the flag rides every data request.
+ * `all` exists only on a symbol whose metadata declares `session_all`; anywhere else it
+ * shows, and requests, the extended tape. Meaningless (and ignored end-to-end) on
+ * continuous markets like crypto.
  */
-export type MarketSession = 'regular' | 'extended';
+export type MarketSession = 'regular' | 'extended' | 'all';
 
 /** Narrow an untrusted string (persisted document, URL param) to a {@link MarketSession}. */
-export const normalizeSession = (v: unknown): MarketSession | undefined => (v === 'regular' || v === 'extended' ? v : undefined);
+export const normalizeSession = (v: unknown): MarketSession | undefined => (v === 'regular' || v === 'extended' || v === 'all' ? v : undefined);
+
+/** Whether a symbol's metadata (`SymbolInfo`) declares a tape beyond the extended one (`session_all`). */
+export const declaresAllSession = (si: Readonly<Record<string, unknown>> | null | undefined): boolean => typeof si?.['session_all'] === 'string' && si['session_all'] !== '';
+
+/**
+ * The session a request for `session` actually runs on a symbol: `all` on a symbol that
+ * declares no `session_all` is its extended tape, so a source that never declares one is
+ * never asked for `all`. Every other value passes through.
+ */
+export function effectiveSession<S extends string | undefined>(session: S, si: Readonly<Record<string, unknown>> | null | undefined): S | 'extended' {
+    return session === 'all' && !declaresAllSession(si) ? 'extended' : session;
+}
 
 /** How the chart obtains its candles. */
 export interface MarketConfig {
@@ -79,7 +94,8 @@ export interface MarketSnapshot {
     provider?: ProviderName;
     timeframe?: string;
     bars?: number;
-    /** The shown trading session — undefined = the provider's default (regular). */
+    /** The chosen trading session — undefined = the provider's default (regular). `all`
+     *  on a symbol that declares no `session_all` shows the extended one. */
     session?: MarketSession;
     offline: boolean;
 }

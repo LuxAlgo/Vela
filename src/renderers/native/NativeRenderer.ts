@@ -292,6 +292,8 @@ export class NativeRenderer implements IChartRenderer {
     private legendCalloutsProvider: ((indicatorId: string) => LegendCalloutView[]) | null = null;
     /** Host override of the legend's fold toggle — held here so a remount re-applies it. */
     private legendOverviewAction: (() => void) | null = null;
+    /** Host opener of indicator settings — held here so a rebuild of the legend re-wires it. */
+    private indicatorSettingsOpener: ((indicatorId: string) => boolean) | null = null;
     // ── keyboard navigation / accessibility (item 11) ──
     private keyboard: KeyboardController | null = null;
     private keyboardEnabled = true;
@@ -960,7 +962,7 @@ export class NativeRenderer implements IChartRenderer {
                 return { upColor: s.columns.upColor ?? wash.upColor, downColor: s.columns.downColor ?? wash.downColor };
             })(),
             series: { style: this.chosenStyle, baseline: this.scene.baselineValue, spacing: this.coords.spacingScale },
-            sessions: { premarketColor: s.sessions.premarketColor, postmarketColor: s.sessions.postmarketColor, extendedColor: s.sessions.extendedColor },
+            sessions: { premarketColor: s.sessions.premarketColor, postmarketColor: s.sessions.postmarketColor, extendedColor: s.sessions.extendedColor, overnightColor: s.sessions.overnightColor },
         };
     }
 
@@ -1098,7 +1100,7 @@ export class NativeRenderer implements IChartRenderer {
         };
         s.columns = { upColor: next.columns.upColor, downColor: next.columns.downColor };
         // session shading
-        s.sessions = { premarketColor: next.sessions.premarketColor, postmarketColor: next.sessions.postmarketColor, extendedColor: next.sessions.extendedColor };
+        s.sessions = { premarketColor: next.sessions.premarketColor, postmarketColor: next.sessions.postmarketColor, extendedColor: next.sessions.extendedColor, overnightColor: next.sessions.overnightColor };
         // series
         this.setPriceStyle(next.series.style);
         // Re-read the active style's candle override: setPriceStyle no-ops when the style
@@ -1801,6 +1803,7 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI.setLegendActions(this.legendActionsProvider);
         this.inputsUI.setLegendCallouts(this.legendCalloutsProvider);
         this.inputsUI.setLegendOverviewAction(this.legendOverviewAction);
+        this.inputsUI.setSettingsOpener(this.indicatorSettingsOpener);
         this.inputsUI.setOnChange((c) => {
             for (const cb of this.inputChangeCbs) cb({ indicatorId: c.indicatorId, key: c.key, value: c.value, ...(c.kind ? { kind: c.kind } : {}) });
         });
@@ -2552,6 +2555,11 @@ export class NativeRenderer implements IChartRenderer {
 
     openIndicatorSettings(indicatorId: string): void {
         this.inputsUI?.openSettingsFor(indicatorId);
+    }
+
+    setIndicatorSettingsOpener(opener: ((indicatorId: string) => boolean) | null): void {
+        this.indicatorSettingsOpener = opener;
+        this.inputsUI?.setSettingsOpener(opener);
     }
 
     /**
@@ -4844,10 +4852,10 @@ function sanitizeHighlights(value: unknown): HighlightArea[] {
 }
 
 /** Coerce arbitrary input into clean session bands (pre/post or the single extended
- *  phase), or null (no session structure). */
+ *  phase, plus the optional overnight phase), or null (no session structure). */
 function sanitizeSessionZones(value: unknown): SessionZones | null {
     if (value == null || typeof value !== 'object') return null;
-    const v = value as { pre?: unknown; post?: unknown; extended?: unknown };
+    const v = value as { pre?: unknown; post?: unknown; extended?: unknown; overnight?: unknown };
     const windows = (raw: unknown): Array<readonly [number, number]> => {
         if (!Array.isArray(raw)) return [];
         const out: Array<readonly [number, number]> = [];
@@ -4859,7 +4867,8 @@ function sanitizeSessionZones(value: unknown): SessionZones | null {
         }
         return out.sort((a, b) => a[0] - b[0]);
     };
-    return { pre: windows(v.pre), post: windows(v.post), extended: windows(v.extended) };
+    const overnight = windows(v.overnight);
+    return { pre: windows(v.pre), post: windows(v.post), extended: windows(v.extended), ...(overnight.length > 0 ? { overnight } : {}) };
 }
 
 /** Whether a value is one of the supported price-series styles (built-ins + SDK-registered). */

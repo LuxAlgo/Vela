@@ -2379,6 +2379,7 @@ export interface VelaCoreMessageCatalog {
     'ui.treemap.all': string;
     'ui.treemap.zoomIn': string;
     'vela.sidebar.label': string;
+    'widget.bottombar.all': string;
     'widget.bottombar.chartSettings': string;
     'widget.bottombar.extended': string;
     'widget.bottombar.range.1d': string;
@@ -2392,6 +2393,10 @@ export interface VelaCoreMessageCatalog {
     'widget.bottombar.range.ytd': string;
     'widget.bottombar.regular': string;
     'widget.bottombar.session': string;
+    'widget.bottombar.session.all': string;
+    'widget.bottombar.session.extended': string;
+    'widget.bottombar.session.regular': string;
+    'widget.bottombar.sessionAll': string;
     'widget.bottombar.timeZone': string;
     'widget.cellControls.dragToMove': string;
     'widget.cellControls.maximizeChart': string;
@@ -2552,6 +2557,7 @@ export interface VelaCoreMessageCatalog {
     'widget.statusline.market.extended': string;
     'widget.statusline.market.holiday': string;
     'widget.statusline.market.open': string;
+    'widget.statusline.market.overnight': string;
     'widget.statusline.market.post': string;
     'widget.statusline.market.pre': string;
     'widget.statusline.openShort': string;
@@ -2651,12 +2657,14 @@ export interface VelaCoreMessageCatalog {
     'workspace.layout.single': string;
     'workspace.layout.stacked': string;
     'workspace.settings.advanced': string;
+    'workspace.settings.allHours': string;
     'workspace.settings.barsToFetch': string;
     'workspace.settings.extendedColor': string;
     'workspace.settings.extendedHours': string;
     'workspace.settings.indicatorTitles': string;
     'workspace.settings.indicatorValues': string;
     'workspace.settings.indicators': string;
+    'workspace.settings.overnightColor': string;
     'workspace.settings.postmarketColor': string;
     'workspace.settings.premarketColor': string;
     'workspace.settings.regularHours': string;

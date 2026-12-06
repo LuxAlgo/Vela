@@ -357,14 +357,16 @@ export class CanvasHeatPainter implements HeatPainter {
         }
         const cellIndex = this.cellIndex;
         const cellBand = this.cellBand;
-        // Per window column: the ellipse's radii for the cell row being painted, one over
-        // each, and how far above and below its center it inks anything.
-        if (this.cellRx.length < cols) {
-            this.cellRx = new Float64Array(cols);
-            this.cellRy = new Float64Array(cols);
-            this.cellReach = new Float64Array(cols);
-            this.cellIrx = new Float64Array(cols);
-            this.cellIry = new Float64Array(cols);
+        // Per run of pixels: the ellipse's radii for the cell row being painted, one over
+        // each, and how far above and below its center it inks anything. Per run and not
+        // per window column, because a column placed in two parts (its grid columns stand
+        // on both sides of a stretch without one) has a width, so a radius, for each.
+        if (this.cellRx.length < xRunCount) {
+            this.cellRx = new Float64Array(xRunCount);
+            this.cellRy = new Float64Array(xRunCount);
+            this.cellReach = new Float64Array(xRunCount);
+            this.cellIrx = new Float64Array(xRunCount);
+            this.cellIry = new Float64Array(xRunCount);
         }
         const cellRx = this.cellRx;
         const cellRy = this.cellRy;
@@ -403,11 +405,11 @@ export class CanvasHeatPainter implements HeatPainter {
          * the others. Both are taken with a pixel of margin: every pixel on the edge is
          * worked out on its own.
          */
-        const inkEllipse = (off: number, xa: number, xb: number, lo: number, hi: number, c: number, dy: number, color: number, alpha: number): void => {
-            const rx = cellRx[c]!;
-            const irx = cellIrx[c]!;
-            const iry = cellIry[c]!;
-            const least = rx < cellRy[c]! ? rx : cellRy[c]!;
+        const inkEllipse = (off: number, run: number, xa: number, xb: number, lo: number, hi: number, c: number, dy: number, color: number, alpha: number): void => {
+            const rx = cellRx[run]!;
+            const irx = cellIrx[run]!;
+            const iry = cellIry[run]!;
+            const least = rx < cellRy[run]! ? rx : cellRy[run]!;
             // The edge is the feather wide around its middle, or a pixel where that is
             // wider: at most a pixel across the smaller radius.
             const band = ELLIPSE_FEATHER > 1 / least ? ELLIPSE_FEATHER : 1 / least;
@@ -544,19 +546,19 @@ export class CanvasHeatPainter implements HeatPainter {
                     // row too thin for one is filled, as a tile: such a cell inks every
                     // pixel row, and needs no radii.
                     if (rowPx < 3) {
-                        cellReach[c] = Infinity;
+                        cellReach[i] = Infinity;
                         continue;
                     }
                     // Each radius comes from its own side of the cell.
                     const rx = Math.max(0.75, 0.5 * xmap[xRuns[i * 3 + 1]! * 2 + 1]! * ellipseWidth(strength));
                     const ry = Math.max(ELLIPSE_MIN_RADIUS, 0.5 * rowPx * ellipseHeight(strength));
-                    cellRx[c] = rx;
-                    cellRy[c] = ry;
-                    cellIrx[c] = 1 / rx;
-                    cellIry[c] = 1 / ry;
+                    cellRx[i] = rx;
+                    cellRy[i] = ry;
+                    cellIrx[i] = 1 / rx;
+                    cellIry[i] = 1 / ry;
                     // How far above and below its center the ellipse inks anything, in pixels.
                     const least = rx < ry ? rx : ry;
-                    cellReach[c] = ry * (ELLIPSE_EDGE + 0.5 * (ELLIPSE_FEATHER > 1 / least ? ELLIPSE_FEATHER : 1 / least));
+                    cellReach[i] = ry * (ELLIPSE_EDGE + 0.5 * (ELLIPSE_FEATHER > 1 / least ? ELLIPSE_FEATHER : 1 / least));
                 }
             }
             if (bands) bands.fill(NO_BAND, off, off + wPx);
@@ -570,16 +572,16 @@ export class CanvasHeatPainter implements HeatPainter {
                 // Most pixel rows of a cell row pass over or under a small ellipse: seen
                 // from far that is most of the work, so it is settled before anything
                 // else of the cell is looked at.
-                if (Math.abs(dy) >= cellReach[c]!) continue;
+                if (Math.abs(dy) >= cellReach[i]!) continue;
                 const color = lut[lutOff + idx]!;
-                if (cellReach[c]! !== Infinity) {
+                if (cellReach[i]! !== Infinity) {
                     // A cell that holds an ellipse (the others are filled, below).
                     if (xmap[xa * 2 + 1]! < 3) {
                         // An ellipse under 3 pixels wide keeps to its cell: it has no edge
                         // to speak of past it. Seen from far every column holds one, so
                         // its pixel or two are worked out here, in place.
-                        const irx = cellIrx[c]!;
-                        const iry = cellIry[c]!;
+                        const irx = cellIrx[i]!;
+                        const iry = cellIry[i]!;
                         const qy = dy * iry;
                         const qy2 = qy * qy;
                         const gy = qy * iry;
@@ -602,7 +604,7 @@ export class CanvasHeatPainter implements HeatPainter {
                     // An ellipse may reach into the cells that touch its own.
                     const lo = i > 0 && xRuns[i * 3 - 1] === xa ? xRuns[i * 3 - 2]! : xa;
                     const hi = i + 1 < xRunCount && xRuns[i * 3 + 4] === xb ? xRuns[i * 3 + 5]! : xb;
-                    inkEllipse(off, xa, xb, lo, hi, c, dy, color, src[(lutOff + idx) * 4 + 3]!);
+                    inkEllipse(off, i, xa, xb, lo, hi, c, dy, color, src[(lutOff + idx) * 4 + 3]!);
                     continue;
                 }
                 if (xb - xa < FILL_FROM) for (let x = off + xa; x < off + xb; x += 1) buf[x] = color;

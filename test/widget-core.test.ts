@@ -12,7 +12,7 @@ import { filterSymbols } from '../src/widget/symbol-picker';
 import { registerSymbolRanking, symbolRanking, type SymbolRankingHook } from '../src/widget/contributions';
 import { zoomTarget, followStep } from '../src/widget/glide';
 import { avatarColor } from '../src/widget/symbol-picker';
-import { registerWidgetAction, unregisterWidgetAction, widgetActions, registerWidgetAttachment, unregisterWidgetAttachment, widgetAttachments, registerDefaultEngine, unregisterDefaultEngine, resolveEngines, registerLegendAction, unregisterLegendAction, legendActions, legendActionsProviderFor, type EngineFactory, type LegendIndicatorInfo } from '../src/widget/contributions';
+import { registerWidgetAction, unregisterWidgetAction, widgetActions, registerWidgetAttachment, unregisterWidgetAttachment, widgetAttachments, registerDefaultEngine, unregisterDefaultEngine, resolveEngines, registerLegendAction, unregisterLegendAction, legendActions, legendActionsProviderFor, registerIndicatorSettings, unregisterIndicatorSettings, indicatorSettings, indicatorSettingsOpenerFor, type EngineFactory, type LegendIndicatorInfo } from '../src/widget/contributions';
 import type { ScriptingEngine } from '../src/core/ports/ScriptingEngine';
 import { watermarkFontPx } from '../src/widget/watermark';
 
@@ -468,6 +468,70 @@ describe('legend action contributions', () => {
         provider('ind-1')[0]!.run();
         expect(seen).toEqual([{ id: 'ind-1', title: 'EMA', source: 'plot(close)', language: 'pine' }]);
         unregisterLegendAction('pine-editor');
+    });
+});
+
+describe('indicator settings contributions', () => {
+    it('registers, order-sorts, replaces by id, and unregisters', () => {
+        const d1 = registerIndicatorSettings({ id: 'sa', order: 2, open: () => {} });
+        registerIndicatorSettings({ id: 'sb', order: 1, open: () => {} });
+        expect(indicatorSettings().map((s) => s.id)).toEqual(['sb', 'sa']);
+
+        const replacement = { id: 'sa', open: () => {} };
+        registerIndicatorSettings(replacement);
+        d1(); // stale disposer must NOT remove the replacement
+        expect(indicatorSettings().find((s) => s.id === 'sa')).toBe(replacement);
+
+        unregisterIndicatorSettings('sa');
+        unregisterIndicatorSettings('sb');
+        expect(indicatorSettings()).toHaveLength(0);
+    });
+
+    it('the shell opener opens the surface that stands for the indicator, and says whether one did', () => {
+        const seen: LegendIndicatorInfo[] = [];
+        const ctxs: unknown[] = [];
+        registerIndicatorSettings({
+            id: 'heat',
+            when: (ind) => ind.nativeType === 'heat',
+            open: (ctx, ind) => {
+                ctxs.push(ctx);
+                seen.push(ind);
+            },
+        });
+        const chart = {
+            indicators: () => [
+                { id: 'native-1', title: 'Heat', nativeType: 'heat' },
+                { id: 'native-2', title: 'Volume', nativeType: 'volume' },
+                { id: 'ind-1', title: 'EMA', source: 'plot(close)', language: 'pine' },
+            ],
+        } as never;
+        let builds = 0;
+        const open = indicatorSettingsOpenerFor(chart, () => ({ built: ++builds }) as never);
+
+        // `false` leaves the built-in dialog to open: another native, a script, an unknown id.
+        expect([open('native-2'), open('ind-1'), open('missing')]).toEqual([false, false, false]);
+        expect(seen).toHaveLength(0);
+
+        expect(open('native-1')).toBe(true);
+        expect(open('native-1')).toBe(true);
+        expect(seen[0]).toEqual({ id: 'native-1', title: 'Heat', nativeType: 'heat' });
+        expect(ctxs).toEqual([{ built: 1 }, { built: 2 }]); // never a cached context
+
+        unregisterIndicatorSettings('heat');
+        expect(open('native-1')).toBe(false); // read at call time: no re-wiring after a change
+    });
+
+    it('the lowest order answers when several stand for one indicator', () => {
+        const opened: string[] = [];
+        registerIndicatorSettings({ id: 'late', order: 5, open: () => void opened.push('late') });
+        registerIndicatorSettings({ id: 'first', order: 1, when: (ind) => ind.nativeType === 'heat', open: () => void opened.push('first') });
+        const chart = { indicators: () => [{ id: 'a', title: 'Heat', nativeType: 'heat' }, { id: 'b', title: 'EMA', source: 's' }] } as never;
+        const open = indicatorSettingsOpenerFor(chart, () => ({}) as never);
+        open('a');
+        open('b'); // the gated one does not stand for a script: the ungated one answers
+        expect(opened).toEqual(['first', 'late']);
+        unregisterIndicatorSettings('late');
+        unregisterIndicatorSettings('first');
     });
 });
 

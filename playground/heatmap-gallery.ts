@@ -526,6 +526,27 @@ const CASES: Record<string, GalleryCase> = {
             scale: { palette: 'viridis', transform: 'sqrt', robust: [0.9, 0.9995], below: 'hide' },
         }),
     },
+    unrecorded: {
+        title: 'Tiles · zoomed out over a stretch nobody recorded',
+        bars: () => BTC(6000, 31),
+        show: 6000,
+        pad: 10,
+        // Two stretches of columns are missing, and every column ends with its bar (one
+        // without an `end` would last until the next column, across the stretch). The
+        // stretches show nothing at any zoom, also where several columns share a pixel.
+        // Each starts after an even-numbered column of those kept, so that pooled in pairs
+        // the columns on its two sides share a pair: the case a stretch is painted over in.
+        heatmap: fixed(
+            { rows: { step: 10 } },
+            (bars) => {
+                const tf = bars[1]!.time - bars[0]!.time;
+                return bookColumns(bars, { step: 10, depth: 150, walls: 260, seed: 4 })
+                    .filter((_column, i) => !(i >= 4201 && i < 4700) && !(i >= 5300 && i < 5450))
+                    .map((column) => ({ ...column, end: column.time + tf }));
+            },
+            { mark: 'tiles', scale: { palette: 'viridis', transform: 'sqrt', robust: [0.9, 0.9995], below: 'hide' } },
+        ),
+    },
     'own-pane': {
         title: 'Own pane · rows that are not prices (distance from the mean, by lookback)',
         bars: () => BTC(),

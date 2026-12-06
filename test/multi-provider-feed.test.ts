@@ -770,6 +770,76 @@ describe('session flag propagation (provider seam)', () => {
     });
 });
 
+describe('the all-hours session (provider seam)', () => {
+    /** One provider, two symbols: ALLH declares an all-hours tape, PLAIN does not. */
+    const boot = async (opts: { symbolInfo?: boolean } = {}) => {
+        const asked: Array<{ ticker: string; via: string; session: unknown }> = [];
+        const provider: DataProvider = {
+            getBars(ticker, _tf, range) {
+                asked.push({ ticker, via: 'getBars', session: range.session });
+                return Promise.resolve(makeBars(range.limit ?? 10));
+            },
+            listSymbols: () => Promise.resolve([{ ticker: 'ALLH' }, { ticker: 'PLAIN' }]),
+            subscribe(ticker, _tf, _onBar, o) {
+                asked.push({ ticker, via: 'subscribe', session: o?.session });
+                return () => {};
+            },
+            ...(opts.symbolInfo === false
+                ? {}
+                : {
+                      getSymbolInfo: (ticker: string) =>
+                          Promise.resolve({ ticker, session: '0930-1600', session_extended: '0400-2000', ...(ticker === 'ALLH' ? { session_all: '2100-2000' } : {}) }),
+                  }),
+        };
+        const store = new BarStore();
+        const feed = new MultiProviderFeed(store);
+        feed.registerProvider('edgx', provider);
+        await feed.ready();
+        return { feed, store, asked };
+    };
+
+    it("rides getBars, loadRange and subscribe as 'all' for a symbol that declares session_all", async () => {
+        const { feed, store, asked } = await boot();
+        await feed.load({ symbol: 'ALLH', timeframe: '60', bars: 5, session: 'all' });
+        await feed.loadRange!({ symbol: 'ALLH', timeframe: '5', session: 'all' }, { from: 0, limit: 5 });
+        feed.subscribe({ symbol: 'ALLH', timeframe: '60', session: 'all' }, () => {})();
+        expect(asked.map((a) => a.session)).toEqual(['all', 'all', 'all']);
+        // …and caches apart from the extended tape of the same symbol.
+        expect(store.get(seriesKey('edgx', 'ALLH', '60', 'all'))).toBeDefined();
+        expect(store.get(seriesKey('edgx', 'ALLH', '60', 'extended'))).toBeUndefined();
+    });
+
+    it("asks for 'extended' — never 'all' — on a symbol that declares no session_all, and shares its extended series", async () => {
+        const { feed, store, asked } = await boot();
+        await feed.load({ symbol: 'PLAIN', timeframe: '60', bars: 5, session: 'all' });
+        await feed.loadRange!({ symbol: 'PLAIN', timeframe: '5', session: 'all' }, { from: 0, limit: 5 });
+        feed.subscribe({ symbol: 'PLAIN', timeframe: '60', session: 'all' }, () => {})();
+        expect(asked.map((a) => a.session)).toEqual(['extended', 'extended', 'extended']);
+        expect(store.get(seriesKey('edgx', 'PLAIN', '60', 'extended'))).toBeDefined();
+        expect(store.get(seriesKey('edgx', 'PLAIN', '60', 'all'))).toBeUndefined();
+        // The extended request that follows is the same series.
+        const all = await feed.load({ symbol: 'PLAIN', timeframe: '60', bars: 5, session: 'all' });
+        const extended = await feed.load({ symbol: 'PLAIN', timeframe: '60', bars: 5, session: 'extended' });
+        expect(extended).toEqual(all);
+        expect(asked.every((a) => a.session !== 'all')).toBe(true);
+    });
+
+    it("a provider with no symbol metadata is never asked for 'all'", async () => {
+        const { feed, asked } = await boot({ symbolInfo: false });
+        await feed.load({ symbol: 'ALLH', timeframe: '60', bars: 5, session: 'all' });
+        feed.subscribe({ symbol: 'ALLH', timeframe: '60', session: 'all' }, () => {})();
+        expect(asked.map((a) => a.session)).toEqual(['extended', 'extended']);
+    });
+
+    it('the regular and extended requests of a symbol that declares session_all are untouched', async () => {
+        const { feed, asked } = await boot();
+        await feed.load({ symbol: 'ALLH', timeframe: '60', bars: 5, session: 'extended' });
+        await feed.load({ symbol: 'ALLH', timeframe: '60', bars: 5, session: 'regular' });
+        await feed.load({ symbol: 'ALLH', timeframe: '60', bars: 5 });
+        expect(asked.map((a) => a.session)).toEqual(['extended', 'regular', undefined]);
+    });
+});
+
 describe('symbol icons — routed to the OWNING provider (resolveSymbolIcon)', () => {
     const withIcons = (served: string[], url: (t: string) => string | undefined) => {
         const { provider } = fakeProvider(served);
