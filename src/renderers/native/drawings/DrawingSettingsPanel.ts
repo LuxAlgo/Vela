@@ -449,6 +449,29 @@ export class DrawingSettingsPanel {
         else p.style.bottom = `${H - bar.y + gap}px`;
     }
 
+    /** The chart was resized: nudge a panel hung off the toolbar back inside the chart, keeping
+     *  any offset the member dragged it by. A panel the layout places itself (centered, or
+     *  filling the shell on mobile) is left to its CSS. */
+    keepInView(): void {
+        const p = this.ui?.panel;
+        if (!p || p.style.position !== 'absolute') return;
+        const host = this.host.getBoundingClientRect();
+        if (host.width === 0 || host.height === 0) return;
+        const edge = 4;
+        const room = host.height - edge * 2;
+        const r = p.getBoundingClientRect();
+        if (r.height > room) p.style.maxHeight = `${room}px`;
+        const h = Math.min(r.height, room);
+        const dx = Math.max(host.left + edge, Math.min(r.left, host.right - r.width - edge)) - r.left;
+        const dy = Math.max(host.top + edge, Math.min(r.top, host.bottom - h - edge)) - r.top;
+        if (dx === 0 && dy === 0) return;
+        // offsetLeft/offsetTop leave out a drag's transform, so moving the base by the overflow
+        // moves what is on screen by the same amount.
+        p.style.left = `${p.offsetLeft + dx}px`;
+        p.style.top = `${p.offsetTop + dy}px`;
+        p.style.bottom = '';
+    }
+
     close(): void {
         this.menu?.hide();
         this.menu = null;

@@ -11,6 +11,7 @@ All notable changes to Vela, newest first.
 ### Fixed
 
 - **A zoomed-out heatmap no longer paints a stretch that holds no column.** A heatmap column lasts until its `end`, and the time from there to the next column shows nothing: a period nobody recorded, for example. Zoomed in, that was already so. Zoomed out far enough for several columns to share a pixel, the columns on each side of such a stretch could be drawn as one, and their values ran across it as bands: the last column before it and the first one after, painted over hours where there was nothing. The stretch now stays empty at every zoom, on the GPU and on the canvas painter, and the pointer reads nothing there. Columns are also shared out by the pixels they really cover, so a thin wall beside a long empty stretch keeps its pixel.
+- **A resize no longer ends a drawing edit.** Any change in the chart's size used to close an open drawing's quick toolbar and settings panel, and end an inline text edit. On a phone, focusing a field in the panel opens the on-screen keyboard, the keyboard resizes the chart, and the panel closed before anything could be typed. The same happened on desktop when the window was resized or the host called `chart.resize()`. The toolbar, the panel and the text editor now stay open, and the toolbar and panel are moved back inside the chart if the new size leaves them outside it.
 
 ## [0.11.1]
 

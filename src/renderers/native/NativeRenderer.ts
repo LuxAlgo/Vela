@@ -4713,7 +4713,7 @@ export class NativeRenderer implements IChartRenderer {
         // bar/price, so drop it (LWC hides the crosshair until the next move).
         this.scene.crosshair = null;
         this.layoutPanes();
-        this.userDrawings?.onResize(); // dismiss the settings popup on a resize
+        this.userDrawings?.onResize(); // keep an open drawing edit in view
         if (!this.didInitialFit && this.coords.barCount > 0) {
             this.fitContent();
             this.didInitialFit = true;
