@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **A drawing's quick toolbar fits a narrow chart.** The toolbar was one row however wide it grew, so on a narrow chart, such as a phone in portrait, a long toolbar ran past the chart's edge and its last buttons (settings, lock, delete and more) were cut off out of reach. It now stays inside the chart and wraps onto a second row when it has to, with those four buttons kept together. On a chart wide enough for one row nothing changes.
+
 ## [0.11.3]
 
 ### Added
