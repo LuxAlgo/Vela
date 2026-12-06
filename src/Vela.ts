@@ -79,6 +79,8 @@ export class Vela {
         registerClassicIndicators();
         registerCompare();
         const element = resolveElement(container);
+        // Before the renderer mounts, so its first measurement already sees the height.
+        if (options.height !== undefined) element.style.height = typeof options.height === 'number' ? `${options.height}px` : options.height;
         const theme = resolveTheme(options.theme);
         const display = {
             currentPriceLine: options.currentPriceLine ?? true,
