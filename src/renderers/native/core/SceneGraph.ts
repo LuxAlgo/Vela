@@ -25,7 +25,8 @@ export interface HighlightArea {
 
 /** Session time bands (the `sessionZones` feature): `[start, end)` epoch-ms pairs a
  *  host derives from its market calendar. Day-split tapes populate `pre`/`post`;
- *  overnight roll tapes populate the single `extended` phase instead. The
+ *  overnight roll tapes populate the single `extended` phase instead; an all-hours
+ *  tape adds `overnight`, its hours outside the extended tape. The
  *  renderer shades them with the config's session colors (`ChartStyle.sessions`),
  *  behind grid + data — null means the market has no session structure at all
  *  (continuous venues). */
@@ -33,6 +34,7 @@ export interface SessionZones {
     pre: ReadonlyArray<readonly [number, number]>;
     post: ReadonlyArray<readonly [number, number]>;
     extended: ReadonlyArray<readonly [number, number]>;
+    overnight?: ReadonlyArray<readonly [number, number]>;
 }
 
 /** Price-axis display mode: absolute price, percent change vs a visible baseline, or
@@ -275,6 +277,7 @@ export class SceneGraph {
         for (const [from, to] of this.sessionZones.pre) out.push({ from, to, color: this.style.sessions.premarketColor });
         for (const [from, to] of this.sessionZones.post) out.push({ from, to, color: this.style.sessions.postmarketColor });
         for (const [from, to] of this.sessionZones.extended) out.push({ from, to, color: this.style.sessions.extendedColor });
+        for (const [from, to] of this.sessionZones.overnight ?? []) out.push({ from, to, color: this.style.sessions.overnightColor });
         return out;
     }
 

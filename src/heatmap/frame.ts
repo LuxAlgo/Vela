@@ -80,6 +80,8 @@ export class HeatFramer {
     private xmap = new Float32Array(0);
     private ymap = new Float32Array(0);
     private xRuns = new Int32Array(0);
+    /** The frame's columns that are followed by a stretch without one (see `compute`). */
+    private readonly breaks: number[] = [];
 
     /** Let go of the window and the buffers (the heatmap they were for is gone). */
     reset(): void {
@@ -109,10 +111,28 @@ export class HeatFramer {
         if (i1 < i0) return null;
         const maxSide = Math.max(256, input.maxSide);
         const slotX = (t: number): number => coords.logicalToX(coords.timeToLogical(t) - 0.5) * dpr;
+        // The visible columns that end before the next one starts: after each, a stretch
+        // holds no column. Buckets pool columns by index, whatever the time between them,
+        // so these are what keeps a bucket from being painted over such a stretch.
+        const breaks = this.breaks;
+        breaks.length = 0;
+        let emptyPx = 0;
+        // (Up to the last visible column itself: the one after it starts past the right
+        // edge, and may share its bucket.)
+        for (let i = i0; i <= i1 && i < last; i += 1) {
+            const end = grid.endAt(i, coords.barInterval);
+            const next = grid.timeAt(i + 1);
+            if (!(end < next)) continue;
+            breaks.push(i);
+            if (i === i1) continue;
+            const width = Math.min(wPx, slotX(next)) - Math.max(0, slotX(end));
+            if (width > 0) emptyPx += width;
+        }
         // Pool columns until the visible ones number at most one per pixel OF THE WIDTH
-        // THEY COVER: columns that fill a tenth of the view share a tenth of its pixels.
+        // THEY COVER: columns that fill a tenth of the view share a tenth of its pixels,
+        // and a stretch without columns counts for none.
         // The extra one is the bucket a view that starts mid-bucket adds.
-        const spanX = Math.min(wPx, slotX(grid.endAt(i1, coords.barInterval))) - Math.max(0, slotX(grid.timeAt(i0)));
+        const spanX = Math.min(wPx, slotX(grid.endAt(i1, coords.barInterval))) - Math.max(0, slotX(grid.timeAt(i0))) - emptyPx;
         const acrossPx = Number.isFinite(spanX) ? Math.max(1, Math.min(wPx, Math.ceil(spanX))) : wPx;
         let level = 0;
         while (Math.ceil((i1 - i0 + 1) / 2 ** level) + 1 > Math.max(2, Math.min(acrossPx, maxSide))) level += 1;
@@ -152,10 +172,8 @@ export class HeatFramer {
 
         xmap.fill(-1, 0, wPx * 2);
         const gx = input.gap[0] * dpr;
-        for (let b = bv0; b <= bv1; b += 1) {
-            const g0 = Math.max(b * 2 ** level, first);
-            const g1 = Math.min((b + 1) * 2 ** level - 1, last);
-            if (g1 < g0) continue;
+        /** Give the pixels under the grid columns `g0` to `g1`, which follow one another without a break, to window column `c`. */
+        const place = (c: number, g0: number, g1: number): void => {
             let x0 = slotX(grid.timeAt(g0));
             let x1 = slotX(grid.endAt(g1, coords.barInterval));
             if (gx > 0 && x1 - x0 > gx * 3) {
@@ -168,12 +186,28 @@ export class HeatFramer {
             // A column narrower than a pixel still gets the pixel it starts in.
             if (pb <= pa && x1 > x0 && pa < wPx && x1 > 0) pb = pa + 1;
             const width = Math.max(1, x1 - x0);
-            const c = b - win.b0;
             for (let px = pa; px < pb; px += 1) {
                 // The fraction stays under 1 so the integer part is always the column.
                 xmap[px * 2] = c + Math.min(0.999, Math.max(0, (px + 0.5 - x0) / width));
                 xmap[px * 2 + 1] = width;
             }
+        };
+        let br = 0;
+        for (let b = bv0; b <= bv1; b += 1) {
+            const g0 = Math.max(b * 2 ** level, first);
+            const g1 = Math.min((b + 1) * 2 ** level - 1, last);
+            if (g1 < g0) continue;
+            const c = b - win.b0;
+            // A bucket whose columns stand on both sides of an empty stretch is placed in
+            // parts, one per side: the stretch itself keeps no pixel. Each part shows the
+            // bucket's pooled values, which is at most a bucket's width of the other side's.
+            while (br < breaks.length && breaks[br]! < g0) br += 1;
+            let from = g0;
+            for (; br < breaks.length && breaks[br]! < g1; br += 1) {
+                place(c, from, breaks[br]!);
+                from = breaks[br]! + 1;
+            }
+            place(c, from, g1);
         }
         const xRuns = this.xRuns;
         let xRunCount = 0;

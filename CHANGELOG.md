@@ -4,9 +4,31 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **A plugin can give an indicator its own settings surface.** `registerIndicatorSettings({ id, when, open })` opens what you build in place of the built-in settings dialog, for the indicators `when` picks: from the gear on the legend row, a double-click on the row, the object tree's settings entry and `chart.renderer.openIndicatorSettings(id)`. Every other indicator keeps the dialog. The indicator's inputs are unchanged, so your surface reads and writes them through the chart, and a saved layout behaves as before. Legend actions, callouts and settings surfaces can now tell native indicators apart: the indicator they receive carries `nativeType`. A custom renderer supports it by implementing `setIndicatorSettingsOpener`; one that does not keeps opening its own dialog.
+
 ### Fixed
 
+- **A zoomed-out heatmap no longer paints a stretch that holds no column.** A heatmap column lasts until its `end`, and the time from there to the next column shows nothing: a period nobody recorded, for example. Zoomed in, that was already so. Zoomed out far enough for several columns to share a pixel, the columns on each side of such a stretch could be drawn as one, and their values ran across it as bands: the last column before it and the first one after, painted over hours where there was nothing. The stretch now stays empty at every zoom, on the GPU and on the canvas painter, and the pointer reads nothing there. Columns are also shared out by the pixels they really cover, so a thin wall beside a long empty stretch keeps its pixel.
 - **The `height` option sizes the chart.** `new Vela(container, { height })` used to accept a height and ignore it, so a container with no height of its own showed a blank chart. A number now sets the container's height in pixels, and a string sets any CSS length, such as `'60vh'`. Without the option, the container keeps the height your CSS gives it.
+
+## [0.11.1]
+
+### Added
+
+- **All Hours, a third trading session.** On a market that trades outside its extended hours, such as stocks with an overnight session, the chart can now show every session. Pass `session: 'all'` as a chart option or to `chart.setMarket`, pick **All hours** in the bottom bar's session dropdown, or choose it in the chart settings. The overnight hours are shaded in a color of their own, which you can change in the settings beside the pre-market and post-market colors, and the market status badge reads **Overnight**, with a moon icon, while the market is open outside its extended hours. The choice appears for a symbol whose data source declares `session_all` in its symbol info, the whole tape with every session (`'2100-2000'` for a trading day that starts at 21:00 the evening before). The source then receives `session: 'all'` with its bar, live and calendar requests. On any other symbol nothing changes: the third choice is not shown, and a chart set to `'all'` shows and requests the extended session. The regular and extended sessions work as before. In TypeScript, `MarketSession` now includes `'all'`: code that copies a chart's session into a type of its own that lists only `'regular'` and `'extended'` must add it.
+
+### Changed
+
+- **A clearer market status badge.** The badge now wears the same color as the chart's shading for each session: amber before the open, blue after the close and in extended hours, purple overnight. Pre-Market and Post-Market show a half sun with its rays over the horizon and an arrow up or down, which reads at the badge's small size, Market Closed shows a circle with a bar across it, and Market Holiday a calendar crossed out.
+- **The session switch in the bottom bar is now a dropdown.** On a market with trading sessions, the bar shows the current session's short name (RTH, ETH or ALL); clicking it opens a menu that lists the sessions the symbol has — regular trading hours, extended trading hours and, where the market has one, all hours — with the current one marked. It replaces the row of RTH and ETH buttons, picks the same sessions, and still hides on a market without sessions.
+
+## [0.11.0]
+
+### Added
+
+- **Heatmap cells can draw as ellipses.** A heatmap's `mark` now takes `'ellipses'`: each cell draws a soft-edged ellipse as wide as its cell and as tall as its value makes it, flat for a small value and round for a large one. Large values side by side fuse into a band, so a size that rests at a price for a while reads as one mark that thickens and thins with it, and the smallest values stay visible as a row of fine marks. Every column keeps its own ellipse however far you zoom out. Give the scale a ramp whose low end is transparent and small values fade out instead of ending at a hard edge. Ellipses take labels, contour lines, two ramps split at a price and the pointer readout like the other marks, and draw the same on the GPU and on the canvas painter.
 
 ## [0.10.21]
 

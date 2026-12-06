@@ -9,7 +9,7 @@ import { gapOf, type HeatmapPayload } from '../src/heatmap/layer';
 import { HEATMAP_OVERLAY_ID } from '../src/heatmap/overlay';
 import { buildLut, LUT_SIZE } from '../src/heatmap/palettes';
 import { surfaceStride } from '../src/heatmap/paint2d';
-import { beadSize, colorIndex, contourBand, dotSize, quantile, rampPosition, resolveContours, resolveScale, transformValue } from '../src/heatmap/scale';
+import { beadSize, colorIndex, contourBand, dotSize, ELLIPSE_EDGE, ELLIPSE_FEATHER, ellipseHeight, ellipseWidth, quantile, rampPosition, resolveContours, resolveScale, transformValue } from '../src/heatmap/scale';
 import { CoordinateSystem } from '../src/renderers/native/core/CoordinateSystem';
 import { rendererLayers, unregisterRendererLayer } from '../src/renderers/native/layers';
 import { NativeRenderer } from '../src/renderers/native/NativeRenderer';
@@ -291,6 +291,19 @@ describe('heatmap color scale', () => {
         expect(beadSize(0, 2)).toBe(0.5); // never thinner than a pixel
     });
 
+    it('sizes an ellipse flat for the weakest value, and wider than its cell for the strongest', () => {
+        // The width starts at the cell's and gains a quarter; the height carries the value,
+        // from a sliver to the whole row.
+        expect([ellipseWidth(0), ellipseHeight(0)]).toEqual([1, 0.12]);
+        expect(ellipseHeight(0.5)).toBeCloseTo(0.62);
+        expect(ellipseWidth(1)).toBeCloseTo(1.27);
+        expect(ellipseHeight(1)).toBe(1);
+        // The part an ellipse inks whole stays inside its cell: only its soft edge reaches
+        // into the next one.
+        expect(ELLIPSE_EDGE).toBe(1 - ELLIPSE_FEATHER / 2);
+        expect((ELLIPSE_EDGE - ELLIPSE_FEATHER / 2) * ellipseWidth(1)).toBeLessThan(1);
+    });
+
     it('coarsens the canvas painter’s surface only past its pixel budget', () => {
         expect(surfaceStride(500 * 400)).toBe(1);
         expect(surfaceStride(900 * 480)).toBe(2);
@@ -419,6 +432,73 @@ describe('heatmap frame', () => {
         // A column starts half a bar left of where its time's candle would be centered.
         const x = coords.logicalToX(coords.timeToLogical(start + 301 * 1000 + 500) - 0.5);
         expect(frameCellAt(f, x, coords.priceToY(105, PRICES, PANE))!.value).toBe(999);
+    });
+
+    describe('a stretch that holds no column, seen from far', () => {
+        /**
+         * 2,000 one-minute bars over 500 pixels. `held` columns on the first bars (7 in
+         * the row at 155), nothing for 900 bars, then one column on bar 1900 (9 in the row
+         * at 125). Every column says where it ends, so the stretch between is empty.
+         */
+        function gapped(held: number, rightOffset = 0.5): { f: NonNullable<ReturnType<HeatFramer['compute']>>; at: (bar: number, price: number) => number | null | undefined; grid: HeatmapGrid; times: number[] } {
+            const { coords, times } = chart(2000, 0.25, 500, 400);
+            coords.setViewport({ barSpacing: 0.25, rightOffset });
+            const grid = new HeatmapGrid({ rows: { step: 10 }, aggregate: 'max' });
+            const cols: HeatmapColumn[] = [];
+            for (let i = 0; i < held; i += 1) cols.push({ time: times[i]!, end: times[i]! + MIN, prices: [155], sizes: [7] });
+            cols.push({ time: times[1900]!, end: times[1900]! + MIN, prices: [125], sizes: [9] });
+            grid.set(cols);
+            const f = new HeatFramer().compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!;
+            const at = (bar: number, price: number): number | null | undefined => frameCellAt(f, coords.logicalToX(bar), coords.priceToY(price, PRICES, PANE))?.value;
+            return { f, at, grid, times };
+        }
+
+        // Pooled four to a bucket, the last held column and the far one share a bucket for
+        // three of every four counts, and stand in buckets of their own for the fourth.
+        it.each([996, 997, 998, 999, 1000, 1001])('stays empty, wherever the columns fall in their buckets (%i held)', (held) => {
+            const { f, at, grid, times } = gapped(held);
+            expect(f.win.level).toBeGreaterThanOrEqual(1);
+            expect(grid.valueAt(times[1400]!, 155)).toBeNull();
+            for (const bar of [1010, 1200, 1400, 1650, 1890]) {
+                expect(at(bar, 155), `bar ${bar}, the held columns' row`).toBeUndefined();
+                expect(at(bar, 125), `bar ${bar}, the far column's row`).toBeUndefined();
+            }
+            // The columns on each side are still where they belong.
+            expect(at(500, 155)).toBe(7);
+            expect(at(held - 8, 155)).toBe(7);
+            expect(at(1900, 125)).toBe(9);
+        });
+
+        it.each([997, 998, 999, 1000])('stays empty up to the edge of the view when the next column is past it (%i held)', (held) => {
+            // Scrolled 400 bars back: the view ends on bar 1599, inside the stretch, and the
+            // far column is off screen to the right.
+            const { f, at } = gapped(held, -399.5);
+            expect(f.win.level).toBeGreaterThanOrEqual(1);
+            for (const bar of [1010, 1200, 1400, 1590]) expect(at(bar, 155), `bar ${bar}`).toBeUndefined();
+            expect(f.xmap[(f.wPx - 1) * 2]).toBe(-1);
+            expect(at(500, 155)).toBe(7);
+        });
+
+        it('counts for nothing when columns are pooled: they share the pixels they cover', () => {
+            // 1,000 columns over 250 of the 500 pixels, and one more far to the right. Pooled
+            // by the pixels from the first column to the last, they would be two to a pixel.
+            const { f } = gapped(1000);
+            expect(f.win.level).toBe(3);
+            const painted = new Set<number>();
+            for (let i = 0; i < f.xRunCount; i += 1) for (let px = f.xRuns[i * 3 + 1]!; px < f.xRuns[i * 3 + 2]!; px += 1) painted.add(px);
+            expect(painted.size).toBeGreaterThanOrEqual(250);
+            expect(painted.size).toBeLessThanOrEqual(252);
+        });
+
+        it('is as wide as it is: two columns a pixel apart are not kept apart', () => {
+            // Columns every bar, each ending where the next starts but for one that ends
+            // a second early: nothing a pixel can show.
+            const { coords, times } = chart(2000, 0.25, 500, 400);
+            const grid = new HeatmapGrid({ rows: { step: 10 }, aggregate: 'max' });
+            grid.set(times.map((time, i) => ({ time, end: time + (i === 1000 ? MIN - 1000 : MIN), prices: [155], sizes: [7] })));
+            const f = new HeatFramer().compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!;
+            for (let px = 0; px < f.wPx; px += 1) expect(f.xmap[px * 2], `pixel ${px}`).toBeGreaterThanOrEqual(0);
+        });
     });
 
     it('pools rows that cover only part of the pane by the pixels they cover', () => {

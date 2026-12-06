@@ -9,7 +9,7 @@
 // The page also carries the frame-rate benchmark the capture script drives:
 //   await heatGallery.bench({ frames })   pans and zooms the chart every frame and times it
 import { Vela } from '../src/index';
-import { defineHeatmap, stableSeriesId, type HeatmapColumn, type HeatmapGrid, type HeatmapDefinition, type HeatmapView, type OHLCV, type SeriesSpec } from '../src/plugin';
+import { defineHeatmap, stableSeriesId, type HeatmapColorStop, type HeatmapColumn, type HeatmapGrid, type HeatmapDefinition, type HeatmapView, type OHLCV, type SeriesSpec } from '../src/plugin';
 import { HeatmapLayer } from '../src/heatmap/layer';
 import { gpuHeatmapContext, gpuHeatmapIsSoftware } from '../src/heatmap/paintGl';
 import { liquidationColumns } from './heatmap-demos';
@@ -99,6 +99,77 @@ function bookColumns(bars: readonly OHLCV[], o: BookOptions): HeatmapColumn[] {
             }
             out.push({ time: b.time + (j * tf) / per, from: (midRow - o.depth + 0.5) * o.step, values });
         }
+    }
+    return out;
+}
+
+interface LevelOptions {
+    step: number;
+    /** Orders placed per bar. */
+    perBar: number;
+    /** How far from the price most orders are placed, in rows. */
+    reach: number;
+    seed: number;
+    /** The share of orders that build while they rest (default none): placed small, then
+     *  added to minute after minute until they are among the largest. */
+    build?: number;
+    /** How much the size at a price moves from one minute to the next, as a share of it (default 0.35). */
+    jitter?: number;
+}
+
+/**
+ * Resting orders as a book shows them over time. Each is placed at a price near the
+ * market, more often and larger at round prices, and stays there until the market trades
+ * through it or it is pulled: most within minutes, a few after hours. A row's value is the
+ * size resting at it, a little different every minute, so a level reads as a run of cells
+ * of about one size. An order that builds reads as a run of cells that grow.
+ */
+function levelColumns(bars: readonly OHLCV[], o: LevelOptions): HeatmapColumn[] {
+    const r = rng(o.seed);
+    const jitter = o.jitter ?? 0.35;
+    // (`last`: the size an order that builds ends at; 0 for one that keeps its size.)
+    let orders: Array<{ row: number; size: number; until: number; placed: number; last: number }> = [];
+    const out: HeatmapColumn[] = [];
+    // The book is already full when the chart starts: place orders for a while before it.
+    for (let i = -240; i < bars.length; i += 1) {
+        const b = bars[Math.max(0, i)]!;
+        const lo = Math.floor(b.low / o.step);
+        const hi = Math.floor(b.high / o.step);
+        orders = orders.filter((x) => x.until > i && (x.row < lo || x.row > hi));
+        const mid = Math.round(b.close / o.step);
+        for (let k = 0; k < o.perBar; k += 1) {
+            const side = r() < 0.5 ? -1 : 1;
+            const pick = r();
+            const round = pick < 0.06 ? 10 : pick < 0.3 ? 5 : 1;
+            const row = Math.round((mid + side * (1 + Math.floor(-Math.log(1 - r() * 0.98) * o.reach * 0.3))) / round) * round;
+            const size = Math.exp(bell(r) * 1.5) * (round === 10 ? 2.5 : round === 5 ? 1.5 : 1);
+            let life = (3 + Math.floor(Math.exp(r() * r() * 6.2))) * (round > 1 ? 2 : 1);
+            // An order that builds is there for a while: placed small, it ends among the largest.
+            let first = size;
+            let last = 0;
+            if (o.build !== undefined && r() < o.build) {
+                life = 30 + Math.floor(r() * 70);
+                first = 0.25 + r() * 0.35;
+                last = 9 + r() * 22;
+            }
+            if (row < lo || row > hi) orders.push({ row, size: first, until: i + life, placed: i, last });
+        }
+        if (i < 0 || orders.length === 0) continue;
+        let min = Infinity;
+        let max = -Infinity;
+        for (const x of orders) {
+            if (x.row < min) min = x.row;
+            if (x.row > max) max = x.row;
+        }
+        const values = new Float32Array(max - min + 1).fill(NaN);
+        for (const x of orders) {
+            // (Squared: on a square-root scale the mark then grows by as much every minute.)
+            const share = x.last > 0 ? ((i - x.placed) / (x.until - x.placed)) ** 2 : 0;
+            values[x.row - min] = (values[x.row - min]! || 0) + x.size + (x.last - x.size) * share;
+        }
+        // What rests at a price is never quite the same from one minute to the next.
+        for (let k = 0; k < values.length; k += 1) values[k] = values[k]! * (1 - jitter + 2 * jitter * r());
+        out.push({ time: b.time, from: (min + 0.5) * o.step, values });
     }
     return out;
 }
@@ -196,6 +267,18 @@ function clusters(bars: readonly OHLCV[]): HeatmapColumn[] {
     return aroundBars(bars, 20, 9, (_i, p, b) => Math.exp(bell(r) * 1.5) * (1 + 5 * Math.exp(-(((p - (b.high + b.low) / 2) / 90) ** 2))) * ((b.volume ?? 100) / 100));
 }
 
+/** The viridis ramp, fading in from nothing over its first third: small values stay faint. */
+const FADING_VIRIDIS: HeatmapColorStop[] = [
+    { at: 0, color: 'rgba(68,1,84,0)' },
+    { at: 0.33, color: '#482878' },
+    { at: 0.45, color: '#3e4989' },
+    { at: 0.57, color: '#31688e' },
+    { at: 0.69, color: '#26828e' },
+    { at: 0.8, color: '#35b779' },
+    { at: 0.9, color: '#b5de2b' },
+    { at: 1, color: '#fde725' },
+];
+
 const CASES: Record<string, GalleryCase> = {
     'tiles-threshold': {
         title: 'Tiles · resting orders over a threshold',
@@ -243,6 +326,64 @@ const CASES: Record<string, GalleryCase> = {
             },
             { mark: 'dots', colorbar: { title: 'Delta' }, scale: { palette: 'redgreen', mid: 0, robust: [0, 0.98] } },
         ),
+    },
+    ellipses: {
+        title: 'Ellipses · resting orders as soft volumes that fade in from nothing',
+        bars: () => BTC(),
+        show: 100,
+        pad: 4,
+        heatmap: fixed({ rows: { step: 20 } }, clusters, { mark: 'ellipses', colorbar: { title: 'Size' }, scale: { palette: FADING_VIRIDIS, transform: 'sqrt', robust: [0.3, 0.985], below: 'hide' } }),
+    },
+    'ellipses-dense': {
+        title: 'Ellipses · zoomed out, cells taller than wide',
+        bars: () => BTC(),
+        show: 330,
+        pad: 6,
+        heatmap: fixed({ rows: { step: 20 } }, clusters, { mark: 'ellipses', scale: { palette: FADING_VIRIDIS, transform: 'sqrt', robust: [0.3, 0.985], below: 'hide' } }),
+    },
+    'ellipses-levels': {
+        title: 'Ellipses · orders that rest at a price until the market takes them',
+        bars: () => walk(2400, 60_000, 22, 17, MIN, -0.25),
+        show: 90,
+        pad: 4,
+        heatmap: fixed({ rows: { step: 10 } }, (bars) => levelColumns(bars, { step: 10, perBar: 6, reach: 30, seed: 7 }), {
+            mark: 'ellipses',
+            colorbar: { title: 'Size' },
+            scale: { palette: FADING_VIRIDIS, transform: 'sqrt', robust: [0.05, 0.997] },
+        }),
+    },
+    'ellipses-levels-building': {
+        title: 'Ellipses · levels, some of them added to as they rest: their ellipses grow taller',
+        bars: () => walk(2400, 60_000, 22, 17, MIN, -0.25),
+        show: 110,
+        pad: 4,
+        heatmap: fixed({ rows: { step: 20 } }, (bars) => levelColumns(bars, { step: 20, perBar: 3, reach: 14, seed: 29, build: 0.05, jitter: 0.12 }), {
+            mark: 'ellipses',
+            colorbar: { title: 'Size' },
+            // (A top bound under the largest sizes: an order that builds ends as tall as its row.)
+            scale: { palette: FADING_VIRIDIS, transform: 'sqrt', max: 30, robust: [0.05, 1] },
+        }),
+    },
+    'ellipses-levels-far': {
+        title: 'Ellipses · the same orders from far: one ellipse per column still, each as tall as its value',
+        bars: () => walk(2400, 60_000, 22, 17, MIN, -0.25),
+        show: 1300,
+        pad: 30,
+        heatmap: fixed({ rows: { step: 25 } }, (bars) => levelColumns(bars, { step: 25, perBar: 6, reach: 30, seed: 7 }), {
+            mark: 'ellipses',
+            scale: { palette: FADING_VIRIDIS, transform: 'sqrt', robust: [0.05, 0.997] },
+        }),
+    },
+    'ellipses-two-tone': {
+        title: 'Ellipses · wide cells, two ramps split at the last price',
+        bars: () => BTC(420, 46),
+        show: 40,
+        pad: 3,
+        heatmap: fixed({ rows: { step: 10 } }, book(), {
+            mark: 'ellipses',
+            colorbar: true,
+            scale: { palette: 'fire', transform: 'sqrt', robust: [0.3, 0.995], below: 'hide', split: { at: 'last', below: 'ice' } },
+        }),
     },
     'classes-labels': {
         title: 'Tiles · 6 color classes, gaps, values in cells',
@@ -385,6 +526,27 @@ const CASES: Record<string, GalleryCase> = {
             scale: { palette: 'viridis', transform: 'sqrt', robust: [0.9, 0.9995], below: 'hide' },
         }),
     },
+    unrecorded: {
+        title: 'Tiles · zoomed out over a stretch nobody recorded',
+        bars: () => BTC(6000, 31),
+        show: 6000,
+        pad: 10,
+        // Two stretches of columns are missing, and every column ends with its bar (one
+        // without an `end` would last until the next column, across the stretch). The
+        // stretches show nothing at any zoom, also where several columns share a pixel.
+        // Each starts after an even-numbered column of those kept, so that pooled in pairs
+        // the columns on its two sides share a pair: the case a stretch is painted over in.
+        heatmap: fixed(
+            { rows: { step: 10 } },
+            (bars) => {
+                const tf = bars[1]!.time - bars[0]!.time;
+                return bookColumns(bars, { step: 10, depth: 150, walls: 260, seed: 4 })
+                    .filter((_column, i) => !(i >= 4201 && i < 4700) && !(i >= 5300 && i < 5450))
+                    .map((column) => ({ ...column, end: column.time + tf }));
+            },
+            { mark: 'tiles', scale: { palette: 'viridis', transform: 'sqrt', robust: [0.9, 0.9995], below: 'hide' } },
+        ),
+    },
     'own-pane': {
         title: 'Own pane · rows that are not prices (distance from the mean, by lookback)',
         bars: () => BTC(),
@@ -450,7 +612,7 @@ const CASES: Record<string, GalleryCase> = {
     // Loads for the benchmark: 20,000 columns of 400 rows, every cell holding a value.
     none: { title: 'Candles only (the baseline)', bars: () => BTC(20_000, 31), show: 300, heatmap: null, stress: true },
     ...Object.fromEntries(
-        (['tiles', 'beads', 'dots', 'smooth', 'surface'] as const).map((mark) => [
+        (['tiles', 'beads', 'dots', 'ellipses', 'smooth', 'surface'] as const).map((mark) => [
             `stress-${mark}`,
             {
                 title: `Load · ${mark}`,
