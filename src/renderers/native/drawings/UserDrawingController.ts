@@ -1124,9 +1124,13 @@ export class UserDrawingController implements IDrawingsRendererPort {
         this.render();
     }
 
+    /** The chart changed size. An edit in progress stays open: the toolbar and panel are pulled
+     *  back into view, and an inline text editor follows its drawing. Closing them here ended
+     *  every edit on a phone, where focusing a field opens the on-screen keyboard and the
+     *  keyboard resizes the chart. */
     onResize(): void {
-        this.finishTextEditor(true);
-        this.popup.close();
+        this.popup.keepInView();
+        this.layoutTextEditor();
         this.render();
     }
 
