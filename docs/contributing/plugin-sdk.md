@@ -318,7 +318,9 @@ Changing the rows empties the grid.
 **Columns.** A column is the values at one moment. Its `time` is when it starts (epoch
 milliseconds), and it lasts until the next column starts, or until its own `end`. Columns
 are independent of the chart's bars: several per bar, one per bar or one per several all
-work, and each lands on the time it covers. Give the values in one of three forms:
+work, and each lands on the time it covers. The time between a column's `end` and the next
+column shows nothing, at every zoom: give `end` to the column before a period you have no
+data for, or it is drawn across that period. Give the values in one of three forms:
 
 | Form | Shape |
 |---|---|
@@ -995,7 +997,7 @@ registerLegendAction({
 });
 ```
 
-- `ind` is a `LegendIndicatorInfo`: `{ id, title, source?, language? }` — `source`
+- `ind` is a `LegendIndicatorInfo`: `{ id, title, source?, language?, nativeType? }` — `source`
   is the script the indicator runs NOW (the same as `handle.source`, read at click time,
   so an in-place `updateCode` shows through); `language` is the language id of the
   engine running it (the same as `handle.language`: the indicator's `language` option,
@@ -1009,6 +1011,39 @@ registerLegendAction({
   re-project the rows already on screen).
 - The seam degrades gracefully: a custom renderer without `setLegendActions` simply never
   shows contributed legend actions (same rule as the sync ghost crosshair).
+
+## Indicator settings — `registerIndicatorSettings`
+
+Your own **settings surface** for some indicators, opened in place of the built-in settings
+dialog. The classic use: an indicator whose settings read better as a purpose-built panel
+(a histogram to drag, a palette to pick) than as a form of rows.
+
+```ts
+import { registerIndicatorSettings } from '@luxalgo/vela/plugin';
+
+registerIndicatorSettings({
+    id: 'mytool.heat-settings',
+    when: (ind) => ind.nativeType === 'mytool.heat', // the indicators it stands for
+    open: (ctx, ind) => myPanel.open(ctx, ind.id),   // ctx = the shell's WidgetContext
+});
+```
+
+- It answers **every way the chrome opens an indicator's settings**: the legend row's gear,
+  a double-click on the row, the object tree's settings entry and
+  `chart.renderer.openIndicatorSettings(id)`. The built-in dialog stays closed for the
+  indicators it stands for, and opens as before for every other one.
+- `ind` is the same `LegendIndicatorInfo` a legend action receives. Gate on `nativeType`
+  (the type id of a native indicator, `undefined` for a script) or on `language`.
+- The indicator's inputs stay what they are: read and write them through the chart
+  (`ctx.chart.indicators()`, then `inputValues()` and `setInputs()` on the handle). The
+  surface is a second way to the same settings, so a saved layout and the undo history
+  behave as they do with the dialog.
+- When several surfaces stand for one indicator the lowest `order` answers (registration
+  order breaks ties). The registry is read each time settings open, so a registration made
+  after the shell was built needs no `refreshActions()`.
+- Mount your surface in `ctx.host` (the themed widget root), like every kit component.
+- The seam degrades gracefully: a custom renderer without `setIndicatorSettingsOpener`
+  always opens its own dialog.
 
 ## Legend callouts — `registerLegendCallout`
 

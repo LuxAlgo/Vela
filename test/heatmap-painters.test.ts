@@ -51,12 +51,17 @@ interface Setup {
     value?: (r: () => number) => number;
     /** Split every third column at this share of its length: wide and narrow columns side by side. */
     uneven?: number;
+    /** Leave out the columns `[from, to)`, and end each column where the next would start:
+     *  a stretch that holds no column. */
+    hole?: readonly [number, number];
 }
 
 interface Painted {
     frame: HeatFrame;
     scale: ResolvedScale;
     look: HeatLook;
+    /** Where a time starts, in pixels of the frame. */
+    slotX: (time: number) => number;
 }
 
 function build(o: Setup): Painted {
@@ -77,12 +82,16 @@ function build(o: Setup): Painted {
         columnTimes.push(T0 + (i * MIN) / perBar);
         if (o.uneven && i % 3 === 1) columnTimes.push(T0 + ((i + o.uneven) * MIN) / perBar);
     }
+    const hole = o.hole;
     grid.set(
-        columnTimes.map((time) => ({
-            time,
-            from: 100,
-            values: Array.from({ length: rows }, () => (r() < (o.empty ?? 0.15) ? NaN : value(r))),
-        })),
+        columnTimes
+            .filter((_, i) => !hole || i < hole[0] || i >= hole[1])
+            .map((time) => ({
+                time,
+                ...(hole ? { end: time + MIN / perBar } : {}),
+                from: 100,
+                values: Array.from({ length: rows }, () => (r() < (o.empty ?? 0.15) ? NaN : value(r))),
+            })),
     );
     const frame = new HeatFramer().compute({
         grid,
@@ -94,7 +103,8 @@ function build(o: Setup): Painted {
         maxSide: 4096,
         splitPrice: o.split ?? null,
     })!;
-    return { frame, scale: resolveScale(o.scale, grid.sample()), look: { mark: o.mark, contours: resolveContours(o.contours, dpr, '#ffffff') } };
+    const slotX = (time: number): number => coords.logicalToX(coords.timeToLogical(time) - 0.5) * dpr;
+    return { frame, scale: resolveScale(o.scale, grid.sample()), look: { mark: o.mark, contours: resolveContours(o.contours, dpr, '#ffffff') }, slotX };
 }
 
 /** How many pixels the canvas painter and the shader disagree on, and the first of them. */
@@ -337,6 +347,41 @@ describe('the canvas painter draws what the shader draws', () => {
             expectSame('bounds that hide', { mark, scale: { min: 0.7, max: 2.3, below: 'hide', above: 'hide' }, seed: seed++, value: tenths });
             expectSame('ten classes', { mark, scale: { min: 0, max: 3, steps: 10 }, seed: seed++, value: tenths });
             expectSame('a contour every tenth', { mark, scale: { min: 0, max: 3 }, contours: { step: 0.1 }, seed: seed++, value: tenths });
+        }
+    });
+});
+
+describe('a stretch that holds no column, seen from far', () => {
+    it('is left clear by both painters, for every mark, wherever the columns beside it fall in their buckets', () => {
+        // Eight columns a bar over two pixels a bar: pooled, eight to a bucket. Columns 80
+        // and before stand left of the stretch; the first one after it shares their bucket
+        // or starts the next, by where the stretch begins.
+        let seed = 700;
+        for (const mark of MARKS) {
+            for (const from of [81, 83, 86, 88]) {
+                const hole = [from, from + 80] as const;
+                const o: Setup = { mark, scale: { min: 0, max: 120 }, seed: seed++, barSpacing: 2, perBar: 8, hole, empty: 0, value: (next) => 20 + Math.round(next() * 100) };
+                const p = build(o);
+                const label = `${mark}, columns ${hole[0]} to ${hole[1]} left out`;
+                expect(p.frame.win.level, label).toBeGreaterThanOrEqual(1);
+                expectSame(label, o);
+                const data = (new CanvasHeatPainter().paint(p.frame, p.scale, p.look)!.source as unknown as { image: ImageData }).image.data;
+                const xa = Math.ceil(p.slotX(T0 + (hole[0] * MIN) / 8)) + 1;
+                const xb = Math.floor(p.slotX(T0 + (hole[1] * MIN) / 8)) - 1;
+                expect(xb - xa, label).toBeGreaterThanOrEqual(12);
+                const inked = (x: number): number => {
+                    let n = 0;
+                    for (let y = 0; y < p.frame.hPx; y += 1) if (data[(y * p.frame.wPx + x) * 4 + 3]! > 0) n += 1;
+                    return n;
+                };
+                for (let x = xa; x < xb; x += 1) {
+                    expect(p.frame.xmap[x * 2], `${label}, pixel ${x}`).toBe(-1);
+                    expect(inked(x), `${label}, pixel ${x}`).toBe(0);
+                }
+                // Not a blank frame: the columns on each side are painted.
+                expect(inked(xa - 5), label).toBeGreaterThan(0);
+                expect(inked(xb + 5), label).toBeGreaterThan(0);
+            }
         }
     });
 });
