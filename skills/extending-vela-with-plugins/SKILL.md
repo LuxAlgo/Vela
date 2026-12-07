@@ -1,6 +1,6 @@
 ---
 name: extending-vela-with-plugins
-description: Extends Vela charts through the public plugin SDK (@luxalgo/vela/plugin) - topbar buttons and right-click menu rows (registerWidgetAction), overlays and per-chart behavior (registerWidgetAttachment), docked side panels (registerSidePanel), custom chart types, renderer layers, native indicators, heatmaps (defineHeatmap), custom drawing tools (defineDrawing), legend actions, drawing actions, saved state and shell defaults. Use when adding a feature, button, menu entry, panel, overlay, chart style or drawing tool to a Vela chart or VelaWorkspace, or packaging such features as a plugin, instead of forking Vela or reaching into its DOM.
+description: Extends Vela charts through the public plugin SDK (@luxalgo/vela/plugin) - topbar buttons and right-click menu rows (registerWidgetAction), overlays and per-chart behavior (registerWidgetAttachment), docked side panels (registerSidePanel), custom chart types, renderer layers, native indicators, heatmaps (defineHeatmap), custom drawing tools (defineDrawing), legend actions, an indicator's own settings surface (registerIndicatorSettings), drawing actions, saved state and shell defaults. Use when adding a feature, button, menu entry, panel, overlay, chart style, drawing tool or custom indicator settings to a Vela chart or VelaWorkspace, or packaging such features as a plugin, instead of forking Vela or reaching into its DOM.
 license: Apache-2.0
 ---
 
@@ -23,6 +23,7 @@ and Vela projects them into its chrome; it never edits Vela's DOM.
 | A computed study without a script | `registerNativeIndicator` |
 | A heatmap: values over time and price as colored cells (an order book, liquidation levels) | `defineHeatmap` (`source(ctx)` fills `ctx.grid`; `view.scale` maps values to colors; add it with `chart.addNativeIndicator(type)`) |
 | Buttons or badges on legend rows | `registerLegendAction`, `registerLegendCallout` |
+| Your own settings surface for an indicator, in place of the built-in dialog | `registerIndicatorSettings` (`when(indicator)`, `open(ctx, indicator)`; it answers the legend gear, a double-click on the row and the object tree's settings entry) |
 | A drawing tool the user places from the drawing toolbar | `defineDrawing` (`shapes(ctx)` returns what to paint; the `using-vela-drawing-tools` skill has a full example) |
 | A button on a selected drawing's toolbar and settings dialog, or a row in its menus | `registerDrawingAction` (`when(drawing)`, `run(ctx, drawing)`; list `'menu'` in `surfaces` for a row in the toolbar's overflow menu and in the right-click menu over a drawing) |
 | State saved with the chart's document | `registerStatePersistence` |
@@ -82,6 +83,34 @@ registerSidePanel({
 });
 ```
 
+## Example: your own settings for one indicator
+
+```ts
+import { registerIndicatorSettings } from '@luxalgo/vela/plugin';
+
+registerIndicatorSettings({
+    id: 'acme.zscore-settings',
+    // `nativeType` is a native indicator's type id; a script has none, so gate those on `language`.
+    when: (ind) => ind.nativeType === 'acme.zscore',
+    open: (ctx, ind) => {
+        // The indicator's inputs ARE its settings: read and write them through its handle.
+        const handle = () => ctx.chart.indicators().find((h) => h.id === ind.id);
+        const panel = document.createElement('dialog');
+        const length = Object.assign(document.createElement('input'), { type: 'number', value: String(handle()?.inputValues().length ?? 20) });
+        length.addEventListener('change', () => handle()?.setInputs({ length: Number(length.value) }));
+        panel.append(length);
+        panel.addEventListener('close', () => panel.remove());
+        ctx.host.append(panel);
+        panel.showModal();
+    },
+});
+```
+
+`open` runs in place of the built-in settings dialog wherever the chrome opens that indicator's
+settings: the gear on its legend row, a double-click on the row, the object tree's settings
+entry and `chart.renderer.openIndicatorSettings(id)`. Every other indicator keeps the dialog.
+The registry is read each time settings open, so this hook needs no `refreshActions()`.
+
 ## Rules
 
 1. **Register at import time, before charts are built.** A chart built later picks the
@@ -110,7 +139,9 @@ registerSidePanel({
 1. Typecheck: descriptors are typed.
 2. Build a chart after the registrations and exercise each contribution in the browser: the
    button or row appears (it carries `data-action-id` with your id), the panel opens from its
-   button, and the overlay follows a symbol switch.
+   button, and the overlay follows a symbol switch. A settings surface opens from the gear on
+   the indicator's legend row and from a double-click on the row, and a value changed in it
+   shows in `handle.inputValues()`.
 3. Destroy the chart and confirm your `destroy` and disposers ran (no leftover elements or
    timers).
 
@@ -118,8 +149,8 @@ registerSidePanel({
 
 - `node_modules/@luxalgo/vela/docs/contributing/plugin-sdk.md`: every hook with its full
   descriptor, heatmaps (`defineHeatmap`: the data grid, the color scale, the look), drawing
-  tools (`defineDrawing`), the right-click menu ranks, layout regions, the sidebar and
-  keyboard bindings.
+  tools (`defineDrawing`), indicator settings surfaces (`registerIndicatorSettings`), the
+  right-click menu ranks, layout regions, the sidebar and keyboard bindings.
 - `node_modules/@luxalgo/vela/docs/user/workspace.md`: composing the topbar and the sidebar
   from the host.
 - The `using-vela-ui-components` skill (shipped with `@luxalgo/vela-ui`) for the components a
