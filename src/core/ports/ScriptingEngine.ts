@@ -137,9 +137,26 @@ export interface ExecutionRequest {
     historyState?: 'backfill' | 'complete';
 }
 
+/**
+ * Progress for one execution within a session. Run IDs increase within that session;
+ * late updates for an older run must not be reported as belonging to a newer one.
+ * Counts and remaining time are optional and must describe measurable work for the
+ * whole script run, not the chart's history download. Start a new ID for every
+ * rerun and suppress superseded models and progress after stop or replacement.
+ */
+export interface EngineProgress {
+    runId: number;
+    phase: 'running' | 'complete';
+    completed?: number;
+    total?: number;
+    estimatedRemainingMs?: number;
+}
+
 /** The event sink. `onModel` fires on the first run and on every re-run / live tick. */
 export interface ExecutionHandlers {
     onModel(model: IndicatorModel): void;
+    /** Optional run progress. An engine without measurable work may report phases alone. */
+    onProgress?(progress: EngineProgress): void;
     onAlert?(alert: EngineAlert): void;
     onWarning?(warning: EngineWarning): void;
     onError?(error: Error): void;

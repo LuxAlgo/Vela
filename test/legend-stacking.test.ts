@@ -48,6 +48,29 @@ function legend(container: HTMLElement, paneId = 'price'): string[] {
 }
 
 describe('legend rows follow the stacking', () => {
+    it('replaces loading dots with an updating percentage beside the correct indicator', () => {
+        const { ui, container } = setup();
+        ui.upsert('slow', 'Slow', [], {}, 'price');
+        ui.upsert('other', 'Other', [], {}, 'price');
+        ui.setStatus('slow', 'loading');
+        ui.setStatus('other', 'loading');
+        const rows = [...container.querySelectorAll<HTMLElement>('[data-vela-pane="price"] > div')];
+        const slow = rows.find((row) => row.textContent?.includes('Slow'))!;
+        const other = rows.find((row) => row.textContent?.includes('Other'))!;
+        expect(slow.querySelector('[role="status"]')).toBeNull();
+        ui.setProgress('slow', { runId: 1, phase: 'waiting-history' });
+        expect(slow.querySelector('[role="status"]')?.textContent).toBe('Loading history');
+        ui.setProgress('slow', { runId: 1, phase: 'running', completed: 1, total: 4 });
+        expect(slow.querySelector('[role="status"]')?.textContent).toBe('25%');
+        ui.setProgress('slow', { runId: 1, phase: 'running', completed: 3, total: 4, estimatedRemainingMs: 2200 });
+        const status = slow.querySelector('[role="status"]')!;
+        expect(status.textContent).toBe('75% · 3 s remaining');
+        expect(status.children).toHaveLength(0);
+        expect(other.querySelector('[role="status"]')).toBeNull();
+        ui.setStatus('slow', 'idle');
+        expect(slow.querySelector('[role="status"]')).toBeNull();
+    });
+
     it('lists each pane front-most first, whatever order the rows were added in', () => {
         const { ui, container } = setup();
         ui.upsert('ema', 'EMA', [], {}, 'price');

@@ -1,6 +1,7 @@
 import type { InputSchema, InputValue, SymbolPickerFn } from '../../core/model/inputs';
 import type { LegendActionView, LegendCalloutView } from '../../core/ports/IChartRenderer';
 import type { VelaTheme, MoveTarget } from '../../core/options';
+import type { IndicatorProgress } from '../../core/IndicatorHandle';
 import type { MessageLike, Translator } from '../../core/i18n/types';
 import { msg } from '../../core/i18n/message';
 import { textOf } from '../../core/i18n/text';
@@ -86,6 +87,7 @@ interface LegendRow {
     el: HTMLElement;
     titleEl: HTMLElement;
     statusEl: HTMLElement;
+    progress?: IndicatorProgress;
     /** The plot-values readout beside the title (one colored span per drawable plot). */
     valuesEl: HTMLElement;
     /** Latest plot values pushed by the renderer (kept so visibility toggles re-render). */
@@ -168,6 +170,12 @@ const TEXT = {
     settings: msg('chart.legend.settings', 'Settings'),
     moveToPaneButton: msg('chart.legend.moveToPaneButton', 'Move to panel'),
     remove: msg('chart.legend.remove', 'Remove indicator'),
+    progressWaitingChart: msg('chart.legend.progressWaitingChart', 'Waiting for chart'),
+    progressPreparing: msg('chart.legend.progressPreparing', 'Preparing'),
+    progressWaitingHistory: msg('chart.legend.progressWaitingHistory', 'Loading history'),
+    progressRunning: msg('chart.legend.progressRunning', 'Running'),
+    progressPercent: msg('chart.legend.progressPercent', '{percent}%'),
+    progressRemaining: msg('chart.legend.progressRemaining', '{seconds} s remaining'),
 };
 
 const STACK_RAISE = 'stack:raise';
@@ -282,6 +290,7 @@ export class InputsUI {
     /** Re-read the chrome text of every row in the current language (tooltips read it live). */
     private relabel(): void {
         for (const row of this.rows.values()) {
+            if (row.progress) this.setProgress(row.id, row.progress);
             row.eyeEl?.setAttribute('aria-label', this.t(row.hidden ? TEXT.show : TEXT.hide));
             const label = (ctl: string, m: MessageLike): void => row.el.querySelector(`[data-vela-ctl="${ctl}"]`)?.setAttribute('aria-label', this.t(m));
             label('settings', TEXT.settings);
@@ -1075,12 +1084,16 @@ export class InputsUI {
     setStatus(id: string, status: 'idle' | 'loading' | 'live'): void {
         const row = this.rows.get(id);
         if (!row) return;
+        row.progress = undefined;
         const el = row.statusEl;
+        el.removeAttribute('role');
+        el.removeAttribute('aria-label');
         el.replaceChildren(); // the load dots (and their Web Animations) die with the children
         if (status === 'idle') {
             el.style.cssText = 'display:none;box-sizing:border-box;flex:none;';
             return;
         }
+
         if (status === 'loading') {
             // line-height:0 kills the font strut so the 4px dots are the box; translateY is
             // optical — the dots already share the title's geometric midline, but 4px discs
@@ -1103,6 +1116,29 @@ export class InputsUI {
             `display:inline-block;box-sizing:border-box;flex:none;width:8px;height:8px;border-radius:50%;` +
             `margin-left:${LEGEND_TITLE_STATUS_GAP_PX}px;transform:translateY(1px);` +
             `background:${this.theme.upColor};animation:vela-ind-pulse 1.2s ease-in-out infinite;`;
+    }
+
+    /** Show only measurements the engine actually supplied for this run. */
+    setProgress(id: string, progress: IndicatorProgress): void {
+        const row = this.rows.get(id);
+        if (!row || progress.phase === 'complete') return;
+        row.progress = progress;
+        const labels = {
+            'waiting-chart': TEXT.progressWaitingChart,
+            preparing: TEXT.progressPreparing,
+            'waiting-history': TEXT.progressWaitingHistory,
+            running: TEXT.progressRunning,
+        };
+        const parts = progress.completed !== undefined && progress.total !== undefined
+            ? [this.t(TEXT.progressPercent, { percent: Math.floor(progress.completed / progress.total * 100) })]
+            : [this.t(labels[progress.phase])];
+        if (progress.estimatedRemainingMs !== undefined) {
+            parts.push(this.t(TEXT.progressRemaining, { seconds: Math.ceil(progress.estimatedRemainingMs / 1000) }));
+        }
+        const el = row.statusEl;
+        el.style.cssText = `display:inline-flex;align-items:center;box-sizing:border-box;flex:none;margin-left:${LEGEND_TITLE_STATUS_GAP_PX}px;font-size:11px;`;
+        el.textContent = parts.join(' · ');
+        el.setAttribute('role', 'status');
     }
 
     /** Inject the status keyframes once (idempotent). */

@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Indicator loading progress.** The indicator legend shows the loading phase for script indicators and, when the engine can measure the full run, its progress and estimated time remaining. Hosts can also observe initial loading and later runs; engines that cannot measure progress show a phase without a guessed percentage.
+
 ## [0.11.1]
 
 ### Added

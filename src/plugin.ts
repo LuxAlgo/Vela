@@ -317,6 +317,7 @@ export type {
     PreparedScript,
     ExecutionRequest,
     ExecutionHandlers,
+    EngineProgress,
     ExecutionSession,
     ExecutionMarket,
     FetchSeries,

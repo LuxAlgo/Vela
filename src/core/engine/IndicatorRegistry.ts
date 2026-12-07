@@ -1,6 +1,6 @@
 import type { IndicatorModel } from '../model/indicator';
 import type { InputSchema, InputValue } from '../model/inputs';
-import type { CodeUpdateResult } from '../IndicatorHandle';
+import type { CodeUpdateResult, IndicatorProgress } from '../IndicatorHandle';
 import type { PreparedScript, ScriptingEngine, ExecutionSession } from '../ports/ScriptingEngine';
 import type { IndicatorRenderHandle } from '../ports/IChartRenderer';
 import type { AddIndicatorOptions } from '../options';
@@ -71,6 +71,9 @@ export interface IndicatorRecord {
     codeTrial?: { previous: CodeSnapshot };
     /** The live execution session (static or streaming) — poked on input/viewport/bar changes. */
     session?: ExecutionSession;
+    progressSession?: object;
+    progress?: IndicatorProgress;
+    progressSerial?: number;
     /**
      * What the NEXT emitted model should be attributed to on `script:run`. Set by whoever
      * pokes the session (a bar change, an input edit, a viewport move, a market switch);

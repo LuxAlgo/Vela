@@ -2,11 +2,27 @@ import type { InputSchema, InputValue } from './model/inputs';
 import type { ContextSelect, EngineContextSnapshot } from './ports/ScriptingEngine';
 import type { MoveTarget } from './options';
 
+/**
+ * Progress of an indicator load or rerun. IDs increase for this handle's lifetime.
+ * `waiting-history` describes chart history still loading, not script work completed.
+ * `complete` means an indicator model was accepted, not that a live stream stopped.
+ */
+export interface IndicatorProgress {
+    runId: number;
+    phase: 'waiting-chart' | 'preparing' | 'waiting-history' | 'running' | 'complete';
+    /** Measured work for the entire script execution, when available. */
+    completed?: number;
+    total?: number;
+    estimatedRemainingMs?: number;
+}
+
 /** Per-indicator events emitted on `handle.on(...)`. */
 export interface IndicatorEventMap extends Record<string, unknown> {
     ready: undefined;
     error: { error: Error };
     alert: { id: string; message: string; title?: string; time: number };
+    /** Initial loading and reruns. Engines may only provide phases, with no ETA. */
+    progress: IndicatorProgress;
 }
 
 /** How a {@link IndicatorHandle.updateCode} call ended. Never a rejection. */

@@ -5,7 +5,7 @@ import type { VisibleRangePreset } from './core/visible-range';
 import type { VelaOptions, VelaTheme, MarketSwitch, MarketSnapshot, AddIndicatorOptions } from './core/options';
 import { resolveAnimations } from './core/options';
 import type { InputValue } from './core/model/inputs';
-import type { IndicatorHandle } from './core/IndicatorHandle';
+import type { IndicatorHandle, IndicatorProgress } from './core/IndicatorHandle';
 import type { EngineContextSnapshot } from './core/ports/ScriptingEngine';
 import type { NativeIndicatorInfo } from './core/native-indicators';
 import type { VelaEventMap } from './core/events/types';
@@ -327,7 +327,8 @@ export class Vela {
         });
     }
 
-    runIndicator(source: string, options?: AddIndicatorOptions): Promise<RunIndicatorResult> {
+    /** Observe initial progress before the promise resolves. Later runs use `handle.on('progress', ...)`. */
+    runIndicator(source: string, options?: AddIndicatorOptions, onProgress?: (progress: IndicatorProgress) => void): Promise<RunIndicatorResult> {
         let handle: IndicatorHandle;
         try {
             handle = this.addIndicator(source, options);
@@ -335,14 +336,17 @@ export class Vela {
             return Promise.resolve({ ok: false, handle: null, error: asError(err), context: null });
         }
         return new Promise((resolve) => {
+            const offProgress = onProgress ? handle.on('progress', onProgress) : () => undefined;
             const offReady = handle.on('ready', () => {
                 offReady();
                 offError();
+                offProgress();
                 resolve({ ok: true, handle, error: null, context: null });
             });
             const offError = handle.on('error', ({ error }) => {
                 offReady();
                 offError();
+                offProgress();
                 void handle
                     .context()
                     .catch(() => null)

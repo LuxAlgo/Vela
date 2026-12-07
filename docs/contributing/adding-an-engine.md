@@ -141,6 +141,7 @@ The execution session is how the core drives a running script. It exposes four l
 Results flow back the other way, through the **handlers** event sink:
 
 - **`onModel(model)`** — the produced neutral model. This fires on the **first run AND on every re-run / live tick**. It is not a one-shot; treat it as a stream of model snapshots.
+- **`onProgress(progress)`** *(optional)* — report `running` and `complete` for each actual execution, using a nonnegative integer `runId` that increases within the session. A newer run supersedes older progress; suppress stale models and progress after a run is replaced or stopped. Supply `completed` and `total` only when both measure work for the **whole script run**, and `estimatedRemainingMs` only when you can estimate it honestly. History-download counts are not script progress. Phase-only reports are fine. Vela waits for an accepted model, not `complete` alone, before it reports the indicator as ready.
 - **`onAlert` / `onWarning` / `onError`** — optional diagnostics and failures.
 - **`onDone`** — a *static* run finished. It is **not** fired for an open live stream (a live stream has no "done").
 
