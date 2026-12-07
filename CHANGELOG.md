@@ -11,6 +11,7 @@ All notable changes to Vela, newest first.
 ### Fixed
 
 - **A zoomed-out heatmap no longer paints a stretch that holds no column.** A heatmap column lasts until its `end`, and the time from there to the next column shows nothing: a period nobody recorded, for example. Zoomed in, that was already so. Zoomed out far enough for several columns to share a pixel, the columns on each side of such a stretch could be drawn as one, and their values ran across it as bands: the last column before it and the first one after, painted over hours where there was nothing. The stretch now stays empty at every zoom, on the GPU and on the canvas painter, and the pointer reads nothing there. Columns are also shared out by the pixels they really cover, so a thin wall beside a long empty stretch keeps its pixel.
+- **Switching the trading session keeps the chart on its bars.** A session switch keeps your zoom and position. When the session you switch to stopped trading earlier than the one on screen, the view kept the old right edge all the same: from all hours to extended hours during a stock's overnight session, the chart showed the hours since the last close as empty space, with the last candles squeezed against the left edge and the price scale fitted to them alone. The view now ends on the newest bar of the session you pick, at the same zoom.
 
 ## [0.11.1]
 
