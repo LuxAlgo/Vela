@@ -955,12 +955,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // window from the bars that actually LOADED: same BAR COUNT on screen (the
         // pixel zoom), the newest visible time as the anchor. Skipped when the old
         // view held no bars (whitespace) — the time window is the only truth there.
+        // The frame never ends past the incoming series: a session that closed earlier
+        // than the old one (extended after an overnight tape) has no bars out there, and
+        // every interval of that wall clock would frame as an empty slot.
         if (carried && carriedCount >= 2 && this.rawBars.length > 0) {
             const bars = this.rawBars;
             let idx = bars.length - 1;
             while (idx > 0 && bars[idx]!.time > carried.right) idx -= 1;
             const from = bars[Math.max(0, idx - (carriedCount - 1))]!.time;
-            this.renderer.setVisibleRange({ from, to: Math.max(carried.right, bars[idx]!.time + 1) });
+            const to = Math.min(Math.max(carried.right, bars[idx]!.time + 1), bars[bars.length - 1]!.time + 1);
+            this.renderer.setVisibleRange({ from, to });
         }
 
         // A carried replay whose point is inside the new bars cuts them right here (no history
