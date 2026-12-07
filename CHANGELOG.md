@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Drawing settings have even side margins on mobile.** The panel opens 12 px from each side of the chart, wherever the drawing sits.
+
 ## [0.11.2]
 
 ### Added
