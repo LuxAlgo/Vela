@@ -69,6 +69,31 @@ new VelaWorkspace('#app', {
 The `engines` factories are instantiated once per chart (each workspace cell gets its
 own — a worker engine per chart). See [the workspace](./workspace.md).
 
+### Indicator progress
+
+The indicator legend shows the current loading phase. If an engine can measure the whole
+script run, it can also report a percentage and an estimated time remaining. An engine
+that cannot measure it reports a phase instead; history download progress is not a
+script percentage.
+
+To observe the first load before `runIndicator` resolves, pass its optional callback:
+
+```ts
+const result = await chart.runIndicator(source, {}, (progress) => {
+    console.log(progress.phase, progress.completed, progress.total, progress.estimatedRemainingMs);
+});
+if (result.ok && result.handle) {
+    result.handle.on('progress', (progress) => console.log(progress));
+}
+```
+
+The callback is removed when the first run succeeds or fails. Subscribe to the handle's
+`progress` event for later runs, or subscribe immediately after `addIndicator`. Progress
+has a handle-local `runId` and a `phase`: `waiting-chart`, `preparing`, `waiting-history`,
+`running`, or `complete`. History can still be loading while a progressive engine runs.
+Counts and estimates are optional; `complete` follows an accepted model, and does not
+mean a live stream has ended. `ready` keeps its existing first-model semantics.
+
 ### Registering it once, app-wide
 
 `registerDefaultEngine` (from `@luxalgo/vela/plugin`) installs a language for **every**

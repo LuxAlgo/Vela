@@ -11,7 +11,7 @@ import type { InputSchema, InputValue } from '../model/inputs';
 import { normalizeSession, effectiveSession, type MarketSession, type VelaTheme, type MarketConfig, type MarketSwitch, type MarketSnapshot, type AddIndicatorOptions, type PriceStyle, type MoveTarget, type PaneInfo } from '../options';
 import type { PaneController } from '../PanesControl';
 import type { PaneAction } from '../ports/IChartRenderer';
-import type { CodeUpdateResult, IndicatorHandle } from '../IndicatorHandle';
+import type { CodeUpdateResult, IndicatorHandle, IndicatorProgress } from '../IndicatorHandle';
 import type { ContextSelect, EngineContextSnapshot } from '../ports/ScriptingEngine';
 import type { ScriptRun, ScriptRunCause } from '../script-run';
 import type { StrategyTrade } from '../model/strategy';
@@ -146,6 +146,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     /** The chart's translator: native indicators' names read in its language. */
     private i18n: Translator = englishTranslator();
     private readonly handles = new Map<string, IndicatorHandleImpl>();
+    private destroyed = false;
     private readonly engines = new Map<string, ScriptingEngine>();
     private readonly defaultLanguage: string;
     private live: LiveSession | null = null;
@@ -1798,6 +1799,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private reexecuteIndicators(): void {
         for (const record of this.registry.all()) {
             if (record.hidden || !record.session) continue;
+            record.progressSession = undefined;
+            record.progress = undefined;
             record.session.stop();
             record.session = undefined;
             record.pendingStructural = true; // every value changed → full remount, not a patch
@@ -1936,6 +1939,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             if (!record.renderHandle || record.hidden) continue;
             if (record.session) {
                 record.pendingCause = cause;
+                if ((reason === 'complete' && record.progress?.phase === 'waiting-history') ||
+                    (this.bars.length > 0 && record.progress?.phase === 'waiting-chart')) {
+                    this.indicatorProgress(record, { runId: record.progress.runId, phase: 'running' });
+                }
                 record.session.notifyBars(reason);
             } else if (record.native) this.pokeNative(record);
         }
@@ -2186,7 +2193,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // Spinner during the re-compute (Pine only — native indicators drive their own status).
         if (!record.hidden && !record.native) this.setLoading(record, true);
         record.pendingCause = 'inputs';
-        if (record.session) record.session.update(record.inputValues);
+        if (record.session) {
+            this.beginIndicatorProgress(record, this.indicatorExecutionPhase());
+            record.session.update(record.inputValues);
+        }
         else if (record.native && !record.hidden) record.native.instance.setInputs(record.inputValues);
         this.events.emit('indicator:inputs', { id });
     }
@@ -2213,6 +2223,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         record.pendingStructural = true;
         if (!record.hidden) this.setLoading(record, true);
         record.pendingCause = 'inputs';
+        this.beginIndicatorProgress(record, this.indicatorExecutionPhase());
         record.session.update(record.inputValues, record.propValues);
         this.events.emit('indicator:inputs', { id });
     }
@@ -2240,6 +2251,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             // this call simply joins the chain.
             if (record.pendingSource === source || (record.pendingSource === undefined && record.codeTrial && record.source === source)) return;
             record.pendingSource = source;
+            if (!record.hidden) this.beginIndicatorProgress(record, 'preparing');
             void this.swapSource(id, source, handle);
         });
     }
@@ -2252,7 +2264,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         } catch (err) {
             const record = this.registry.get(id);
             // Only the LATEST pending edit reports; a superseded one failing is noise.
-            if (record?.pendingSource === source) {
+            if (!this.destroyed && record?.pendingSource === source) {
                 record.pendingSource = undefined;
                 this.rejectCode(id, record, handle, err);
             }
@@ -2260,7 +2272,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         }
         const record = this.registry.get(id);
         // Removed, or superseded by a later updateCode, while preparing.
-        if (!record || record.pendingSource !== source) return;
+        if (this.destroyed || !record || record.pendingSource !== source) return;
         record.pendingSource = undefined;
         // The restore point is the last code KNOWN to run: an edit landing while another
         // is still on trial keeps that trial's restore point, not the unproven trial.
@@ -2284,6 +2296,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         handle.setSource(source);
         handle.setSchema(prepared.inputs);
         handle.setPropsSchema(prepared.props ?? []);
+        record.progressSession = undefined;
         record.session?.stop();
         record.session = undefined;
         record.pendingStructural = true; // the first model of the new source remounts over the old visuals
@@ -2331,6 +2344,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.fail(id, handle, err);
         if (trial) {
             const p = trial.previous;
+            record.progressSession = undefined;
             record.session?.stop();
             record.session = undefined;
             record.source = p.source;
@@ -2369,6 +2383,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // opt-out a removed volume resurrected on the next symbol/timeframe switch.
         if (record?.native?.type === 'volume') this.volumeOptedOut = true;
         if (record) this.settleCode(record, { ok: false, error: new Error(`[vela] updateCode("${id}") — the indicator was removed.`) });
+        if (record) record.progressSession = undefined;
         record?.session?.stop();
         // A native added hidden and never started (a restored ledger entry) has nothing
         // to tear down — and its `stop()` may not expect to run without a context.
@@ -2398,6 +2413,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         record.hidden = !visible;
         this.handles.get(id)?.setVisibleState(visible);
         if (!visible) {
+            record.progressSession = undefined;
+            record.progress = undefined;
             record.session?.stop();
             record.session = undefined;
             // Hidden mid-trial: the code compiled and a hidden indicator computes nothing,
@@ -2509,6 +2526,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     destroy(): void {
+        this.destroyed = true;
         this.bumpGeneration(); // abandon backfill loops/loads mid-flight + release superseded setMarket awaiters
         this.volumeFactsWait = null;
         this.factsProbe += 1; // a facts answer landing after destroy must not reach the renderer
@@ -2529,6 +2547,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // native instances free their own caches/timers in stop()
         for (const record of this.registry.all()) {
             this.settleCode(record, { ok: false, error: new Error('[vela] updateCode — the chart was destroyed.') });
+            record.progressSession = undefined;
             record.session?.stop();
             if (record.native) this.stopNativeInstance(record.native);
         }
@@ -2567,8 +2586,12 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
 
     private async startIndicator(id: string, source: string, options: AddIndicatorOptions, handle: IndicatorHandleImpl): Promise<void> {
         try {
+            await Promise.resolve();
+            const initial = this.registry.get(id);
+            if (this.destroyed || !initial) return;
+            if (!initial.hidden && !initial.progress) this.beginIndicatorProgress(initial, 'waiting-chart');
             await this.readyPromise;
-            if (!this.registry.get(id)) return;
+            if (this.destroyed || !this.registry.get(id)) return;
 
             // Let the renderer paint the post-fetch frame (e.g. the "Running…" status)
             // before the engine's synchronous transpile + execution monopolizes the
@@ -2576,17 +2599,21 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             // for the whole run.
             await yieldToPaint();
             const record = this.registry.get(id);
-            if (!record) return; // removed during the yield
+            if (this.destroyed || !record) return; // removed during the yield
 
             const engine = this.engineFor(options.language);
             record.engine = engine;
 
+            if (!record.pendingSource && !record.hidden) {
+                if (!record.progress) this.beginIndicatorProgress(record, 'preparing');
+                else this.indicatorProgress(record, { runId: record.progress.runId, phase: 'preparing' });
+            }
             const prepared = await engine.prepare(source, id);
             // Removed while preparing (a host re-applying a saved chart takes its scripts off
             // and puts them back): a placeholder mounted now would be a loading row no one
             // owns, never run and never removed. A server-side engine's prepare is a network
             // round trip, so this window is real.
-            if (this.registry.get(id) !== record) return;
+            if (this.destroyed || this.registry.get(id) !== record) return;
             // An updateCode that landed during this prepare owns the record now — the
             // original source must not overwrite the replacement's schema and session.
             if (record.source !== source) return;
@@ -2607,7 +2634,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.executeIndicator(id, handle);
         } catch (err) {
             // A removed indicator's failure is nobody's to report.
-            if (this.handles.get(id) !== handle) return;
+            if (this.destroyed || this.handles.get(id) !== handle) return;
             this.fail(id, handle, err);
         }
     }
@@ -2620,6 +2647,17 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private executeIndicator(id: string, handle: IndicatorHandleImpl): void {
         const record = this.registry.get(id);
         if (!record || !record.engine || !record.prepared || record.hidden) return;
+        const progressSession = {};
+        record.progressSession = progressSession;
+        let engineRunId: number | undefined;
+        let publicRunId: number | undefined;
+        if (record.pendingSource === undefined) {
+            if (!record.progress || record.progress.phase === 'complete') this.beginIndicatorProgress(record, this.indicatorExecutionPhase());
+            this.indicatorProgress(record, {
+                runId: record.progress!.runId,
+                phase: this.indicatorExecutionPhase(),
+            });
+        }
         // Stream only when the chart is live, the script is NOT viewport-dependent, and the
         // engine can stream. Viewport scripts + non-streaming engines take the static path.
         const mode: 'static' | 'live' = this.config.live && !record.prepared.reactsToViewport && record.engine.capabilities.streaming ? 'live' : 'static';
@@ -2641,6 +2679,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             },
             {
                 onModel: (model) => {
+                    if (this.registry.get(id) !== record || record.progressSession !== progressSession) return;
                     // Read BEFORE applyModel: it is what announces the indicator, and the
                     // consumed cause must not leak into the next model.
                     const first = !record.announced;
@@ -2657,6 +2696,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                     this.emitScriptRun(id, cause, first);
                 },
                 onAlert: (a) => {
+                    if (this.registry.get(id) !== record || record.progressSession !== progressSession) return;
                     // A replayed bar runs the live path, so a script alerts on it as on a live
                     // bar — but it is history: announcing it would pass the past off as a
                     // live signal (toasts, bell, host notifications).
@@ -2669,18 +2709,44 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                     this.events.emit('alert', { ...a, indicator });
                     handle.emit('alert', { id: a.id, message: a.message, title: a.title, time: a.time });
                 },
-                onWarning: (w) => this.events.emit('warning', w),
+                onWarning: (w) => {
+                    if (this.registry.get(id) === record && record.progressSession === progressSession) this.events.emit('warning', w);
+                },
                 onError: (err) => {
+                    if (this.registry.get(id) !== record || record.progressSession !== progressSession) return;
                     // A failure while the code is on trial (before its first model) rolls
                     // the update back; any later failure is the code's own.
                     if (record.codeTrial) this.rejectCode(id, record, handle, err);
                     else this.fail(id, handle, err);
                 },
+                onProgress: (progress) => {
+                    if (this.registry.get(id) !== record || record.progressSession !== progressSession || record.pendingSource !== undefined || this.switchingMarket) return;
+                    if (!Number.isSafeInteger(progress.runId) || progress.runId < 0 || (engineRunId !== undefined && progress.runId < engineRunId)) return;
+                    if (engineRunId !== progress.runId) {
+                        if (engineRunId !== undefined && record.progress?.runId === publicRunId) this.beginIndicatorProgress(record, 'running');
+                        engineRunId = progress.runId;
+                        if (!record.progress || record.progress.phase === 'complete') this.beginIndicatorProgress(record, 'running');
+                        publicRunId = record.progress?.runId;
+                    } else if (record.progress?.phase === 'complete' || publicRunId !== record.progress?.runId) return;
+                    // A completed execution is not necessarily a usable first model.
+                    // The model path closes public progress only after accepting it.
+                    if (progress.phase !== 'running') return;
+                    this.setLoading(record, true);
+                    const measured = Number.isFinite(progress.completed) && Number.isFinite(progress.total) &&
+                        progress.completed! >= 0 && progress.total! > 0 && progress.completed! <= progress.total!;
+                    this.indicatorProgress(record, {
+                        runId: record.progress!.runId,
+                        phase: progress.phase,
+                        ...(measured ? { completed: progress.completed, total: progress.total } : {}),
+                        ...(Number.isFinite(progress.estimatedRemainingMs) && progress.estimatedRemainingMs! >= 0
+                            ? { estimatedRemainingMs: progress.estimatedRemainingMs } : {}),
+                    });
+                },
             },
         );
         // A trial that failed synchronously inside `execute` has already been rolled back,
         // and the restored session is in place — the failed one must not overwrite it.
-        if (record.prepared !== prepared) {
+        if (this.registry.get(id) !== record || record.progressSession !== progressSession || record.prepared !== prepared) {
             session.stop();
             return;
         }
@@ -2875,6 +2941,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             return;
         }
         this.setLoading(record, true);
+        if (record.progress) this.renderer.setIndicatorProgress?.(record.renderHandle, record.progress);
     }
 
     /**
@@ -2925,6 +2992,22 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private setLoading(record: IndicatorRecord, loading: boolean): void {
         record.loading = loading;
         if (record.renderHandle && !record.hidden) this.renderer.setIndicatorStatus?.(record.renderHandle, loading ? 'loading' : 'idle');
+    }
+
+    private beginIndicatorProgress(record: IndicatorRecord, phase: IndicatorProgress['phase']): void {
+        const runId = (record.progressSerial ?? 0) + 1;
+        record.progressSerial = runId;
+        this.indicatorProgress(record, { runId, phase });
+    }
+
+    private indicatorExecutionPhase(): IndicatorProgress['phase'] {
+        return this.bars.length === 0 ? 'waiting-chart' : this.historyState === 'backfill' ? 'waiting-history' : 'running';
+    }
+
+    private indicatorProgress(record: IndicatorRecord, progress: IndicatorProgress): void {
+        record.progress = progress;
+        this.handles.get(record.id)?.emit('progress', progress);
+        if (record.renderHandle && !record.hidden) this.renderer.setIndicatorProgress?.(record.renderHandle, progress);
     }
 
     /** Make sure the renderer has the pane; true when it is new to the layout (the caller
@@ -3241,6 +3324,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         if (record.loading && this.bars.length === 0 && !EngineOrchestrator.modelHasOutput(model)) return false;
 
         const handle = this.handles.get(id);
+        if (!record.native && record.pendingSource === undefined && record.progress && record.progress.phase !== 'complete') {
+            this.indicatorProgress(record, { runId: record.progress.runId, phase: 'complete' });
+        }
 
         if (!record.renderHandle) {
             const paneId = this.routePane(id, model, record.options ?? {});
@@ -3296,7 +3382,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.renderer.updateIndicator(record.renderHandle, modelToValuePatch(model));
         }
         if (rerouted) this.events.emit('pane:changed', undefined);
-        if (record.loading) this.setLoading(record, false);
+        if (record.loading && record.pendingSource === undefined) this.setLoading(record, false);
         this.announce(record, handle);
         return true;
     }
@@ -3440,7 +3526,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
 
     private fail(id: string, handle: IndicatorHandleImpl | undefined, err: unknown): void {
         const record = this.registry.get(id);
-        if (record?.loading) this.setLoading(record, false); // stop the spinner; the row stays so the user can remove it
+        if (record && (record.loading || record.progress)) this.setLoading(record, false);
+        if (record) record.progress = undefined;
         const error = err instanceof Error ? err : new Error(String(err));
         console.error(`[vela] indicator "${id}" failed:`, error.message);
         this.events.emit('indicator:error', { id, error });

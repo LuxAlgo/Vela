@@ -776,6 +776,10 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI.setStatus(handle.id, status);
     }
 
+    setIndicatorProgress(handle: IndicatorRenderHandle, progress: import('../../core/IndicatorHandle').IndicatorProgress): void {
+        this.inputsUI.setProgress(handle.id, progress);
+    }
+
     /**
      * The host reports a bar load in flight with nothing painted (first load, market switch —
      * see the port): three small dots pulse at the center of the plot. Web-Animations-driven,

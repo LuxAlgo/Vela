@@ -43,6 +43,12 @@ export interface VelaCoreMessageCatalog {
     'chart.legend.moveToPaneButton': string;
     'chart.legend.newPaneAbove': string;
     'chart.legend.newPaneBelow': string;
+    'chart.legend.progressPercent': string;
+    'chart.legend.progressPreparing': string;
+    'chart.legend.progressRemaining': string;
+    'chart.legend.progressRunning': string;
+    'chart.legend.progressWaitingChart': string;
+    'chart.legend.progressWaitingHistory': string;
     'chart.legend.remove': string;
     'chart.legend.sendBehind': string;
     'chart.legend.sendBehindNext': string;

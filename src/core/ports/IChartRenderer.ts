@@ -348,6 +348,8 @@ export interface IChartRenderer {
      * spinner), `'live'` (live-updating — a distinct pulse), or `'idle'` (nothing). Optional.
      */
     setIndicatorStatus?(handle: IndicatorRenderHandle, status: IndicatorStatus): void;
+    /** Update a script indicator's loading details; optional for custom renderers. */
+    setIndicatorProgress?(handle: IndicatorRenderHandle, progress: import('../IndicatorHandle').IndicatorProgress): void;
 
     /**
      * A market load is in flight with NO bars painted yet — the first load, or a

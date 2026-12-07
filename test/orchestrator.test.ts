@@ -41,6 +41,7 @@ import type { InputValue } from '../src/core/model/inputs';
 import type { VelaTheme, PriceStyle } from '../src/core/options';
 import type { Unsubscribe } from '../src/core/util/types';
 import type { ScriptRun } from '../src/core/script-run';
+import type { IndicatorProgress } from '../src/core/IndicatorHandle';
 
 const flush = async (): Promise<void> => {
     for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 0));
@@ -136,6 +137,8 @@ class FakeRenderer implements IChartRenderer {
     firePriceStyle(style: PriceStyle): void { this.priceStyleCb?.(style); }
     statuses: { id: string; status: string }[] = [];
     setIndicatorStatus(h: IndicatorRenderHandle, status: string): void { this.statuses.push({ id: h.id, status }); }
+    progresses: IndicatorProgress[] = [];
+    setIndicatorProgress(_h: IndicatorRenderHandle, progress: IndicatorProgress): void { this.progresses.push(progress); }
 }
 
 const FIVE_MIN = 300_000;
@@ -2628,6 +2631,130 @@ describe('Vela.runIndicator — execute-and-inject with structured failure', () 
         expect(result.error?.message).toContain('boom: bad script');
         await flush();
         expect(chart.indicators().length).toBe(before); // no dead legend row left behind
+    });
+
+    it('reports initial progress before resolving, and keeps ready tied to a real model', async () => {
+        class ProgressEngine extends DeferredEngine {
+            handlers: ExecutionHandlers | undefined;
+            override execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+                this.handlers = handlers;
+                handlers.onProgress?.({ runId: 1, phase: 'running', completed: 2, total: 4, estimatedRemainingMs: 3000 });
+                return super.execute(req, handlers);
+            }
+        }
+        const engine = new ProgressEngine();
+        const { chart } = await makeChart(engine);
+        const progress: IndicatorProgress[] = [];
+        let settled = false;
+        const pending = chart.runIndicator('plot(close)', undefined, (p) => progress.push(p)).then((r) => { settled = true; return r; });
+        await flush();
+        expect(progress.map((p) => p.phase)).toEqual(expect.arrayContaining(['waiting-chart', 'preparing', 'running']));
+        expect(progress).toContainEqual({ runId: 1, phase: 'running', completed: 2, total: 4, estimatedRemainingMs: 3000 });
+        engine.handlers?.onProgress?.({ runId: 1, phase: 'complete' });
+        await flush();
+        expect(settled).toBe(false);
+        expect(progress.some((p) => p.phase === 'complete')).toBe(false);
+        engine.finish();
+        const result = await pending;
+        expect(result.ok).toBe(true);
+        expect(progress[progress.length - 1]).toEqual({ runId: 1, phase: 'complete' });
+        chart.destroy();
+    });
+
+    it('isolates reruns and stopped sessions and drops invalid measurements', async () => {
+        class ProgressEngine extends DeferredEngine {
+            handlers: ExecutionHandlers[] = [];
+            override execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+                this.handlers.push(handlers);
+                return super.execute(req, handlers);
+            }
+        }
+        const engine = new ProgressEngine();
+        const { chart } = await makeChart(engine);
+        const handle = chart.addIndicator('plot(close)');
+        const progress: IndicatorProgress[] = [];
+        handle.on('progress', (p) => progress.push(p));
+        await flush();
+        const first = engine.handlers[0]!;
+        first.onProgress?.({ runId: 1, phase: 'running', completed: 50, total: 10, estimatedRemainingMs: -1 });
+        expect(progress[progress.length - 1]).toEqual({ runId: 1, phase: 'running' });
+        engine.finish();
+        handle.setInput('Length', 10);
+        first.onProgress?.({ runId: 1, phase: 'running', completed: 1, total: 2 });
+        expect(progress[progress.length - 1]).toEqual({ runId: 2, phase: 'running' });
+        first.onProgress?.({ runId: 2, phase: 'running', completed: 1, total: 2 });
+        expect(progress[progress.length - 1]).toEqual({ runId: 2, phase: 'running', completed: 1, total: 2 });
+        handle.setVisible(false);
+        handle.setVisible(true);
+        const count = progress.length;
+        first.onProgress?.({ runId: 3, phase: 'running' });
+        expect(progress).toHaveLength(count);
+        engine.handlers[1]!.onProgress?.({ runId: 1, phase: 'running' });
+        expect(progress[progress.length - 1]).toEqual({ runId: 3, phase: 'running' });
+        handle.remove();
+        const afterRemove = progress.length;
+        engine.handlers[1]!.onProgress?.({ runId: 2, phase: 'running' });
+        expect(progress).toHaveLength(afterRemove);
+        chart.destroy();
+    });
+
+    it('reports history waiting without presenting history counts as script progress', async () => {
+        const renderer = new FakeRenderer();
+        const feed = new DeepHistoryFeed(40_000);
+        feed.gate = true;
+        const engine = new MockEngine();
+        engine.policyA = true;
+        const chart = new Vela({} as unknown as HTMLElement, { bars: 25_000, volume: false }, { renderer, engines: [engine], dataFeed: feed });
+        const progress: IndicatorProgress[] = [];
+        const handle = chart.addIndicator('plot(close)');
+        handle.on('progress', (p) => progress.push(p));
+        await chart.ready();
+        await flush();
+        expect(progress[progress.length - 1]).toEqual({ runId: 1, phase: 'waiting-history' });
+        handle.setInput('Length', 20);
+        expect(progress[progress.length - 1]).toEqual({ runId: 2, phase: 'waiting-history' });
+        feed.release();
+        await flush();
+        feed.release();
+        await chart.historyComplete();
+        await flush();
+        expect(progress.map((p) => p.phase)).toContain('complete');
+        chart.destroy();
+    });
+
+    it('clears preparation status if an edited script fails to compile', async () => {
+        const { chart, renderer } = await makeChart(new MockEngine());
+        const result = await chart.runIndicator('plot(close)');
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const update = await result.handle!.updateCode('// broken');
+        expect(update.ok).toBe(false);
+        expect(renderer.progresses.some((p) => p.phase === 'preparing')).toBe(true);
+        expect(renderer.statuses[renderer.statuses.length - 1]?.status).toBe('idle');
+        error.mockRestore();
+        chart.destroy();
+    });
+
+    it('drops progress and execution if the chart is destroyed during preparation', async () => {
+        class PreparingEngine extends MockEngine {
+            release: (() => void) | undefined;
+            override async prepare(source: string, id: string): Promise<PreparedScript> {
+                await new Promise<void>((resolve) => { this.release = resolve; });
+                return super.prepare(source, id);
+            }
+        }
+        const engine = new PreparingEngine();
+        const { chart } = await makeChart(engine);
+        const handle = chart.addIndicator('plot(close)');
+        const progress: IndicatorProgress[] = [];
+        handle.on('progress', (p) => progress.push(p));
+        await flush();
+        expect(progress[progress.length - 1]?.phase).toBe('preparing');
+        chart.destroy();
+        const count = progress.length;
+        engine.release!();
+        await flush();
+        expect(progress).toHaveLength(count);
+        expect(engine.runCount[handle.id]).toBeUndefined();
     });
 });
 
