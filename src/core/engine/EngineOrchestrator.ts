@@ -2726,6 +2726,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 live: this.config.live && this.replayQueue === null,
                 session: this.servedSession(),
                 bars: () => this.bars,
+                getVisibleRange: () => alive ? this.getVisibleRange() : null,
                 data: this.dataControl,
                 fetchSeries: (symbol, timeframe, range) =>
                     this.fetchSeries(symbol, timeframe, { ...(this.servedSession() ? { session: this.servedSession() } : {}), ...range }),

@@ -2,6 +2,13 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Native indicators can read the visible range at startup.** Call `ctx.getVisibleRange?.()`
+  in `start()` to plan the first data load for the chart's current view.
+
 ## [0.11.2]
 
 ### Added
