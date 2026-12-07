@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Timeframe controls refresh when provider capabilities change.** An open mobile drawer reflects newly available metadata, and registering, replacing, or removing a data provider refreshes the active chart’s timeframe choices.
+
 ## [0.11.2]
 
 ### Added
