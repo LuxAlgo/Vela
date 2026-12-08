@@ -69,6 +69,9 @@ d.at(240, 120);                                   // { id, part } under a plot p
 const offSnap = d.addSnapSource(({ price }) => [{ price: Math.round(price / 100) * 100 }]); // more magnet targets
 chart.on('drawing:click', ({ id, part, time, price }) => console.log(id, part, time, price));
 chart.on('drawing:hover', ({ id, part }) => console.log(id, part)); // id is null off the drawings
+// A drag while it lasts: the shapes, once per frame; null when it ends. Another chart shows them,
+// without an edit, through its own `drawings.setExternalDrag(docs)` (`null` puts its drawings back).
+chart.on('drawing:dragging', ({ docs }) => console.log(docs));
 ```
 
 `valueAt` is what an alert on a drawing compares the price with. The trend line, ray, extended

@@ -142,6 +142,14 @@ export class UserDrawingController implements IDrawingsRendererPort {
     private seriesGwUnsub: Unsubscribe | null = null;
     /** Last draft fingerprint reported upstream — gates the per-render emission to actual changes. */
     private lastDraftKey: string | null = null;
+    /** Last drag fingerprint reported upstream (null: no drag reported), and the frame that
+     *  will report the drag's next shape. */
+    private lastDragKey: string | null = null;
+    private dragFrame: number | null = null;
+    /** The drawings as the core last pushed them, and the ids shown in another chart's drag
+     *  shape instead (drawings sync) — the records those go back to. */
+    private storeDocs: readonly SerializedDrawing[] = [];
+    private externalDragIds = new Set<string>();
     // Transient ruler — not a persistent drawing. It reads the live projector lazily
     // (never during construction), so its ends stay on their time and price as the chart moves.
     private readonly measure = new MeasureOverlay(() => this.deps.projector());
@@ -410,7 +418,30 @@ export class UserDrawingController implements IDrawingsRendererPort {
         this.render();
     }
 
+    /** Core push: show drawings in another chart's drag shapes (`null`/`[]` puts them back). */
+    setExternalDrag(docs: readonly SerializedDrawing[] | null): void {
+        const next = new Map((docs ?? []).map((doc) => [doc.id, doc]));
+        if (next.size === 0 && this.externalDragIds.size === 0) return;
+        const stored = new Map(this.storeDocs.map((doc) => [doc.id, doc]));
+        const shown = new Set<string>();
+        this.drawings = this.drawings.map((d) => {
+            const remote = next.get(d.id);
+            const doc = remote ?? (this.externalDragIds.has(d.id) ? stored.get(d.id) : undefined);
+            if (!doc) return d;
+            if (remote) shown.add(d.id);
+            const fresh = reviveDrawing(doc);
+            fresh.mount({ prev: d, invalidate: this.invalidate });
+            return fresh;
+        });
+        this.externalDragIds = shown;
+        this.invalidateSlices();
+        this.render();
+        this.deps.requestScaleUpdate();
+    }
+
     syncDrawings(docs: readonly SerializedDrawing[]): void {
+        this.storeDocs = docs;
+        this.externalDragIds.clear(); // the store is the truth again: a mirrored drag ends with it
         // Every drawing is rebuilt from its record (one of an unregistered type as a
         // placeholder); each new instance is handed the one it replaces, so what a drawing
         // computed from the chart's bars is not computed again for a re-sync.
@@ -697,6 +728,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             return;
         }
         this.interaction.move(x, y, snap, shift);
+        this.noteDrag();
         this.updateHover(x, y, mod); // show handles for the drawing under the cursor
     }
 
@@ -763,6 +795,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
         // see onPopupDismissed); once the drag lands, bring the bar back over the moved drawings.
         const dragged = this.interaction.isDragging() ? this.interaction.pressedId() : null;
         this.interaction.up(x, y); // commit a drag, or open settings on a no-move click
+        this.noteDrag(); // after the edit: a host sees the drag's end once the drawings hold its result
         if (dragged && this.selectedIds.has(dragged) && !this.popup.isOpen()) {
             if (this.selectedIds.size >= 2) this.openSettingsForSelection(this.selectionIds());
             else this.openSettingsById(dragged, x, y);
@@ -1040,7 +1073,10 @@ export class UserDrawingController implements IDrawingsRendererPort {
                 this.clearSelection();
                 return true;
             }
-            if (this.interaction.cancel()) return true;
+            if (this.interaction.cancel()) {
+                this.noteDrag();
+                return true;
+            }
             if (this.measureMode) {
                 this.withModeIntent(() => this.exitMeasure());
                 return true;
@@ -1296,6 +1332,8 @@ export class UserDrawingController implements IDrawingsRendererPort {
     }
 
     destroy(): void {
+        if (this.dragFrame != null) cancelAnimationFrame(this.dragFrame);
+        this.dragFrame = null;
         this.closeTextEditor();
         this.popup.destroy();
         this.toolbar.destroy();
@@ -1501,6 +1539,41 @@ export class UserDrawingController implements IDrawingsRendererPort {
         if (key === this.lastDraftKey) return;
         this.lastDraftKey = key;
         this.intentCb?.({ kind: 'draft', doc: ghost ? ghost.serialize() : null });
+    }
+
+    /** A pointer move, release or cancel may have changed a drag: report its end at once,
+     *  and its shapes on the next frame (one report per frame, however many moves). */
+    private noteDrag(): void {
+        if (this.interaction.movingIds().size === 0) {
+            if (this.dragFrame != null) cancelAnimationFrame(this.dragFrame);
+            this.dragFrame = null;
+            this.flushDrag();
+            return;
+        }
+        if (this.dragFrame != null) return;
+        if (typeof requestAnimationFrame !== 'function') {
+            this.flushDrag();
+            return;
+        }
+        this.dragFrame = requestAnimationFrame(() => {
+            this.dragFrame = null;
+            this.flushDrag();
+        });
+    }
+
+    /** Report the moving drawings' shapes upstream (`drag` intent), or `null` once nothing
+     *  moves — only when that differs from the last report. */
+    private flushDrag(): void {
+        const moving = this.interaction.movingIds();
+        const docs: SerializedDrawing[] = [];
+        for (const id of moving) {
+            const d = this.drawings.find((x) => x.id === id);
+            if (d) docs.push(d.serialize());
+        }
+        const key = docs.length ? JSON.stringify(docs) : null;
+        if (key === this.lastDragKey) return;
+        this.lastDragKey = key;
+        this.intentCb?.({ kind: 'drag', docs: docs.length ? docs : null });
     }
 
     private emit(i: DrawingIntent): void {

@@ -215,8 +215,11 @@ a venue in front (`BTCUSDT` and `binance:BTCUSDT`), so the same ticker on two ve
 one market here. Placement itself mirrors **live**: while you are
 still clicking anchors, the followers show the in-progress shape as a reduced-opacity
 ghost (the same seam as crosshair ghosts — a custom renderer without it simply syncs
-at completion). Link membership is session-scoped and survives a toggle-off: turning
-the link off freezes create/edit/delete propagation (and clears placement ghosts) but
+at completion). Dragging a linked drawing mirrors live the same way: its copies move
+(or reshape) with it while the pointer is down, the release saves the result on every
+member, and a drag cancelled with Escape puts the copies back. Link membership is session-scoped and survives a toggle-off: turning
+the link off freezes create/edit/delete propagation (and clears placement ghosts and
+mirrored drags) but
 keeps the in-memory pairs, so re-enabling resumes edit/delete for drawings that were
 linked earlier in the session. Drawings created while the link was off stay
 independent — re-enabling never copies them onto peers.
