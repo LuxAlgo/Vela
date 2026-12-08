@@ -2310,6 +2310,9 @@ export class VelaWorkspace {
         // Placement progress mirrors LIVE as ghosts on the same-group cells; the end of
         // the placement carries `null`, which clears them (the created copy takes over).
         chart.on('drawing:draft', ({ doc }) => this.propagateDraft(cell.id, doc));
+        // A drag of linked drawings moves their copies LIVE too; the release's edit then
+        // lands on the copies, and the closing `null` puts back the ones a cancel left.
+        chart.on('drawing:dragging', ({ docs }) => this.propagateDrag(cell.id, docs));
         chart.on('drawing:edited', ({ id }) => {
             this.propagateDrawingEdit(cell.id, id);
             this.markStateDirty();
@@ -2398,7 +2401,7 @@ export class VelaWorkspace {
             // turning off freezes propagation; turning on resumes edit/delete for
             // drawings paired earlier and links identical copies the way a reload
             // does (never copies unpaired ones onto peers).
-            for (const cell of this.cellsById.values()) cell.chart.drawings.setExternalGhost(null);
+            for (const cell of this.cellsById.values()) cell.chart.drawings.setExternalGhost(null).setExternalDrag(null);
             // A removal made while the link is off reaches no peer, on screen or away.
             if (!this.syncOpts.drawings) this.drawingRemovalsOwed.clear();
             this.relinkIdenticalDrawings();
@@ -2899,6 +2902,46 @@ export class VelaWorkspace {
         if (!setting) return;
         for (const id of this.drawingSyncTargets(originId, setting)) {
             this.cellsById.get(id)?.chart.drawings.setExternalGhost(doc);
+        }
+    }
+
+    /** Mirror a drag of linked drawings in progress (their current shapes, `null` = the drag
+     *  ended) onto their copies on the origin's same-group followers on the same market —
+     *  shown, not edited: the release's `drawing:edited` carries the result to the copies
+     *  ({@link propagateDrawingEdit}), and a cancelled drag's `null` puts them back. Each copy
+     *  keeps its own record but for what an edit would carry (anchors, style, text, props).
+     *  One-way like the ghosts (a mirrored drag never re-emits), so no busy guard. */
+    private propagateDrag(originId: string, docs: SerializedDrawing[] | null): void {
+        if (this.destroyed) return;
+        const setting = this.syncOpts.drawings;
+        if (!setting) return;
+        const origin = this.cellsById.get(originId);
+        if (!origin) return;
+        const market = this.drawingMarketOf(origin);
+        for (const id of this.drawingSyncTargets(originId, setting)) {
+            const peer = this.cellsById.get(id)?.chart.drawings;
+            if (!peer) continue;
+            if (!docs) {
+                peer.setExternalDrag(null);
+                continue;
+            }
+            const copyIds = new Map<string, SerializedDrawing>();
+            for (const doc of docs) {
+                const copyId = this.drawingLinks.get(this.drawingLinkKey(market, originId, doc.id))?.get(id);
+                if (copyId != null) copyIds.set(copyId, doc);
+            }
+            if (copyIds.size === 0) {
+                peer.setExternalDrag(null);
+                continue;
+            }
+            const shapes = peer
+                .all()
+                .filter((d) => copyIds.has(d.id))
+                .map((d) => {
+                    const doc = copyIds.get(d.id)!;
+                    return { ...d, anchors: doc.anchors, style: doc.style, text: doc.text, props: doc.props };
+                });
+            peer.setExternalDrag(shapes);
         }
     }
 

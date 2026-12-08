@@ -341,6 +341,12 @@ export class DrawingController {
         this.port?.setExternalGhost?.(doc);
     }
 
+    /** Display (or clear) another chart's drag of drawings this chart also holds — silently
+     *  inert on a renderer without the optional `setExternalDrag` seam. */
+    setExternalDrag(docs: readonly SerializedDrawing[] | null): void {
+        this.port?.setExternalDrag?.(docs);
+    }
+
     /** Push per-tool shortcut hints (pre-formatted display strings) to the toolbar flyouts. */
     setToolShortcuts(map: Readonly<Partial<Record<DrawingTypeKey, string>>>): void {
         this.port?.setToolShortcuts?.(map);
@@ -730,6 +736,11 @@ export class DrawingController {
                 // Placement progress — transient, no store mutation. Re-emitted so a
                 // multi-chart host can mirror the ghost on linked charts live.
                 this.events.emit('drawing:draft', { doc: i.doc });
+                break;
+            case 'drag':
+                // A drag in progress — transient, the store changes only on release (the
+                // `edit` that precedes the closing `null`).
+                this.events.emit('drawing:dragging', { docs: i.docs });
                 break;
             case 'create': {
                 const before = this.store.serialize();

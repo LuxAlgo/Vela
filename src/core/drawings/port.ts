@@ -27,6 +27,12 @@ export type DrawingIntent =
      *  can mirror the ghost live. Optional — a renderer that never emits it simply
      *  syncs at completion. */
     | { kind: 'draft'; doc: SerializedDrawing | null }
+    /** A drag of drawings already in the store is in progress: their current shapes, at most
+     *  once per frame and only when one changed; `null` once the drag ends (released, after
+     *  its `edit`/`edit-many`, or cancelled). A drag that moves copies (Ctrl/Cmd) reports
+     *  nothing: its sources stay put. No store mutation — the core only re-emits it
+     *  (`drawing:dragging`) so a multi-chart host can mirror the drag live. Optional. */
+    | { kind: 'drag'; docs: SerializedDrawing[] | null }
     | { kind: 'create'; doc: SerializedDrawing }
     | { kind: 'edit'; doc: SerializedDrawing }
     | { kind: 'edit-many'; docs: SerializedDrawing[] } // atomic multi-drag / multi-nudge (one undo entry)
@@ -121,6 +127,12 @@ export interface IDrawingsRendererPort {
      *  store drawing: no selection, no hit-testing, no persistence. Optional — a
      *  renderer without it simply never previews remote placements. */
     setExternalGhost?(doc: SerializedDrawing | null): void;
+    /** Display store drawings in another chart's drag shapes: each doc replaces, on screen
+     *  only, the drawing with its `id` (an id this chart does not hold is ignored); `null`
+     *  or `[]` puts every one back. The next `syncDrawings` wins over all of them. Never a
+     *  store change: nothing reaches the history or the intents. Optional — a renderer
+     *  without it simply never previews remote drags. */
+    setExternalDrag?(docs: readonly SerializedDrawing[] | null): void;
     /**
      * The pane's SERIES stack in z terms, for renderers whose drawings share one draw-order
      * space with the series (`drawingDepth`): the extremes ("bring to front" beats `front`,

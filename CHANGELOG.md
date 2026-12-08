@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Linked drawings follow a drag live.** With drawings linked in `VelaWorkspace`, dragging a drawing (or a selection of them) now moves its copies on the other charts while you drag, not only when you let go, and reshaping one by a handle does the same. Escape puts the copies back with the original. Your own app can do the same between charts it manages: `drawing:dragging` reports the shapes of the drawings being dragged while the pointer is down, and `chart.drawings.setExternalDrag(docs)` shows them on another chart without editing it, so nothing reaches its undo history or its saved drawings until the release.
+
 ## [0.11.2]
 
 ### Added

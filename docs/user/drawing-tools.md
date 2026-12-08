@@ -505,6 +505,25 @@ chart.on('drawing:click', ({ id, part, time, price }) => { /* a press and releas
 - **`part`** names the part of the drawing under the pointer, for a tool that names its parts
   (a level, a label); it is `null` over a plain body and for every built-in tool.
 
+### Following a drag on another chart
+
+`drawing:dragging` reports a drag while it lasts, so another chart can follow it live instead
+of jumping on the release:
+
+```js
+// `source` and `mirror` hold the same drawings, with the same ids (map them if they differ).
+source.on('drawing:dragging', ({ docs }) => mirror.drawings.setExternalDrag(docs));
+```
+
+- **`docs`** holds the shapes of the drawings being moved or reshaped, at most once per frame
+  and only when one changed. It is `null` once the drag ends: after the `drawing:edited` that
+  saves it on release, or alone when Escape cancels it. A click and a drag that copies report
+  nothing.
+- **`setExternalDrag`** only changes what the chart shows: no undo step, no event, nothing
+  saved. `null` puts the drawings back, and the next change to the chart's drawings (the
+  released edit reaching it) takes over. `VelaWorkspace` does this for you between charts
+  whose drawings are linked.
+
 ## Favorite tools
 
 ```js
