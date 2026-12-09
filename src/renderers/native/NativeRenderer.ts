@@ -38,6 +38,8 @@ import type { InputValue, SymbolPickerFn } from '../../core/model/inputs';
 import type { RendererDisplayOptions, NativeBackend, PriceStyle, MoveTarget, ThemeId, IntroAnimation, IntroStyle, PriceAxisTicksFn, FreePanTrigger } from '../../core/options';
 import type { SymbolFacts } from '../../core/ports/MarketDataFeed';
 import { priceStyleApplies, shownPriceStyle } from '../../chart-types/applicability';
+import { chartType } from '../../chart-types/registry';
+import { nativeIndicatorEntry } from '../../core/native-indicators/NativeIndicator';
 import {
     resolveEaseMs,
     resolveLiveBarEaseMs,
@@ -120,6 +122,8 @@ interface ExtLayer {
     channel: string;
     /** The indicator instance this entry is dedicated to (null = the base entry). */
     owner: string | null;
+    /** True after the entry rendered an active frame — drives one deactivation frame when a gated layer turns off. */
+    wasActive?: boolean;
 }
 
 const PRICE_PANE_ID = 'price';
@@ -228,13 +232,16 @@ export class NativeRenderer implements IChartRenderer {
     private readonly volumeRenderer = new VolumeRenderer();
     /** SDK renderer layers instantiated at mount ({@link registerRendererLayer}). */
     /**
-     * The mounted SDK layers. One BASE entry per registered definition (channel = the layer
-     * id, no owner of its own), plus one DEDICATED entry per mounted native indicator whose
-     * model names its own channel (`native.channel` — an instance of a multi-instance type):
-     * same definition, its own canvas, reading that instance's channel and following that
-     * instance's pane and z key. `channel` is unique across the array.
+     * The mounted SDK layers. One BASE entry per registered definition that can receive base
+     * traffic (pure `multiInstance` native indicators skip the idle base entry and mount a
+     * dedicated entry per indicator instance), plus one DEDICATED entry per mounted native
+     * indicator whose model names its own channel (`native.channel`): same definition, its
+     * own canvas, reading that instance's channel and following that instance's pane and z
+     * key. `channel` is unique across the array.
      */
     private extLayers: ExtLayer[] = [];
+    /** Registered layer definitions captured at mount (used to look up defs for `multiInstance` types without keeping an idle base entry). */
+    private layerDefs = new Map<string, RendererLayerDefinition>();
     /** Last applied layer-canvas order (ids below + above the data canvas) — re-slotted only on change. */
     private layerOrderSig = '';
     // The attribution mark (see chrome/AttributionMark + the NOTICE file): default-on;
@@ -251,6 +258,11 @@ export class NativeRenderer implements IChartRenderer {
      *  it paints the plot into. `null` until the first report or where the box type is
      *  unsupported (WebKit); syncSize then falls back to rounding the client rect. */
     private plotDeviceSize: { width: number; height: number } | null = null;
+    /** Current plot backing-store and CSS dimensions from `syncSize()`, reused when lazily backing an inactive canvas. */
+    private plotBackingWidth = 0;
+    private plotBackingHeight = 0;
+    private plotCssWidth = 0;
+    private plotCssHeight = 0;
 
     private readonly coords = new CoordinateSystem();
     private readonly scene = new SceneGraph();
@@ -1578,7 +1590,9 @@ export class NativeRenderer implements IChartRenderer {
 
         // L0.25 volume columns: bottom-anchored per-bar volume, ABOVE the geometry canvas so
         // grid lines and candles cannot paint over them. Transparent + pointer-transparent.
-        this.volumeCanvas = this.createPlotCanvas();
+        // Keeps a 1×1 minimum backing while inactive so external drawImage snapshots never hit
+        // a 0×0 InvalidStateError.
+        this.volumeCanvas = this.createPlotCanvas({ minSize: 1 });
 
         // L0 geometry — the swappable backend (WebGL2 if available, else canvas2d)
         // owns the data canvas + gets its rendering context.
@@ -1586,7 +1600,7 @@ export class NativeRenderer implements IChartRenderer {
 
         // L0.6 VPVR: the visible-range volume profile against the right edge, painted ABOVE
         // the candles (it reads over them, translucent) but below the chrome/axes.
-        this.vpvrCanvas = this.createPlotCanvas();
+        this.vpvrCanvas = this.createPlotCanvas({ minSize: 0 });
 
         // L1 chrome (canvas2d): Pine drawings + axes + current-price line. Transparent,
         // above the geometry layer (so the GL backend never has to rasterize text).
@@ -1596,7 +1610,7 @@ export class NativeRenderer implements IChartRenderer {
         // placing ghost. Above Pine drawings (chrome), below the crosshair. Transparent +
         // pointer-transparent — pointer events reach the data canvas (InputController),
         // which hands gestures to the drawings layer via the region-claim seam.
-        this.drawingsCanvas = this.createPlotCanvas();
+        this.drawingsCanvas = this.createPlotCanvas({ minSize: 0 });
 
         // L2 cursor: the crosshair, repainted alone on the cheap Cursor tier.
         this.cursorCanvas = this.createPlotCanvas();
@@ -1622,7 +1636,20 @@ export class NativeRenderer implements IChartRenderer {
         Object.assign(this.plot.style, { position: 'absolute', top: '0', right: '0', bottom: '0', left: '0' });
         // SDK renderer layers: one transparent canvas each, stacked by placement —
         // 'below-data' behind the candles, 'above-data' over them (under the chrome/axes).
-        this.extLayers = rendererLayers().map((def) => ({ def, instance: def.create(), canvas: this.createPlotCanvas(), channel: def.id, owner: null }));
+        // Pure multiInstance native indicator types never receive data on the bare channel
+        // (each mounted instance gets its own channel and dedicated layer), so skip their
+        // idle base entry here and keep the definition map for on-demand instantiation.
+        const defs = rendererLayers();
+        this.layerDefs = new Map(defs.map((d) => [d.id, d]));
+        const baseDefs = defs.filter((d) => !(nativeIndicatorEntry(d.id)?.multiInstance && !chartType(d.id)));
+        this.extLayers = baseDefs.map((def) => ({
+            def,
+            instance: def.create(),
+            canvas: this.createPlotCanvas({ minSize: 0 }),
+            channel: def.id,
+            owner: null,
+            wasActive: false,
+        }));
         const below = this.extLayers.filter((l) => l.def.placement === 'below-data').map((l) => l.canvas);
         const above = this.extLayers.filter((l) => l.def.placement !== 'below-data').map((l) => l.canvas);
         this.plot.append(this.backdropCanvas, ...below, this.dataCanvas, this.volumeCanvas, this.vpvrCanvas, ...above, this.chromeCanvas, this.drawingsCanvas, this.shadeRightEl, this.cursorCanvas, this.overlayRoot);
@@ -1768,6 +1795,8 @@ export class NativeRenderer implements IChartRenderer {
             snap: (pt, paneId, mode, cursorPx) => this.snapToCandle(pt, paneId, mode, cursorPx),
             setSnapMode: (mode) => this.setSnapMode(mode),
             setToolbarGutter: (px) => this.setToolbarGutter(px),
+            ensureCanvas: () => this.ensureCanvasBacked(this.drawingsCanvas),
+            releaseCanvas: () => this.releaseCanvas(this.drawingsCanvas),
         });
         this.userDrawings.historyChords = this.historyChordsEnabled; // may be set before init()
         this.userDrawings.setDrawingActions(this.drawingActionsProvider); // may be set before init()
@@ -2132,14 +2161,25 @@ export class NativeRenderer implements IChartRenderer {
         this.markPulseRaf = null;
         this.scrollButton?.remove();
         this.scrollButton = null;
-        for (const l of this.extLayers) l.instance.destroy?.();
+        for (const l of this.extLayers) {
+            l.instance.destroy?.();
+            this.releaseCanvas(l.canvas);
+        }
         this.extLayers = [];
+        this.layerDefs.clear();
+        this.indicatorSlices.destroy();
         this.backdropRenderer.destroy();
         this.volumeRenderer.destroy();
         this.vpvrRenderer.destroy();
         this.backend.destroy();
         this.chrome.destroy();
         this.crosshairLayer.destroy();
+        this.releaseCanvas(this.backdropCanvas);
+        this.releaseCanvas(this.volumeCanvas);
+        this.releaseCanvas(this.vpvrCanvas);
+        this.releaseCanvas(this.chromeCanvas);
+        this.releaseCanvas(this.drawingsCanvas);
+        this.releaseCanvas(this.cursorCanvas);
         this.shadeRightEl?.remove();
         this.shadeRightEl = null;
         this.attributionEl?.remove();
@@ -2457,8 +2497,8 @@ export class NativeRenderer implements IChartRenderer {
         // an SDK layer: its canvas stacks ABOVE the data canvas by default, so its key must
         // say so or the recorded order (object tree, seriesOrder reads) starts out a lie.
         // A layer declared 'below-data' starts behind the candles like any other mount.
-        const ownedLayer = model.native ? this.extLayers.find((l) => l.def.id === model.native!.type) : undefined;
-        if (ownedLayer && ownedLayer.def.placement !== 'below-data') this.scene.assignIndicatorZTop(model.id);
+        const ownedLayerDef = model.native ? this.layerDefFor(model.native.type) : undefined;
+        if (ownedLayerDef && ownedLayerDef.placement !== 'below-data') this.scene.assignIndicatorZTop(model.id);
         else this.scene.assignIndicatorZ(model.id);
         this.ensureInstanceLayer(model);
         // The legend chip, the settings dialog and the object tree's rows all show the compact
@@ -3667,15 +3707,18 @@ export class NativeRenderer implements IChartRenderer {
             if (!l.def.repaintOnCursor) continue;
             const lp = this.layerPane(l) ?? pane;
             if (lp.collapsed || this.layerHiddenWithCandles(l)) continue; // blanked by the data frame; nothing to hover
-            l.instance.render(this.extLayerArgs(l, lp.scale, lp.bounds, nowMs));
+            if (this.layerGateActive(l) === false) continue;
+            const args = this.extLayerArgs(l, lp.scale, lp.bounds, nowMs);
+            if (l.instance.hasContent && !l.instance.hasContent(args)) {
+                l.wasActive = false;
+                this.releaseCanvas(l.canvas);
+                continue;
+            }
+            this.ensureCanvasBacked(l.canvas);
+            l.wasActive = true;
+            l.instance.render(args);
             if (this.animZoom.on && l.instance.animating?.()) this.animator.start();
         }
-    }
-
-    /** Blank one SDK layer canvas (a collapsed host pane suppresses the layer's painting). */
-    private clearLayerCanvas(canvas: HTMLCanvasElement): void {
-        if (canvas.width === 0 || canvas.height === 0) return;
-        canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
     }
 
     /** One frame's args for an SDK renderer layer (shared by the data + cursor paint paths).
@@ -3717,23 +3760,48 @@ export class NativeRenderer implements IChartRenderer {
             // The volume layer follows its indicator's pane (it can be moved to its own pane);
             // a collapsed host pane shows its legend strip only, so the columns are suppressed.
             const volumePane = this.nativeLayerPane('volume') ?? pane;
-            this.volumeRenderer.render({
-                bars: this.scene.bars,
-                data: this.scene.volumeLayer,
-                visible: this.volumeActive && !this.volumeHidden && !volumePane.collapsed,
-                coords: this.coords,
-                bounds: volumePane.bounds,
-                fillPane: volumePane.kind !== 'price',
-            });
-            this.vpvrRenderer.render({
-                bars: this.scene.bars,
-                data: this.scene.vpvrLayer,
-                visible: this.vpvrActive && !this.vpvrHidden,
-                coords: this.coords,
-                scale: pane.scale,
-                bounds: pane.bounds,
-                theme: this.theme,
-            });
+            const volumeVisible =
+                this.volumeActive &&
+                !this.volumeHidden &&
+                !volumePane.collapsed &&
+                this.scene.volumeLayer !== null &&
+                this.scene.bars.length > 0 &&
+                volumePane.bounds.height > 0;
+            if (volumeVisible) {
+                this.ensureCanvasBacked(this.volumeCanvas);
+                this.volumeRenderer.render({
+                    bars: this.scene.bars,
+                    data: this.scene.volumeLayer,
+                    visible: true,
+                    coords: this.coords,
+                    bounds: volumePane.bounds,
+                    fillPane: volumePane.kind !== 'price',
+                });
+            } else {
+                this.volumeRenderer.reset();
+                this.releaseCanvas(this.volumeCanvas, 1);
+            }
+            const vpvrVisible =
+                this.vpvrActive &&
+                !this.vpvrHidden &&
+                this.scene.vpvrLayer !== null &&
+                this.scene.bars.length > 0 &&
+                pane.bounds.height > 0;
+            if (vpvrVisible) {
+                this.ensureCanvasBacked(this.vpvrCanvas);
+                this.vpvrRenderer.render({
+                    bars: this.scene.bars,
+                    data: this.scene.vpvrLayer,
+                    visible: true,
+                    coords: this.coords,
+                    scale: pane.scale,
+                    bounds: pane.bounds,
+                    theme: this.theme,
+                });
+            } else {
+                this.vpvrRenderer.reset();
+                this.releaseCanvas(this.vpvrCanvas);
+            }
             // SDK renderer layers: shared paint cycle, own channel data, own canvas. Each
             // paints on its OWNING indicator's pane (the volume layer's rule, generalized) —
             // the price pane for chart-type channels and price-pane overlays alike.
@@ -3742,14 +3810,31 @@ export class NativeRenderer implements IChartRenderer {
             for (const l of this.extLayers) {
                 const lp: PaneNode = this.layerPane(l) ?? pane;
                 // A collapsed host pane shows its legend strip only, and a hidden price
-                // series takes its chart type's layer with it — blank the layer for the
-                // duration (the instance isn't poked, so it can't clear itself). Skipping
-                // the modulateBase fold too: nothing is left to dim under it.
+                // series takes its chart type's layer with it — release the layer canvas for
+                // the duration (avoids touching getContext('2d') on untouched canvases and
+                // frees its backing store). Skipping modulateBase too: nothing is left to dim under it.
                 if (lp.collapsed || this.layerHiddenWithCandles(l)) {
-                    this.clearLayerCanvas(l.canvas);
+                    this.releaseCanvas(l.canvas);
+                    continue;
+                }
+                const gate = this.layerGateActive(l);
+                if (gate === false) {
+                    if (l.wasActive) {
+                        // One deactivation frame so layers with internal, DOM, or WebGL state clean up.
+                        l.instance.render(this.extLayerArgs(l, lp.scale, lp.bounds, nowMs));
+                        l.wasActive = false;
+                    }
+                    this.releaseCanvas(l.canvas);
                     continue;
                 }
                 const args = this.extLayerArgs(l, lp.scale, lp.bounds, nowMs);
+                if (l.instance.hasContent && !l.instance.hasContent(args)) {
+                    l.wasActive = false;
+                    this.releaseCanvas(l.canvas);
+                    continue;
+                }
+                this.ensureCanvasBacked(l.canvas);
+                l.wasActive = true;
                 l.instance.render(args);
                 // Any mounted layer may dim/slim the base painting (chart type or overlay)
                 // — folded this same frame, applied below before the backend paints. Only
@@ -4206,12 +4291,65 @@ export class NativeRenderer implements IChartRenderer {
      * Every canvas of the plot's pile comes from here: absolutely placed over the whole plot,
      * pointer-transparent unless it is the data canvas (which takes the gestures), and pinned
      * left to right whatever the page's direction (see `pinPlotCanvas`).
+     * Passing `minSize` overrides the HTML 300×150 default for lazily backed layers so they
+     * start unallocated until first paint.
      */
-    private createPlotCanvas(opts: { pointerEvents?: boolean } = {}): HTMLCanvasElement {
+    private createPlotCanvas(opts: { pointerEvents?: boolean; minSize?: number } = {}): HTMLCanvasElement {
         const canvas = document.createElement('canvas');
+        if (opts.minSize !== undefined) {
+            canvas.width = opts.minSize;
+            canvas.height = opts.minSize;
+        }
         Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
         if (!opts.pointerEvents) canvas.style.pointerEvents = 'none';
         return pinPlotCanvas(canvas);
+    }
+
+    /** Look up a registered layer definition by id, falling back to mounted entries for unmounted test harnesses. */
+    private layerDefFor(type: string): RendererLayerDefinition | undefined {
+        return this.layerDefs.get(type) ?? this.extLayers.find((l) => l.def.id === type)?.def;
+    }
+
+    /** Ensure an optional canvas carries the current plot backing store before painting. */
+    private ensureCanvasBacked(canvas: HTMLCanvasElement | null | undefined): void {
+        if (!canvas) return;
+        const bw = this.plotBackingWidth || this.dataCanvas?.width || 0;
+        const bh = this.plotBackingHeight || this.dataCanvas?.height || 0;
+        if (bw <= 0 || bh <= 0) return;
+        if (canvas.width !== bw || canvas.height !== bh) {
+            canvas.width = bw;
+            canvas.height = bh;
+        }
+        if (this.plotCssWidth > 0 && this.plotCssHeight > 0 && canvas.style) {
+            canvas.style.width = `${this.plotCssWidth}px`;
+            canvas.style.height = `${this.plotCssHeight}px`;
+        }
+    }
+
+    /** Release an inactive canvas's backing store while leaving its CSS box untouched. */
+    private releaseCanvas(canvas: HTMLCanvasElement | null | undefined, minSize = 0): void {
+        if (!canvas) return;
+        if (canvas.width !== minSize || canvas.height !== minSize) {
+            canvas.width = minSize;
+            canvas.height = minSize;
+        }
+    }
+
+    /**
+     * Whether a gated SDK layer is currently active, or `null` for standalone layers that
+     * are not bound to a chart type or native indicator (never suppressed unless they opt in
+     * via `hasContent`).
+     */
+    private layerGateActive(l: ExtLayer): boolean | null {
+        const hasChannelData =
+            this.scene.nativeData.get(l.channel) != null || (this.scene.nativePending.get(l.channel)?.length ?? 0) > 0;
+        if (l.owner != null) {
+            return this.scene.indicators.has(l.owner) || hasChannelData;
+        }
+        const isChartType = chartType(l.def.id) !== undefined;
+        const isNative = nativeIndicatorEntry(l.def.id) !== undefined;
+        if (!isChartType && !isNative) return null;
+        return (isChartType && this.scene.priceStyle === l.def.id) || (isNative && (this.layerOwner(l) !== null || hasChannelData));
     }
 
     /**
@@ -4226,15 +4364,18 @@ export class NativeRenderer implements IChartRenderer {
         const channel = model.native?.channel;
         if (!channel || !this.plot) return;
         if (this.extLayers.some((l) => l.owner === model.id)) return;
-        const base = this.extLayers.find((l) => l.owner === null && l.def.id === model.native!.type);
-        if (!base) return; // no layer registered for the type — the model paints through its series alone
-        const canvas = this.createPlotCanvas();
-        // Match the pile's current backing size; the next resize re-sizes every layer anyway.
-        canvas.width = this.dataCanvas.width;
-        canvas.height = this.dataCanvas.height;
+        const def = this.layerDefFor(model.native!.type);
+        if (!def) return; // no layer registered for the type — the model paints through its series alone
+        const instance = def.create();
+        const lazy = typeof instance.hasContent === 'function';
+        const canvas = this.createPlotCanvas({ minSize: 0 });
+        if (!lazy && this.dataCanvas.width > 0 && this.dataCanvas.height > 0) {
+            canvas.width = this.dataCanvas.width;
+            canvas.height = this.dataCanvas.height;
+        }
         canvas.style.width = this.dataCanvas.style.width || '100%';
         canvas.style.height = this.dataCanvas.style.height || '100%';
-        const entry: ExtLayer = { def: base.def, instance: base.def.create(), canvas, channel, owner: model.id };
+        const entry: ExtLayer = { def, instance, canvas, channel, owner: model.id, wasActive: false };
         this.extLayers.push(entry);
         this.plot.insertBefore(canvas, this.chromeCanvas); // re-slotted by the owner's z on the next data frame
         entry.instance.mount(canvas);
@@ -4246,7 +4387,9 @@ export class NativeRenderer implements IChartRenderer {
         if (i < 0) return;
         const [l] = this.extLayers.splice(i, 1);
         l!.instance.destroy?.();
+        this.releaseCanvas(l!.canvas);
         l!.canvas.remove();
+        this.layerOrderSig = '';
     }
 
     /** The mounted native indicator that OWNS an SDK layer entry. A dedicated entry is
@@ -4328,7 +4471,7 @@ export class NativeRenderer implements IChartRenderer {
     private layerNativesOwnPane(pane: PaneNode, masterModels: IndicatorModel[]): boolean {
         if (pane.kind === 'price' || masterModels.length === 0) return false;
         return masterModels.every(
-            (m) => m.series.length === 0 && !!m.native && this.extLayers.some((l) => l.def.id === m.native!.type),
+            (m) => m.series.length === 0 && !!m.native && this.layerDefFor(m.native.type) !== undefined,
         );
     }
 
@@ -4350,7 +4493,7 @@ export class NativeRenderer implements IChartRenderer {
      * and vanish. The chart type's own layer does not count: it is blanked with the candles.
      */
     private priceLayersAnchoredToBars(masterModels: IndicatorModel[]): boolean {
-        return masterModels.some((m) => m.series.length === 0 && !!m.native && this.extLayers.some((l) => l.def.id === m.native!.type));
+        return masterModels.some((m) => m.series.length === 0 && !!m.native && this.layerDefFor(m.native.type) !== undefined);
     }
 
     /** True when the pane's master content contributes SOMETHING to its autoscale besides
@@ -4692,19 +4835,40 @@ export class NativeRenderer implements IChartRenderer {
         // blends every horizontal edge 50/50 (measured, not theory). Never "compensate".
         const pw = bw / dpr;
         const ph = bh / dpr;
+        this.plotBackingWidth = bw;
+        this.plotBackingHeight = bh;
+        this.plotCssWidth = pw;
+        this.plotCssHeight = ph;
         const size = (canvas: HTMLCanvasElement): void => {
             canvas.width = bw;
             canvas.height = bh;
             canvas.style.width = `${pw}px`;
             canvas.style.height = `${ph}px`;
         };
+        const sizeCss = (canvas: HTMLCanvasElement): void => {
+            canvas.style.width = `${pw}px`;
+            canvas.style.height = `${ph}px`;
+        };
         size(this.dataCanvas);
         size(this.backdropCanvas);
-        size(this.volumeCanvas);
-        for (const l of this.extLayers) size(l.canvas);
-        size(this.vpvrCanvas);
+        if (this.volumeActive && !this.volumeHidden) size(this.volumeCanvas);
+        else {
+            this.releaseCanvas(this.volumeCanvas, 1);
+            sizeCss(this.volumeCanvas);
+        }
+        for (const l of this.extLayers) {
+            const lazy = typeof l.instance.hasContent === 'function' || this.layerGateActive(l) !== null;
+            if (!lazy || (l.canvas.width > 0 && l.canvas.height > 0)) size(l.canvas);
+            else sizeCss(l.canvas);
+        }
+        if (this.vpvrActive && !this.vpvrHidden) size(this.vpvrCanvas);
+        else {
+            this.releaseCanvas(this.vpvrCanvas);
+            sizeCss(this.vpvrCanvas);
+        }
         size(this.chromeCanvas);
-        size(this.drawingsCanvas);
+        if (this.drawingsCanvas.width > 0 && this.drawingsCanvas.height > 0) size(this.drawingsCanvas);
+        else sizeCss(this.drawingsCanvas);
         size(this.cursorCanvas);
         // Reserve strips for the price axis (right) + time axis (bottom); the
         // data area drives the coordinate transform so series sit clear of them.

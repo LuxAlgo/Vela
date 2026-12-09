@@ -38,42 +38,64 @@ interface VolumeRenderArgs {
 export class VolumeRenderer {
     private canvas: HTMLCanvasElement | null = null;
     private ctx: CanvasRenderingContext2D | null = null;
+    private painted = false;
 
     mount(canvas: HTMLCanvasElement): void {
         this.canvas = canvas;
-        this.ctx = canvas.getContext('2d');
+        this.ctx = null;
+        this.painted = false;
+    }
+
+    /** Mark the canvas clean after the renderer released its backing store. */
+    reset(): void {
+        this.painted = false;
     }
 
     destroy(): void {
         this.canvas = null;
         this.ctx = null;
+        this.painted = false;
     }
 
     render(args: VolumeRenderArgs): void {
-        const ctx = this.ctx;
         const canvas = this.canvas;
-        if (!ctx || !canvas) return;
+        if (!canvas) return;
         const { bars, data, visible, coords, bounds, fillPane } = args;
+        const active = !!data && visible && bars.length > 0 && bounds.height > 0;
+        if (!active && !this.painted) return;
+
+        const ctx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
+        if (!ctx) return;
 
         const dpr = coords.dpr;
         beginPlotFrame(ctx, dpr);
-        ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr); // always clear — a hide/remove must wipe the last frame
-        if (!data || !visible || bars.length === 0 || bounds.height <= 0) return;
+        ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+        if (!active) {
+            this.painted = false;
+            return;
+        }
 
         // Visible bar-index window (bar index = logical index), padded nowhere — a half-off
         // column at either edge is included via the floor/ceil.
         const r = coords.visibleLogicalRange();
         const i0 = Math.max(0, Math.floor(r.from));
         const i1 = Math.min(bars.length - 1, Math.ceil(r.to));
-        if (i0 > i1) return;
+        if (i0 > i1) {
+            this.painted = false;
+            return;
+        }
 
         let maxVol = 0;
         for (let i = i0; i <= i1; i += 1) {
             const v = bars[i]?.volume;
             if (v != null && v > maxVol) maxVol = v;
         }
-        if (maxVol <= 0) return;
+        if (maxVol <= 0) {
+            this.painted = false;
+            return;
+        }
 
+        this.painted = true;
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, bounds.top, coords.width, bounds.height); // clip to the host pane's data area

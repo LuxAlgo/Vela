@@ -126,9 +126,25 @@ export class IndicatorDrawingSlices {
             slices.push({ beforeZ, canvas });
             out.set(paneId, slices);
         }
-        for (const key of [...this.sliceCache.keys()]) if (!buckets.has(key)) this.sliceCache.delete(key); // drop stale layers
+        for (const [key, canvas] of [...this.sliceCache.entries()]) {
+            if (!buckets.has(key)) {
+                canvas.width = 0;
+                canvas.height = 0;
+                this.sliceCache.delete(key); // drop stale layers
+            }
+        }
         for (const slices of out.values()) slices.sort((a, b) => a.beforeZ - b.beforeZ);
         return out;
+    }
+
+    /** Release cached slice canvases when the renderer unmounts. */
+    destroy(): void {
+        for (const canvas of this.sliceCache.values()) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        this.sliceCache.clear();
+        this.tips = [];
     }
 
     private paintEntry(ctx: CanvasRenderingContext2D, e: SliceEntry, coords: CoordinateSystem, dataW: number, theme: VelaTheme): void {

@@ -81,6 +81,13 @@ export interface RendererLayerInstance {
     mount(canvas: HTMLCanvasElement): void;
     /** Paint one frame. Always clear/redraw your own canvas — the renderer never clears it for you. */
     render(args: RendererLayerArgs): void;
+    /**
+     * Optional fast-path check called before `render`. Return `false` when this layer has
+     * nothing to show on the current frame: the renderer skips `render`, `modulateBase`, and
+     * `animating`, and releases the canvas backing store until a later frame returns `true`.
+     * Omit this method if the layer performs cleanup or DOM updates on empty frames.
+     */
+    hasContent?(args: RendererLayerArgs): boolean;
     /** Return true while the layer needs CONTINUOUS frames (a pulse/fade) — keeps the animator alive. */
     animating?(): boolean;
     /**
@@ -115,9 +122,9 @@ export interface RendererLayerDefinition {
     /** Repaint this layer when the pointer moves (hover hit-testing UIs). Off by default:
      *  pointer moves normally repaint only the crosshair overlay, not the layers. */
     repaintOnCursor?: boolean;
-    /** Instance factory — called once per mounted renderer, plus once per mounted instance
-     *  of a `multiInstance` native indicator whose type equals this id (each instance paints
-     *  through its own layer instance and canvas, fed by its own channel). */
+    /** Instance factory — called once per mounted renderer (skipped for pure `multiInstance`
+     *  native indicator types, whose instances each receive their own channel), plus once
+     *  per mounted instance of a `multiInstance` native indicator whose type equals this id. */
     create(): RendererLayerInstance;
 }
 

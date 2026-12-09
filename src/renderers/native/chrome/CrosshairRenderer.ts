@@ -20,11 +20,13 @@ import { beginPlotFrame } from '../core/plotDirection';
 export class CrosshairRenderer {
     private canvas: HTMLCanvasElement | null = null;
     private ctx: CanvasRenderingContext2D | null = null;
+    private painted = false;
     private shade: { x: number; width: number; height: number } | null = null;
 
     mount(canvas: HTMLCanvasElement): void {
         this.canvas = canvas;
-        this.ctx = canvas.getContext('2d');
+        this.ctx = null;
+        this.painted = false;
     }
 
     /** The plot area the last frame veiled for `crosshairOverride.shadeRight` — from the
@@ -39,13 +41,27 @@ export class CrosshairRenderer {
      *  `external` is a SYNCED ghost crosshair (another chart's pointer, pixel-resolved). */
     render(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, separatorHoverY: number | null = null, external: { x: number; y: number | null; time: number; price?: number | null; line?: boolean } | null = null): void {
         this.shade = null;
-        const ctx = this.ctx;
         const canvas = this.canvas;
-        if (!ctx || !canvas) return;
+        if (!canvas) return;
+
+        const ch = scene.crosshair;
+        const dataW = coords.width;
+        const dataH = coords.height;
+        const hasLocal = ch !== null && ch.x >= 0 && ch.x <= dataW && ch.y >= 0 && ch.y <= dataH;
+        const willPaint = separatorHoverY !== null || external !== null || hasLocal;
+        if (!willPaint && !this.painted) return;
+
+        const ctx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
+        if (!ctx) return;
 
         const dpr = coords.dpr;
         beginPlotFrame(ctx, dpr);
         ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+        if (!willPaint) {
+            this.painted = false;
+            return;
+        }
+        this.painted = true;
 
         // Pane-separator hover affordance — drawn before the crosshair-presence guard so it
         // shows even while a resize drag has the crosshair sitting right on the boundary.
@@ -55,10 +71,7 @@ export class CrosshairRenderer {
         // paints over it, and drawn regardless of the local-crosshair presence guard.
         if (external) this.drawExternal(ctx, external, scene, coords, theme);
 
-        const ch = scene.crosshair;
-        const dataW = coords.width;
-        const dataH = coords.height;
-        if (!ch || ch.x < 0 || ch.x > dataW || ch.y < 0 || ch.y > dataH) return;
+        if (!hasLocal || !ch) return;
 
         const cs = scene.style.crosshair;
         const ov = scene.crosshairOverride;
@@ -117,6 +130,7 @@ export class CrosshairRenderer {
     destroy(): void {
         this.canvas = null;
         this.ctx = null;
+        this.painted = false;
         this.shade = null;
     }
 

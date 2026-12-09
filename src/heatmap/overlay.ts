@@ -54,7 +54,7 @@ export class HeatmapOverlay implements RendererLayerInstance {
 
     mount(canvas: HTMLCanvasElement): void {
         this.canvas = canvas;
-        this.ctx = canvas.getContext('2d');
+        this.ctx = null;
     }
 
     render(args: RendererLayerArgs): void {
@@ -80,35 +80,43 @@ export class HeatmapOverlay implements RendererLayerInstance {
         this.pending = null;
         this.canvas = null;
         this.ctx = null;
+        this.inked = false;
     }
 
     private paint(): void {
         const args = this.pending;
         this.pending = null;
-        const ctx = this.ctx;
         const canvas = this.canvas;
-        if (!args || !ctx || !canvas) return;
+        if (!args || !canvas) return;
         if (this.inked) {
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const clearCtx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
+            if (clearCtx) {
+                clearCtx.setTransform(1, 0, 0, 1, 0, 0);
+                clearCtx.clearRect(0, 0, canvas.width, canvas.height);
+            }
             this.inked = false;
         }
         const layers = heatmapLayersOn(args.coords);
         if (!layers || layers.size === 0) return;
-        beginPlotFrame(ctx, args.coords.dpr);
+        const colorbars: ShownHeatmap[] = [];
         let hover: { shown: ShownHeatmap; cell: FrameCell } | null = null;
         for (const layer of layers) {
             const shown = layer.shown;
             if (!shown || shown.stamp !== this.dataStamp) continue;
-            if (shown.view.colorbar) {
-                this.paintColorbar(ctx, args, shown);
-                this.inked = true;
-            }
+            if (shown.view.colorbar) colorbars.push(shown);
             const cursor = args.cursor;
             if (cursor && (shown.view.hover ?? 'readout') !== 'none') {
                 const cell = frameCellAt(shown.frame, cursor.x, cursor.y);
                 if (cell) hover = { shown, cell };
             }
+        }
+        if (colorbars.length === 0 && !hover) return;
+        const ctx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
+        if (!ctx) return;
+        beginPlotFrame(ctx, args.coords.dpr);
+        for (const shown of colorbars) {
+            this.paintColorbar(ctx, args, shown);
+            this.inked = true;
         }
         if (hover && args.cursor) {
             this.inked = true;
