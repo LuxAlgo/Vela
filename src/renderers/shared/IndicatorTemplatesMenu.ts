@@ -60,7 +60,7 @@ function ensureStyles(): void {
 .vela-itm-note { font-size: 12px; color: ${t.fg.muted}; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-itm-q { font-weight: 600; padding: 2px 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-itm-qbtns { display: flex; justify-content: flex-end; gap: 6px; }
-.vela-itm-trigger svg { transition: transform 120ms ease; }
+.vela-itm-trigger svg { transition: transform ${t.dur.fast} ease; }
 .vela-itm-trigger[aria-expanded='false'] svg { transform: rotate(180deg); }
 }`;
     if (!existing) document.head.appendChild(s);
