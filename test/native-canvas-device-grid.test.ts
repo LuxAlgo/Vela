@@ -77,13 +77,39 @@ describe('syncSize pins the canvas pile to the device-pixel grid', () => {
         expect(r.dataCanvas.style.transform).toBeUndefined();
     });
 
-    it('applies the same geometry to every canvas in the pile', () => {
+    it('applies the same geometry to every active canvas in the pile', () => {
         const { r } = setup();
+        r.volumeActive = true;
+        r.vpvrActive = true;
+        r.drawingsCanvas.width = 10;
+        r.drawingsCanvas.height = 10;
         r.syncSize();
         for (const c of [r.backdropCanvas, r.volumeCanvas, r.vpvrCanvas, r.chromeCanvas, r.drawingsCanvas, r.cursorCanvas, r.extLayers[0].canvas]) {
             expect(c.width).toBe(1802);
             expect(c.height).toBe(827);
             expect(c.style.width).toBe('1441.6px');
+        }
+    });
+
+    it('keeps inactive optional canvases unbacked while still pinning their CSS box', () => {
+        const { r } = setup();
+        r.extLayers.push({
+            def: { id: 'lazy', placement: 'above-data' },
+            instance: { hasContent: () => false },
+            canvas: { width: 0, height: 0, style: {} },
+            channel: 'lazy',
+            owner: null,
+        });
+        r.syncSize();
+        expect(r.volumeCanvas.width).toBe(1);
+        expect(r.volumeCanvas.height).toBe(1);
+        expect(r.volumeCanvas.style.width).toBe('1441.6px');
+        expect(r.volumeCanvas.style.height).toBe('661.6px');
+        for (const c of [r.vpvrCanvas, r.drawingsCanvas, r.extLayers[1].canvas]) {
+            expect(c.width).toBe(0);
+            expect(c.height).toBe(0);
+            expect(c.style.width).toBe('1441.6px');
+            expect(c.style.height).toBe('661.6px');
         }
     });
 

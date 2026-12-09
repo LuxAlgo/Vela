@@ -155,19 +155,27 @@ normal object model instead of sitting outside it:
   owner sits on the price pane.
 
 - **Multi-instance owners:** when the owning type allows several instances
-  (`multiInstance: true` on its descriptor), each instance owns a layer of its own — the
-  definition's `create()` runs once per mounted renderer for the base layer AND once per
-  such instance, each on its own canvas, fed by that instance's channel, stacked and
-  paned by that instance. The base layer of such a type receives no data (every instance
-  has its own channel) and paints nothing.
+  (`multiInstance: true` on its descriptor), each mounted instance owns a layer of its own
+  — the definition's `create()` runs once per mounted indicator instance, each on its own
+  canvas, fed by that instance's channel, stacked and paned by that instance. Pure
+  multi-instance types (not also registered as a chart type) skip creating an idle base
+  layer on renderer mount, and a removed instance releases its canvas backing store and
+  removes the element immediately.
 
 Chart-type channels (no owning indicator) keep the declared `placement` and the price
 pane, exactly as before. Among them, `'above-data'` sits directly over the candles, under
 any owned layer raised above them, and `'top'` sits over every layer, owned ones included:
 use it for a readout or a legend that must stay readable whatever the user stacks under it.
 
-Two per-frame levers beyond the basic contract:
+Three per-frame levers beyond the basic contract:
 
+- **`hasContent`** (instance): optional fast-path check called before `render` on both
+  data and cursor frames. Return `false` when the layer has nothing to paint on the
+  current frame: the renderer skips `render`, `modulateBase`, and `animating`, and shrinks
+  the canvas backing store to `0×0` (preserving its CSS box) until a later frame returns
+  `true`. Omit `hasContent` if the layer performs internal, DOM, or WebGL cleanup on empty
+  frames — layers bound to a chart type or native indicator still release their backing
+  store when inactive after running one deactivation frame.
 - **`repaintOnCursor`** (definition): pointer moves normally repaint only the crosshair
   overlay; a layer that hover-tests (tooltips, row highlights) sets this flag and is
   repainted — its own canvas only — whenever the cursor moves, with `args.cursor` fresh.

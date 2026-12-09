@@ -30,36 +30,56 @@ interface VpvrRenderArgs {
 export class VpvrRenderer {
     private canvas: HTMLCanvasElement | null = null;
     private ctx: CanvasRenderingContext2D | null = null;
+    private painted = false;
     private memoKey = '';
     private memo: VpvrProfile | null = null;
 
     mount(canvas: HTMLCanvasElement): void {
         this.canvas = canvas;
-        this.ctx = canvas.getContext('2d');
+        this.ctx = null;
+        this.painted = false;
+    }
+
+    /** Mark the canvas clean and drop the cached profile after the renderer released its backing store. */
+    reset(): void {
+        this.painted = false;
+        this.memoKey = '';
+        this.memo = null;
     }
 
     destroy(): void {
         this.canvas = null;
         this.ctx = null;
+        this.painted = false;
         this.memoKey = '';
         this.memo = null;
     }
 
     render(args: VpvrRenderArgs): void {
-        const ctx = this.ctx;
         const canvas = this.canvas;
-        if (!ctx || !canvas) return;
+        if (!canvas) return;
         const { bars, data, visible, coords, scale, bounds, theme } = args;
+        const active = !!data && visible && bars.length > 0 && bounds.height > 0;
+        if (!active && !this.painted) return;
+
+        const ctx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
+        if (!ctx) return;
 
         const dpr = coords.dpr;
         beginPlotFrame(ctx, dpr);
-        ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr); // always clear — a hide/remove must wipe the last frame
-        if (!data || !visible || bars.length === 0 || bounds.height <= 0) return;
+        ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+        if (!active) {
+            this.painted = false;
+            return;
+        }
 
         const r = coords.visibleLogicalRange();
         const i0 = Math.max(0, Math.floor(r.from));
         const i1 = Math.min(bars.length - 1, Math.ceil(r.to));
-        if (i0 > i1) return;
+        if (i0 > i1) {
+            this.painted = false;
+            return;
+        }
 
         // Memoize the bucketing on the visible window + the forming bar (its OHLCV mutates
         // in place on live ticks) + the shape inputs; pans/zooms hit the cache mid-gesture
@@ -71,8 +91,12 @@ export class VpvrRenderer {
             this.memo = buildVpvrProfile(bars, i0, i1, data.rows, data.valueAreaFrac);
         }
         const profile = this.memo;
-        if (!profile) return;
+        if (!profile) {
+            this.painted = false;
+            return;
+        }
 
+        this.painted = true;
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, bounds.top, coords.width, bounds.height); // clip to the price pane's data area
