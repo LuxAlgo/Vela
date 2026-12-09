@@ -54,6 +54,7 @@ All notable changes to Vela, newest first.
 ### Fixed
 
 - **Touch keeps working after the device loses track of a finger.** Some Android browsers and in-app views never report that a finger lifted. The next touch then started a zoom with a single finger, which stopped the chart with an error, or the chart ignored every touch after it. A finger the chart can no longer follow (one whose lift never came, one another element took over, or one that was down when the page was hidden) is now let go, and the next touch pans, zooms, taps and draws as usual. Zooming still needs two fingers on the screen.
+- **A workspace that fails to start no longer erases your saved charts.** With `persist` on, a workspace whose setup stopped with an error still saved itself when the page closed, and it had no charts yet, so the stored layout and charts were replaced by an empty document. A workspace now saves only after it has finished starting.
 
 ## [0.10.20]
 
