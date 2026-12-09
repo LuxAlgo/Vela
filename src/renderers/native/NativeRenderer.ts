@@ -22,6 +22,7 @@ import type {
 } from '../../core/ports/IChartRenderer';
 import type { VelaTheme } from '../../core/options';
 import type { Translator } from '../../core/i18n/types';
+import type { IndicatorPresetsUi } from '../../core/indicator-presets';
 import { englishTranslator } from '../../core/i18n/translator';
 import { msg } from '../../core/i18n/message';
 import { textOf } from '../../core/i18n/text';
@@ -294,6 +295,8 @@ export class NativeRenderer implements IChartRenderer {
     private legendOverviewAction: (() => void) | null = null;
     /** Host opener of indicator settings — held here so a rebuild of the legend re-wires it. */
     private indicatorSettingsOpener: ((indicatorId: string) => boolean) | null = null;
+    /** The chart's saved indicator settings (the settings dialog's Templates menu). */
+    private indicatorPresets: IndicatorPresetsUi | null = null;
     // ── keyboard navigation / accessibility (item 11) ──
     private keyboard: KeyboardController | null = null;
     private keyboardEnabled = true;
@@ -1804,6 +1807,7 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI.setLegendCallouts(this.legendCalloutsProvider);
         this.inputsUI.setLegendOverviewAction(this.legendOverviewAction);
         this.inputsUI.setSettingsOpener(this.indicatorSettingsOpener);
+        this.inputsUI.setPresets(this.indicatorPresets);
         this.inputsUI.setOnChange((c) => {
             for (const cb of this.inputChangeCbs) cb({ indicatorId: c.indicatorId, key: c.key, value: c.value, ...(c.kind ? { kind: c.kind } : {}) });
         });
@@ -2560,6 +2564,11 @@ export class NativeRenderer implements IChartRenderer {
     setIndicatorSettingsOpener(opener: ((indicatorId: string) => boolean) | null): void {
         this.indicatorSettingsOpener = opener;
         this.inputsUI?.setSettingsOpener(opener);
+    }
+
+    setIndicatorPresets(presets: IndicatorPresetsUi | null): void {
+        this.indicatorPresets = presets;
+        this.inputsUI?.setPresets(presets);
     }
 
     /**

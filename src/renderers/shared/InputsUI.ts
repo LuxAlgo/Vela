@@ -17,6 +17,7 @@ import {
     type InputsUIChange,
 } from './IndicatorInputsDialog';
 import { css } from '@luxalgo/vela-ui/css';
+import type { IndicatorPresetsUi } from '../../core/indicator-presets';
 
 export type { InputsUIChange } from './IndicatorInputsDialog';
 export {
@@ -224,6 +225,8 @@ export class InputsUI {
     private legendCallouts: ((indicatorId: string) => LegendCalloutView[]) | null = null;
     /** Host opener of an indicator's settings, asked before the dialog opens (see setSettingsOpener). */
     private settingsOpener: ((indicatorId: string) => boolean) | null = null;
+    /** The chart's saved indicator settings — the dialog's Templates menu (see setPresets). */
+    private presets: IndicatorPresetsUi | null = null;
     /** Chrome-tooltip disposers, per row id — a tip open at removal must not outlive its row. */
     private readonly rowTips = new Map<string, Array<() => void>>();
     /** Same, for the contributed extras only (rebuilt independently by setLegendActions). */
@@ -323,6 +326,7 @@ export class InputsUI {
             i18n: () => this.i18n,
             onChange: (c) => this.onChange?.(c),
             onBackdropClose: () => this.clearSelection(),
+            presets: () => this.presets,
         });
     }
 
@@ -353,6 +357,12 @@ export class InputsUI {
         this.overviewAction = action;
         this.legendFolded = action !== null ? true : this.mobileLayout;
         this.syncFoldToggle();
+    }
+
+    /** The chart's saved indicator settings: present, the settings dialog offers its Templates
+     *  menu. Applies from the next dialog opened. */
+    setPresets(presets: IndicatorPresetsUi | null): void {
+        this.presets = presets;
     }
 
     /** Open the settings dialog of one indicator (the legend gear's programmatic twin) —

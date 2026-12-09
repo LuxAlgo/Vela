@@ -65,6 +65,7 @@ import { PRICE_STYLE_UNAVAILABLE } from '../chart-types/labels';
 import { parseSymbol } from '../data/ProviderRegistry';
 import { syncTargets, syncGroups, pairIdenticalDrawings, drawingLinkContent, rangesWithin, styleConfigPatch, SYNC_KINDS, type SyncKind, type SyncOptions, type SyncSetting } from './sync';
 import { encodeState, decodeState, sanitizeState, type DrawingToolsState, type WorkspaceState, type WorkspaceStorage } from './persist';
+import type { IndicatorPresetsState } from '../core/indicator-presets';
 import { localStorageAdapter } from '../widget/persist';
 import { ChartCell, seedDefaults, cellChartDefaults, type CellSeed, type CellBoot, type PooledCellState } from './ChartCell';
 import { buildContext, type WorkspaceWidgetContext } from './context';
@@ -455,6 +456,11 @@ export class VelaWorkspace {
     private toolTemplates: Record<string, unknown> = {};
     /** Re-entrancy guard while one cell's remembered settings fan out to the others. */
     private toolDefsBusy = false;
+    /** Saved indicator settings (templates, defaults), shared by every cell — the cells keep
+     *  copies; editing them in any cell updates this mirror and the other cells. */
+    private indicatorPresets: IndicatorPresetsState = {};
+    /** Set while the mirror is pushed into the cells: their `indicator:presets` echoes are ignored. */
+    private presetsBusy = false;
     /** Favorite timeframes — the shared topbar's quick-switch chips, one set for the grid. */
     private tfFavs: string[] = [];
     private timeframeSelectionRevision = 0;
@@ -637,6 +643,7 @@ export class VelaWorkspace {
         if (boot?.favorites) this.favs = [...boot.favorites];
         if (boot?.timeframeFavorites) this.tfFavs = [...boot.timeframeFavorites];
         if (boot?.drawingTools) this.adoptDrawingTools(boot.drawingTools);
+        if (boot?.indicatorPresets) this.indicatorPresets = boot.indicatorPresets;
         const sync = boot?.sync ?? opts.sync;
         for (const kind of SYNC_KINDS) this.applySyncSetting(kind, sync?.[kind]);
         // Single-chart mode pins the grid to '1' — a persisted document's layout is
@@ -1389,6 +1396,7 @@ export class VelaWorkspace {
         if (this.tfFavs.length > 0) state.timeframeFavorites = [...this.tfFavs];
         const tools = this.drawingToolsState();
         if (tools) state.drawingTools = tools;
+        if (Object.keys(this.indicatorPresets).length > 0) state.indicatorPresets = structuredClone(this.indicatorPresets);
         if (this.trackSizes.size > 0) state.trackSizes = Object.fromEntries([...this.trackSizes].map(([k, v]) => [k, { ...v }]));
         const panels = this.dock.getState();
         if (panels) state.panels = panels;
@@ -1428,6 +1436,7 @@ export class VelaWorkspace {
         if (!st) return;
         if (st.favorites) this.favs = [...st.favorites]; // newborn cells inherit below (buildCells)
         if (st.drawingTools) this.adoptDrawingTools(st.drawingTools); // ditto; the active cell takes the magnet/stay mirrors
+        if (st.indicatorPresets) this.indicatorPresets = st.indicatorPresets; // ditto
         if (st.timeframeFavorites) {
             this.tfFavs = [...st.timeframeFavorites];
             this.topbar.setTimeframeFavorites(this.tfFavs);
@@ -1454,6 +1463,7 @@ export class VelaWorkspace {
                 for (const cell of this.cellsById.values()) cell.chart.drawings.setFavorites(this.favs as never[]);
             }
             if (st.drawingTools) this.pushToolDefaults(null);
+            if (st.indicatorPresets) this.pushIndicatorPresets(null);
             this.drawingLinks.clear(); // the document decides what is linked — rebuilt below
             this.drawingRemovalsOwed.clear();
             // Restored slots differ legitimately — with the style link on, an unguarded
@@ -1940,6 +1950,17 @@ export class VelaWorkspace {
         }
     }
 
+    /** Mirror the shared indicator settings onto every cell but `from` (the cell they came from).
+     *  Receiving them is not an edit: the cells' `indicator:presets` echoes are ignored. */
+    private pushIndicatorPresets(from: ChartCell | null, cells: Iterable<ChartCell> = this.cellsById.values()): void {
+        this.presetsBusy = true;
+        try {
+            for (const other of cells) if (other !== from) other.chart.indicatorPresets.set(this.indicatorPresets);
+        } finally {
+            this.presetsBusy = false;
+        }
+    }
+
     /** The drawing-tool prefs worth saving; null when every one is at its default. */
     private drawingToolsState(): DrawingToolsState | null {
         const out: DrawingToolsState = {};
@@ -2218,6 +2239,7 @@ export class VelaWorkspace {
             // Same for the tools' remembered settings: a new chart's first trend line looks
             // like the last one drawn anywhere in the workspace.
             if (Object.keys(this.toolDefs).length > 0 || Object.keys(this.toolTemplates).length > 0) this.pushToolDefaults(null, [cell]);
+            if (Object.keys(this.indicatorPresets).length > 0) this.pushIndicatorPresets(null, [cell]);
             // The indicator ledger: a restored cell re-adds ITS recorded set (held until
             // the manifest resolves); a fresh cell seeds the manifest's enabled entries.
             cell.setManifest(this.manifest, pooled?.indicators == null);
@@ -2286,6 +2308,14 @@ export class VelaWorkspace {
             if (this.toolDefsBusy) return;
             this.toolTemplates = chart.drawings.toolTemplates() as Record<string, unknown>;
             this.pushToolDefaults(cell);
+            this.markStateDirty();
+        });
+        // Saved indicator settings are a WORKSPACE preference too: a template saved, or a
+        // default set, in any cell is there on every cell, and `getState()` keeps it.
+        chart.on('indicator:presets', () => {
+            if (this.presetsBusy) return;
+            this.indicatorPresets = chart.indicatorPresets.get();
+            this.pushIndicatorPresets(cell);
             this.markStateDirty();
         });
         // Crosshair sync: mirror THIS cell's pointer time onto its same-group followers

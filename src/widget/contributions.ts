@@ -63,7 +63,7 @@ export interface WidgetContext {
     addIndicator(entry: ExternalIndicatorEntry): void;
     /** Add a native (core-computed) indicator to the active chart through the shell —
      *  recorded in the undo/redo timeline, unlike the raw `chart.addNativeIndicator`. */
-    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue> }): void;
+    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue>; presetDefault?: boolean }): void;
     /** Tell the shell some PERSISTABLE third-party state changed (a debounced
      *  `state:changed` + storage write follows). Only needed for state with no shell
      *  event of its own — indicator adds/removals already trigger the save cycle. */
@@ -221,6 +221,10 @@ export interface ExternalIndicatorEntry {
      *  stays, marked hidden) — a persistence handler carrying a hidden flag applies
      *  it here so the engine never spends anything on a tucked-away indicator. */
     hidden?: boolean;
+    /** The user is adding a NEW copy: start from their saved default for this script
+     *  (`chart.indicatorPresets`), under any explicit `inputs`/`props`. Leave it out when
+     *  restoring one a document describes. */
+    presetDefault?: boolean;
 }
 
 /** Where an action is projected. `'drawings'` is the menu of a drawing toolbar group (see
@@ -862,7 +866,7 @@ export interface CellStateContext {
     /** Add a script indicator to THIS cell through the shell (see {@link WidgetContext.addIndicator}). */
     addIndicator(entry: ExternalIndicatorEntry): void;
     /** Add a native indicator to THIS cell through the shell. */
-    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue> }): void;
+    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue>; presetDefault?: boolean }): void;
 }
 
 /**
