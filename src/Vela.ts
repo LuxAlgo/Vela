@@ -19,6 +19,7 @@ import { PanesControl } from './core/PanesControl';
 import { DataControl } from './core/DataControl';
 import { DrawingsControl } from './core/DrawingsControl';
 import { MarksControl } from './core/MarksControl';
+import { IndicatorPresetsControl } from './core/IndicatorPresetsControl';
 import { ReplayControl } from './core/ReplayControl';
 import { NativeRenderer } from './renderers/native/NativeRenderer';
 import { MultiProviderFeed } from './data/MultiProviderFeed';
@@ -68,6 +69,7 @@ export class Vela {
     private readonly dataControl: DataControl;
     private readonly drawingsControl: DrawingsControl;
     private readonly marksControl: MarksControl;
+    private readonly presetsControl: IndicatorPresetsControl;
     private readonly replayControl: ReplayControl;
     private readonly localeState: LocaleState;
     private readonly rendererPort: IChartRenderer;
@@ -137,6 +139,12 @@ export class Vela {
         this.panesControl = new PanesControl(this.orchestrator);
         this.drawingsControl = new DrawingsControl(this.orchestrator.drawings);
         this.marksControl = new MarksControl(this.orchestrator.marks);
+        this.presetsControl = new IndicatorPresetsControl(
+            this.orchestrator.presets,
+            (id) => this.orchestrator.presetKeyOf(id),
+            (id) => this.orchestrator.listIndicators().find((h) => h.id === id),
+        );
+        renderer.setIndicatorPresets?.(this.presetsControl);
         this.replayControl = new ReplayControl(this.orchestrator);
         this.orchestrator.setTranslator(this.localeState);
         this.pushLocalization();
@@ -198,8 +206,10 @@ export class Vela {
      * remove, events). Layer-backed types (`'volume'`, `'vpvr'`) are single-instance — a second
      * call returns the existing handle; the classic studies allow several instances, so each call
      * adds one more. Returns a fail-soft handle for an unregistered type. Native renderer only.
+     * `presetDefault` starts a NEW copy from the user's saved default (`indicatorPresets`),
+     * under any explicit `inputs`.
      */
-    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue> }): IndicatorHandle {
+    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue>; presetDefault?: boolean }): IndicatorHandle {
         return this.orchestrator.addNativeIndicator(type, options);
     }
 
@@ -460,6 +470,16 @@ export class Vela {
      */
     get marks(): MarksControl {
         return this.marksControl;
+    }
+
+    /**
+     * The chart's saved indicator settings: named templates per indicator and the settings a
+     * freshly added copy starts from — what the settings dialog's Templates menu reads and
+     * writes. `chart.indicatorPresets.get()` / `.set(saved)` persist them (a `VelaWorkspace`
+     * keeps them in its state document); `indicator:presets` reports every change.
+     */
+    get indicatorPresets(): IndicatorPresetsControl {
+        return this.presetsControl;
     }
 
     /**

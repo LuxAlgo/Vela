@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Indicator templates, and a default for new copies.** The indicator settings dialog has a **Templates** menu in its footer, in place of **Reset defaults**. **Save as template…** keeps the indicator's current inputs and style under a name; the menu lists that indicator's templates, marks the one matching the current settings, and applies one when you pick it (Cancel still puts back the values the dialog opened with). **Set as default** makes the current settings what every new copy of that indicator starts from, and **Reset settings** goes back to that default, or to the indicator's own values when none is set. Templates are per indicator: per type for built-in indicators, per declared title and language for scripts. They live in `chart.indicatorPresets` (`templates`, `defaultOf`, `saveTemplate`, `removeTemplate`, `setDefault`, `get`/`set`), and changes fire `indicator:presets`. A default applies only to an indicator added with `presetDefault: true` (`addIndicator`, `addNativeIndicator`, the shell's `addIndicator`/`addNativeIndicator`); the widget and workspace pickers pass it, while a restored layout never does, so saved charts keep their own values. In a workspace, templates and defaults are shared by every chart and kept in `getState().indicatorPresets`. A custom renderer offers the menu by implementing `setIndicatorPresets`; one that does not keeps its own dialog.
+
 ## [0.11.2]
 
 ### Added

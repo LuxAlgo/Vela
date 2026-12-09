@@ -10,6 +10,8 @@
 // the storage seam. Nothing here touches the URL — hosts wanting shareable links
 // compose them from `getState()` themselves.
 
+import { sanitizeIndicatorPresets, type IndicatorPresetsState } from '../core/indicator-presets';
+
 /** The linkable dimensions. `crosshair` mirrors the pointer time onto same-group
  *  cells as GHOST crosshairs (renderers without the optional `setExternalCrosshair`
  *  seam simply never display one). `drawings` copies each NEWLY CREATED drawing onto
@@ -154,6 +156,10 @@ export interface WorkspaceState {
     timeframeFavorites?: string[];
     /** The drawing tools' remembered settings, magnet and stay mode — a SHARED preference. */
     drawingTools?: DrawingToolsState;
+    /** Saved indicator settings — templates and each indicator's default — by indicator key
+     *  (`chart.indicatorPresets`). A SHARED preference. Present (even empty) on restore, it
+     *  replaces the workspace's; absent, the workspace keeps what it has. */
+    indicatorPresets?: IndicatorPresetsState;
     /** The docked side panels: which one is open, and the widths the user dragged. */
     panels?: PanelsState;
     /** Per-chart state, one entry per SLOT (a single `c1` entry for the widget).
@@ -222,6 +228,9 @@ export function sanitizeState(doc: unknown): WorkspaceState | null {
     }
     const tools = sanitizeDrawingTools(d.drawingTools);
     if (tools) out.drawingTools = tools;
+    if (d.indicatorPresets != null && typeof d.indicatorPresets === 'object' && !Array.isArray(d.indicatorPresets)) {
+        out.indicatorPresets = sanitizeIndicatorPresets(d.indicatorPresets);
+    }
     const sync = sanitizeSync(d.sync);
     if (sync) out.sync = sync;
     const tracks = sanitizeTrackSizes(d.trackSizes);

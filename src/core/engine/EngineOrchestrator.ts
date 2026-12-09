@@ -46,6 +46,7 @@ import { textOf } from '../i18n/text';
 import type { Translator } from '../i18n/types';
 import { messageOnly } from '../native-indicators/localize';
 import type { ReplayBounds, ReplayController, ReplayEndReason, ReplayStartOptions, ReplayState, ReplayTick, ReplayTickSource } from '../ReplayControl';
+import { IndicatorPresetStore, nativePresetKey, presetValuesFor, scriptPresetKey } from '../indicator-presets';
 
 export interface ResolvedConfig {
     market: MarketConfig;
@@ -134,6 +135,8 @@ const MIN_TICK_UPDATE_MS = 16;
  */
 export class EngineOrchestrator implements IndicatorController, PaneController, ReplayController {
     readonly events = new TypedEventBus<VelaEventMap>();
+    /** Saved indicator settings: named templates and each indicator's default. */
+    readonly presets = new IndicatorPresetStore((key) => this.events.emit('indicator:presets', { key }));
     private readonly registry = new IndicatorRegistry();
     /** Top-to-bottom pane display order (price always first). The routing + `chart.panes`
      *  source of truth; the renderer mirrors it via `orderPanes`. */
@@ -2102,7 +2105,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * instance every time. Unknown type ⇒ a fail-soft handle that never mounts (mirrors
      * addIndicator). Built-in single-instance types: `'volume'`, `'vpvr'`.
      */
-    addNativeIndicator(type: string, options: { inputs?: Record<string, InputValue> } = {}): IndicatorHandle {
+    addNativeIndicator(type: string, options: { inputs?: Record<string, InputValue>; presetDefault?: boolean } = {}): IndicatorHandle {
         const descriptor = nativeIndicatorEntry(type);
         if (!descriptor?.multiInstance) {
             const existing = this.registry.all().find((r) => r.native?.type === type);
@@ -2117,11 +2120,25 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             console.warn(`[vela] addNativeIndicator("${type}") — no native indicator registered for this type.`);
             return handle;
         }
-        const inputValues = { ...descriptor.defaultInputs(), ...(options.inputs ?? {}) };
+        // A fresh add takes the user's saved default (see `presets`), under any explicit input.
+        const saved = options.presetDefault ? this.presets.defaultOf(nativePresetKey(type)) : null;
+        const declared = descriptor.defaultInputs();
+        const fromPreset = saved ? presetValuesFor(descriptor.inputsSchema(), saved.inputs, (inp) => declared[inp.key] ?? inp.defval) : {};
+        const inputValues = { ...declared, ...fromPreset, ...(options.inputs ?? {}) };
         this.registry.add({ id, title, source: type, inputValues, propValues: {}, native: { type, instance: descriptor.create(), descriptor } });
         handle.setSchema(descriptor.inputsSchema());
         void this.startNativeIndicator(id, handle);
         return handle;
+    }
+
+    /** The key an indicator's saved settings are filed under (see `presets`): its native type,
+     *  or a script's language and declared title. Null for an unknown id, or a script that has
+     *  not been prepared yet. */
+    presetKeyOf(id: string): string | null {
+        const record = this.registry.get(id);
+        if (!record) return null;
+        if (record.native) return nativePresetKey(record.native.type);
+        return record.prepared ? scriptPresetKey(record.prepared.language, record.prepared.meta.title) : null;
     }
 
     /** The native types present on the chart, one entry per INSTANCE in registry order (a
@@ -2591,12 +2608,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             // original source must not overwrite the replacement's schema and session.
             if (record.source !== source) return;
             record.prepared = prepared;
-            const defaults: Record<string, InputValue> = {};
-            for (const input of prepared.inputs) defaults[input.key] = input.defval;
+            // A fresh add takes the user's saved default for this script (see `presets`),
+            // under any explicit input — before the first run, so it computes once.
+            const presetKey = options.presetDefault ? scriptPresetKey(prepared.language, prepared.meta.title) : null;
+            const saved = presetKey ? this.presets.defaultOf(presetKey) : null;
+            const defaults: Record<string, InputValue> = saved ? presetValuesFor(prepared.inputs, saved.inputs) : {};
+            if (!saved) for (const input of prepared.inputs) defaults[input.key] = input.defval;
             record.inputValues = { ...defaults, ...record.inputValues };
             handle.setSchema(prepared.inputs);
-            const propDefaults: Record<string, InputValue> = {};
-            for (const prop of prepared.props ?? []) propDefaults[prop.key] = prop.defval;
+            const propDefaults: Record<string, InputValue> = saved?.props ? presetValuesFor(prepared.props ?? [], saved.props) : {};
+            if (!saved?.props) for (const prop of prepared.props ?? []) propDefaults[prop.key] = prop.defval;
             record.propValues = { ...propDefaults, ...record.propValues };
             handle.setPropsSchema(prepared.props ?? []);
 

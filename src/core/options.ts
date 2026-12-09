@@ -494,4 +494,10 @@ export interface AddIndicatorOptions {
     pane?: 'price' | 'new';
     /** Display title override. */
     title?: string;
+    /**
+     * Start from the user's saved default for this script (`chart.indicatorPresets`), under
+     * any explicit `inputs`/`props`. Pass it when the user adds a NEW copy of an indicator;
+     * leave it out when putting back one a saved chart describes, whose values are its own.
+     */
+    presetDefault?: boolean;
 }

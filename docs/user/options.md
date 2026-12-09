@@ -516,6 +516,7 @@ The optional second argument to `addIndicator(source, options)` — `runIndicato
 | `id` | string | The indicator's id on the chart — an opaque, non-empty string you own (a document key, an editor tab, a UUID). It is what `handle.id`, `chart.indicators()`, the `indicator:*` events, `script:run` and the legend/pane surfaces carry, so you can address the indicator without keeping a side map. Omit it and the chart mints one — stable while the indicator stays on the chart, not across reloads. An id already live on the chart is rejected, never renamed: `addIndicator` throws, `runIndicator`/`runScript` resolve `{ ok: false, error }`. Removing the indicator frees its id. |
 | `language` | string | Which registered engine runs this script. Defaults to the chart's `defaultLanguage`. |
 | `inputs` | `Record<string, InputValue>` | Input overrides, keyed by input title or key. |
+| `presetDefault` | boolean | The user is adding a **new** copy: start it from their saved default for this script (`chart.indicatorPresets`), with `inputs`/`props` above still winning. Leave it out when restoring an indicator a saved layout describes, whose stored values assume the declared defaults. |
 | `props` | `Record<string, InputValue>` | Declaration-property overrides (a strategy's `initial_capital`, an indicator's `precision`, …), keyed like the engine's props schema. Ignored by engines without props support. |
 | `overlay` | boolean | Force overlay vs. separate pane. Default: read from `indicator(overlay=…)`. |
 | `pane` | `'price' \| 'new'` | Explicit pane placement. |

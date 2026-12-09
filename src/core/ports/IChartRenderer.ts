@@ -11,6 +11,7 @@ import type { IDrawingsRendererPort } from '../drawings/port';
 import type { MarkClickEvent, MarkGroup, TimelineMark } from '../marks/types';
 import type { SymbolFacts } from './MarketDataFeed';
 import type { MessageLike, TextDirection, Translator } from '../i18n/types';
+import type { IndicatorPresetsUi } from '../indicator-presets';
 
 /** The language and direction attributes of a renderer's root element (`null` = unset). */
 export interface RendererRootAttributes {
@@ -467,6 +468,14 @@ export interface IChartRenderer {
      * always opens its own dialog.
      */
     setIndicatorSettingsOpener?(opener: ((indicatorId: string) => boolean) | null): void;
+
+    /**
+     * Hand the settings dialog the chart's saved indicator settings (`chart.indicatorPresets`):
+     * with them, its footer offers a Templates menu (saved templates, Save as template…, Set as
+     * default, Reset settings) in place of the plain reset button. The chart calls this once.
+     * Optional — a renderer without it keeps its reset button.
+     */
+    setIndicatorPresets?(presets: IndicatorPresetsUi | null): void;
 
     /**
      * Hide (`false`) or show (`true`) a mounted indicator's visuals while keeping its legend row
