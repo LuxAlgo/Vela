@@ -182,6 +182,7 @@ describe('BinanceProvider — pagination, fallback, enumeration (stubbed fetch)'
             { symbol: 'BTCUSDT', status: 'TRADING', contractType: 'PERPETUAL', baseAsset: 'BTC', quoteAsset: 'USDT' },
             { symbol: 'ETHUSDT', status: 'TRADING', contractType: 'PERPETUAL', baseAsset: 'ETH', quoteAsset: 'USDT' },
             { symbol: 'BTCUSDT_240927', status: 'TRADING', contractType: 'CURRENT_QUARTER', baseAsset: 'BTC', quoteAsset: 'USDT' },
+            { symbol: 'XAUUSDT', status: 'TRADING', contractType: 'TRADIFI_PERPETUAL', baseAsset: 'XAU', quoteAsset: 'USDT' },
         ] };
         vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
             const url = input.toString();
@@ -195,6 +196,7 @@ describe('BinanceProvider — pagination, fallback, enumeration (stubbed fetch)'
         expect(tickers).toContain('BTCUSDT'); // spot
         expect(tickers).toContain('BTCUSDT.P'); // perpetual
         expect(tickers).toContain('ETHUSDT.P');
+        expect(tickers).toContain('XAUUSDT.P'); // TradFi perpetual
         expect(tickers).not.toContain('OLDX'); // not TRADING
         expect(tickers).not.toContain('BTCUSDT_240927.P'); // not PERPETUAL
     });
