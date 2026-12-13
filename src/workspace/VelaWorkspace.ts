@@ -2369,9 +2369,11 @@ export class VelaWorkspace {
         chart.on('drawing:selected', ({ ids }) => this.drawingSelections.set(cell, ids.length));
         // Viewport sync: every applied pan/zoom/fit propagates to the same-group cells.
         chart.on('viewport:changed', (range) => this.propagateViewport(cell.id, range));
-        // Style sync: any committed config edit (settings dialog, applyConfig) mirrors
-        // this cell's style-link slice onto its same-group followers.
-        chart.renderer.onConfigChanged(() => this.propagateStylePrefs(cell.id));
+        // An axis or settings edit can be the only change to the saved chart.
+        chart.renderer.onConfigChanged(() => {
+            this.propagateStylePrefs(cell.id);
+            this.markStateDirty();
+        });
         // A theme picked in ONE cell (its settings dialog's Canvas → Theme) re-skins the
         // WHOLE workspace — shared chrome plus every other cell.
         chart.on('theme:changed', (t) => this.setTheme(t));

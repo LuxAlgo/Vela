@@ -44,6 +44,16 @@ describe('tearing down a workspace with an unsaved edit', () => {
         expect(onStateChanged).toHaveBeenCalled();
     });
 
+    it('saves a price-axis menu edit even when no other workspace state changed', () => {
+        const ws = mountWorkspace();
+        const save = vi.fn(() => ws.getState().charts[0]!.rendererConfig);
+        ws.on('state:changed', save);
+        ws.chart.renderer.set('autoScale', false);
+        ws.destroy();
+        expect(save).toHaveBeenCalledOnce();
+        expect(save.mock.results[0]!.value).toMatchObject({ priceScale: { auto: false } });
+    });
+
     it('a teardown with nothing pending stays quiet', () => {
         const ws = mountWorkspace();
         const onStateChanged = vi.fn();

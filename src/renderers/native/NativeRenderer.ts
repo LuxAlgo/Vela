@@ -364,6 +364,8 @@ export class NativeRenderer implements IChartRenderer {
 
     // ── axis-drag / manual-scale (price-axis rescale + vertical price pan) ──
     private axisDragEnabled = true;
+    // The preference survives series replacements. The frozen bounds belong to one series only.
+    private priceAuto = true;
     private freePanOn = false;
     private freePanTrigger: Exclude<FreePanTrigger, boolean> = 'drag';
     private scaleDragHolder: ScaleHolder | null = null; // pane master OR merged-indicator scale being dragged
@@ -480,24 +482,17 @@ export class NativeRenderer implements IChartRenderer {
                     this.setPaneLog(v.pane ?? PRICE_PANE_ID, Boolean(v.value));
                     return; // setPaneLog invalidates
                 }
-                this.scene.logScale = Boolean(value);
-                break;
+                return this.setPaneLog(PRICE_PANE_ID, Boolean(value));
             case 'currentPriceLine':
-                this.scene.showPriceLine = Boolean(value);
-                break;
+                return this.setPriceFlag('showPriceLine', Boolean(value));
             case 'priceLabel':
-                this.scene.showPriceLabel = Boolean(value);
-                break;
+                return this.setPriceFlag('showPriceLabel', Boolean(value));
             case 'countdown':
-                this.scene.showCountdown = Boolean(value);
-                this.syncCountdownTimer();
-                break;
+                return this.setPriceFlag('showCountdown', Boolean(value));
             case 'indicatorValueLabels':
-                this.scene.showIndicatorValueLabels = Boolean(value);
-                break;
+                return this.setPriceFlag('showIndicatorValueLabels', Boolean(value));
             case 'indicatorNameLabels':
-                this.scene.showIndicatorNameLabels = Boolean(value);
-                break;
+                return this.setPriceFlag('showIndicatorNameLabels', Boolean(value));
             case 'upColor':
                 this.candleUp = String(value);
                 if (this.theme) this.theme = this.deriveTheme(this.theme);
@@ -527,9 +522,12 @@ export class NativeRenderer implements IChartRenderer {
             case 'animAutoscale':
                 this.animAutoscale.set(resolveEaseMs(value, AUTOSCALE_EASE_DEFAULT_MS));
                 return; // a glide in flight finishes at the new rate (or snaps at 0)
-            case 'animLiveBar':
+            case 'animLiveBar': {
+                const wasOn = this.animLiveBar.on;
                 this.animLiveBar.set(resolveLiveBarEaseMs(value));
-                return; // affects the next tick only; a glide in flight finishes at the new rate (or snaps at 0)
+                if (this.animLiveBar.on !== wasOn) this.emitConfigChanged();
+                return;
+            }
             case 'intro': {
                 this.setIntro(resolveIntro(value));
                 if (this.intro.style) this.playIntro(); // setting it replays — used to compare styles from the console
@@ -547,9 +545,12 @@ export class NativeRenderer implements IChartRenderer {
                 this.paneResizeEnabled = Boolean(value);
                 if (this.input) this.input.paneResize = this.paneResizeEnabled;
                 return; // affects the next gesture only — nothing to repaint
-            case 'freePan':
+            case 'freePan': {
+                const wasOn = this.freePanOn;
                 this.applyFreePan(value);
-                return; // affects the next gesture only — nothing to repaint
+                if (this.freePanOn !== wasOn) this.emitConfigChanged();
+                return;
+            }
             case 'candleZOrder':
                 this.scene.candleZ = Number(value) || 0;
                 break;
@@ -572,8 +573,7 @@ export class NativeRenderer implements IChartRenderer {
                 this.scene.showGrid = Boolean(value);
                 break;
             case 'axisLabels':
-                this.scene.showAxisLabels = Boolean(value);
-                break;
+                return this.setPriceFlag('showAxisLabels', Boolean(value));
             case 'scaleMode':
                 // `{ pane, mode }` targets one pane; a bare string is the price pane (back-compat).
                 if (value && typeof value === 'object') {
@@ -581,8 +581,7 @@ export class NativeRenderer implements IChartRenderer {
                     this.setPaneScaleMode(v.pane ?? PRICE_PANE_ID, asScaleMode(v.mode));
                     return; // setPaneScaleMode invalidates
                 }
-                this.scene.scaleMode = asScaleMode(value);
-                break;
+                return this.setPaneScaleMode(PRICE_PANE_ID, asScaleMode(value));
             case 'invertScale':
                 // `{ pane, value }` targets one pane; a bare boolean is the price pane.
                 if (value && typeof value === 'object') {
@@ -590,18 +589,17 @@ export class NativeRenderer implements IChartRenderer {
                     this.setPaneInvert(v.pane ?? PRICE_PANE_ID, Boolean(v.value));
                     return; // setPaneInvert invalidates
                 }
-                this.scene.invertScale = Boolean(value);
-                break;
+                return this.setPaneInvert(PRICE_PANE_ID, Boolean(value));
             case 'scalePriceOnly':
-                this.scene.scalePriceOnly = Boolean(value);
-                break;
+                return this.setPriceFlag('scalePriceOnly', Boolean(value));
             case 'autoScale':
                 // Auto on ⇒ drop every pane's frozen window so autoscale resumes (same as
                 // double-clicking the price axis). Auto off ⇒ freeze each pane's current
                 // window into manual mode, unlocking vertical price pan/drag.
                 for (const pane of this.scene.panes.values()) {
-                    pane.manualScale = value ? null : { ...pane.scale };
+                    if (pane.kind !== 'price') pane.manualScale = value ? null : { ...pane.scale };
                 }
+                this.setPriceAuto(Boolean(value));
                 break;
             case 'timezone':
                 this.scene.timezone = typeof value === 'string' && value ? value : 'UTC';
@@ -717,11 +715,7 @@ export class NativeRenderer implements IChartRenderer {
             case 'invertScale': return this.scene.invertScale;
             case 'scalePriceOnly': return this.scene.scalePriceOnly;
             case 'paneScales': return this.paneScaleInfos();
-            case 'autoScale': {
-                // Auto when the price pane isn't holding a frozen (manual) window.
-                const price = this.scene.orderedPanes().find((p) => p.kind === 'price');
-                return price ? price.manualScale == null : true;
-            }
+            case 'autoScale': return this.priceAuto;
             case 'timezone': return this.scene.timezone;
             case 'priceStyle': return this.chosenStyle;
             // READ-ONLY: the style the chart DRAWS — `priceStyle`, or the close-based
@@ -891,6 +885,7 @@ export class NativeRenderer implements IChartRenderer {
                 labelBackground: s.crosshair.labelBackground ?? t.textColor,
             },
             priceScale: {
+                auto: this.priceAuto,
                 mode: this.scene.scaleMode,
                 log: this.scene.logScale,
                 invert: this.scene.invertScale,
@@ -1039,6 +1034,9 @@ export class NativeRenderer implements IChartRenderer {
         // price scale
         this.scene.scaleMode = next.priceScale.mode;
         this.scene.logScale = next.priceScale.log;
+        this.setPriceAuto(next.priceScale.auto, false);
+        const price = this.scene.panes.get(PRICE_PANE_ID);
+        if (price?.manualScale) price.manualScale.log = next.priceScale.log;
         this.scene.invertScale = next.priceScale.invert;
         this.scene.scalePriceOnly = next.priceScale.priceOnly;
         this.freePanOn = next.priceScale.freePan;
@@ -1145,7 +1143,7 @@ export class NativeRenderer implements IChartRenderer {
         this.scheduler?.invalidate(InvalidateLevel.Full);
         // The settings dialog commits through applyConfig — this is how host chrome
         // that mirrors a config value (bottom-bar timezone) learns about in-chart edits.
-        for (const cb of this.configChangedCbs) cb();
+        this.emitConfigChanged();
     }
 
     /**
@@ -2723,6 +2721,10 @@ export class NativeRenderer implements IChartRenderer {
         return () => this.chartTypeSettingsCbs.delete(cb);
     }
 
+    private emitConfigChanged(): void {
+        for (const cb of this.configChangedCbs) cb();
+    }
+
     onConfigChanged(cb: () => void): Unsubscribe {
         this.configChangedCbs.add(cb);
         return () => this.configChangedCbs.delete(cb);
@@ -3211,7 +3213,7 @@ export class NativeRenderer implements IChartRenderer {
         this.scaleDragHolder = res.holder;
         this.scaleDragHeight = res.height;
         this.scaleDragStart = { ...res.holder.scale };
-        res.holder.manualScale = { ...res.holder.scale };
+        this.setHolderAuto(res.holder, false);
         // The A (auto) chip must drop the moment the scale freezes — a wheel rescale
         // (or a stationary grab) changes the state with the cursor still, so the
         // hover-move re-sync never fires on its own.
@@ -3247,7 +3249,7 @@ export class NativeRenderer implements IChartRenderer {
         if (!pane) return false;
         if (!pane.manualScale) {
             if (!unlock) return false;
-            pane.manualScale = { ...pane.scale };
+            this.setHolderAuto(pane, false);
             this.axisScaleButtons?.reposition();
             this.scheduler?.invalidate(InvalidateLevel.Full);
         }
@@ -3269,7 +3271,7 @@ export class NativeRenderer implements IChartRenderer {
     private resetPriceScale(x: number, y: number): void {
         const res = this.resolveScaleHolder(x, y);
         if (!res) return;
-        res.holder.manualScale = null;
+        this.setHolderAuto(res.holder, true);
         this.axisScaleButtons?.reposition(); // relight the A chip under a still cursor
         this.scheduler.invalidate(InvalidateLevel.Full);
     }
@@ -3295,7 +3297,8 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Re-fit the view and drop every manual scale (keyboard `0`). */
     private resetView(): void {
-        this.fitContent(); // clears all manual scales
+        this.setPriceAuto(true);
+        this.fitContent();
         this.scheduler.invalidate(InvalidateLevel.Full);
         this.emitViewportChange();
     }
@@ -4151,6 +4154,8 @@ export class NativeRenderer implements IChartRenderer {
                     pane.scaleTarget = expandScaleByPixels(folded, pane.bounds.height, th.abovePx, th.belowPx);
                 }
             }
+            // A restored manual scale has no usable bounds until the first fit with real bars.
+            if (pane === pricePane && !this.priceAuto) pane.manualScale = { ...pane.scaleTarget };
             // Idle → snap. While zooming/flinging the animator eases pane.scale toward
             // the target (gliding autoscale) — EXCEPT an uninitialized pane (added
             // mid-gesture) snaps once so it doesn't flash-ease from the {0,1} placeholder.
@@ -4211,7 +4216,7 @@ export class NativeRenderer implements IChartRenderer {
         if (n <= 0 || w <= 0) return;
         this.animator?.stop(); // a hard re-frame cancels any in-flight gesture
         this.panVelocity = 0;
-        for (const pane of this.scene.panes.values()) pane.manualScale = null; // re-fit ⇒ autoscale resumes
+        for (const pane of this.scene.panes.values()) pane.manualScale = null;
         for (const sl of this.scene.indicatorScales.values()) sl.manualScale = null;
         const visibleBars = Math.min(n, 200);
         const rightOffset = this.scene.style.margins.right;
@@ -4228,7 +4233,7 @@ export class NativeRenderer implements IChartRenderer {
     private reframeKeepZoom(): void {
         this.animator?.stop(); // a hard re-frame cancels any in-flight gesture
         this.panVelocity = 0;
-        for (const pane of this.scene.panes.values()) pane.manualScale = null; // re-frame ⇒ autoscale resumes
+        for (const pane of this.scene.panes.values()) pane.manualScale = null;
         for (const sl of this.scene.indicatorScales.values()) sl.manualScale = null;
         const v: ViewportState = { barSpacing: clampBarSpacing(this.coords.getViewport().barSpacing), rightOffset: this.scene.style.margins.right };
         this.coords.setViewport(v);
@@ -4276,7 +4281,7 @@ export class NativeRenderer implements IChartRenderer {
         this.syncLegendOrder();
         this.scheduler.invalidate(InvalidateLevel.Full);
         // The stacking is part of the config: host chrome mirroring it (an object tree) follows.
-        for (const cb of this.configChangedCbs) cb();
+        this.emitConfigChanged();
     }
 
     /** The pane a bespoke-layer native indicator (volume/vpvr) currently lives in (null = not mounted). */
@@ -4527,10 +4532,34 @@ export class NativeRenderer implements IChartRenderer {
             top: p.bounds.top,
             height: p.bounds.height,
             collapsed: p.collapsed,
-            auto: p.manualScale == null,
+            auto: p.kind === 'price' ? this.priceAuto : p.manualScale == null,
             log: paneLogScale(this.scene, p),
             percent: paneScaleMode(this.scene, p) === 'percent',
         }));
+    }
+
+    private setPriceFlag(
+        key: 'showPriceLine' | 'showPriceLabel' | 'showCountdown' | 'showIndicatorValueLabels' | 'showIndicatorNameLabels' | 'showAxisLabels' | 'scalePriceOnly',
+        value: boolean,
+    ): void {
+        if (this.scene[key] === value) return;
+        this.scene[key] = value;
+        if (key === 'showCountdown') this.syncCountdownTimer();
+        this.scheduler?.invalidate(InvalidateLevel.Full);
+        this.emitConfigChanged();
+    }
+
+    private setPriceAuto(auto: boolean, notify = true): void {
+        if (this.priceAuto === auto) return;
+        this.priceAuto = auto;
+        const pane = this.scene.panes.get(PRICE_PANE_ID);
+        if (pane) pane.manualScale = !auto && pane.initialized && this.bars.length > 0 ? { ...pane.scale, log: this.scene.logScale } : null;
+        if (notify) this.emitConfigChanged();
+    }
+
+    private setHolderAuto(holder: ScaleHolder, auto: boolean): void {
+        if (holder === this.scene.panes.get(PRICE_PANE_ID)) this.setPriceAuto(auto);
+        else holder.manualScale = auto ? null : { ...holder.scale };
     }
 
     /** Toggle one pane's autoscale (the A axis button): off freezes the current window into
@@ -4538,19 +4567,22 @@ export class NativeRenderer implements IChartRenderer {
     private togglePaneAuto(paneId: string): void {
         const pane = this.scene.panes.get(paneId);
         if (!pane) return;
-        pane.manualScale = pane.manualScale == null ? { ...pane.scale } : null;
+        this.setHolderAuto(pane, pane.kind === 'price' ? !this.priceAuto : pane.manualScale != null);
         this.scheduler?.invalidate(InvalidateLevel.Full);
     }
 
     /** Set one pane's axis mode. The price pane routes to the scene-level setting (persisted +
      *  keyboard shortcuts); a study pane keeps its own, so panes never affect each other. */
     private setPaneScaleMode(paneId: string, mode: ScaleMode): void {
-        if (paneId === PRICE_PANE_ID) this.scene.scaleMode = mode;
-        else {
+        if (paneId === PRICE_PANE_ID) {
+            if (this.scene.scaleMode === mode) return;
+            this.scene.scaleMode = mode;
+        } else {
             const p = this.scene.panes.get(paneId);
             if (!p) return;
             p.scaleMode = mode;
         }
+        if (paneId === PRICE_PANE_ID) this.emitConfigChanged();
         this.scheduler?.invalidate(InvalidateLevel.Full);
     }
 
@@ -4559,27 +4591,31 @@ export class NativeRenderer implements IChartRenderer {
      *  stay put and only its `log` tag flips, so the same range re-renders in the new
      *  space instead of snapping back to autoscale. */
     private setPaneLog(paneId: string, log: boolean): void {
-        const pane = paneId === PRICE_PANE_ID
-            ? this.scene.orderedPanes().find((p) => p.kind === 'price')
-            : this.scene.panes.get(paneId);
-        if (paneId === PRICE_PANE_ID) this.scene.logScale = log;
-        else {
+        const pane = this.scene.panes.get(paneId);
+        if (paneId === PRICE_PANE_ID) {
+            if (this.scene.logScale === log) return;
+            this.scene.logScale = log;
+        } else {
             if (!pane) return;
             pane.logScale = log;
         }
         if (pane?.manualScale) pane.manualScale.log = log;
+        if (paneId === PRICE_PANE_ID) this.emitConfigChanged();
         this.scheduler?.invalidate(InvalidateLevel.Full);
     }
 
     /** Flip one pane's axis (high at the bottom). The price pane routes to the scene-level flag
      *  (persisted with the chart config); study panes keep their own so panes stay independent. */
     private setPaneInvert(paneId: string, invert: boolean): void {
-        if (paneId === PRICE_PANE_ID) this.scene.invertScale = invert;
-        else {
+        if (paneId === PRICE_PANE_ID) {
+            if (this.scene.invertScale === invert) return;
+            this.scene.invertScale = invert;
+        } else {
             const p = this.scene.panes.get(paneId);
             if (!p) return;
             p.invert = invert;
         }
+        if (paneId === PRICE_PANE_ID) this.emitConfigChanged();
         this.scheduler?.invalidate(InvalidateLevel.Full);
     }
 
