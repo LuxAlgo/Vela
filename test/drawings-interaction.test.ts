@@ -759,6 +759,12 @@ describe('delete-at-cursor targets (eraser + middle-click)', () => {
         expect(deletableSelection(sel, [a, b, c])).toEqual(['a', 'c']); // and the same set Delete removes
     });
 
+    it('Delete on a lone locked selection removes nothing', () => {
+        const a = line('a', true);
+        expect(deletableSelection(new Set(['a']), [a])).toEqual([]);
+        expect(deletableSelection(new Set(['a']), [line('a')])).toEqual(['a']);
+    });
+
     it('an all-locked multi-selection removes nothing', () => {
         const a = line('a', true);
         const b = line('b', true);

@@ -1533,6 +1533,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
                 this.render();
             },
             remove: () => {
+                if (live()?.locked) return; // a locked drawing stays until it is unlocked
                 this.closeTextEditor(); // else the editor floats over the deleted label until it loses focus
                 this.popup.close();
                 this.emit({ kind: 'delete', ids: [id] });
