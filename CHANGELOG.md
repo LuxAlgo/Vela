@@ -28,6 +28,10 @@ All notable changes to Vela, newest first.
 - **The price scale remembers your choices.** With Auto off, a new market, timeframe or restored chart fits its bars once and stays manual. Edits to scale modes, inversion, labels and the last price line now save on their own.
 - **Replay loads earlier candles for context.** If the requested date predates available history, replay starts farther into the available bars and reports the adjustment. Linked charts with shorter histories wait until their first bar closes.
 
+### Fixed
+
+- **Binance TradFi perpetuals are listed.** The built-in Binance provider now offers the perpetuals on stocks, commodities and other traditional markets, such as gold (`XAUUSDT.P`), in the symbol search like every other perpetual. Before, they only opened when typed in full as `BINANCE:XAUUSDT.P`.
+
 ## [0.11.2]
 
 ### Added

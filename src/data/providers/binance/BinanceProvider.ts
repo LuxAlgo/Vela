@@ -342,7 +342,7 @@ export class BinanceProvider implements DataProvider {
     private async listFutures(): Promise<SymbolDescriptor[]> {
         const data = await this.futuresExchangeInfo();
         return (data.symbols ?? [])
-            .filter((s) => s.contractType === 'PERPETUAL' && s.status === 'TRADING')
+            .filter((s) => (s.contractType === 'PERPETUAL' || s.contractType === 'TRADIFI_PERPETUAL') && s.status === 'TRADING')
             .map((s) => ({ ticker: `${s.symbol}.P`, description: `${s.baseAsset} / ${s.quoteAsset} Perpetual`, type: 'futures' }));
     }
 
