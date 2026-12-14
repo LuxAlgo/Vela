@@ -27,6 +27,16 @@ export {
 export { DataControl } from './core/DataControl';
 export { DrawingsControl } from './core/DrawingsControl';
 export { MarksControl } from './core/MarksControl';
+export { IndicatorPresetsControl } from './core/IndicatorPresetsControl';
+export {
+    sanitizeIndicatorPresets,
+    nativePresetKey,
+    scriptPresetKey,
+    type IndicatorPreset,
+    type IndicatorPresetEntry,
+    type IndicatorPresetValues,
+    type IndicatorPresetsState,
+} from './core/indicator-presets';
 export {
     ReplayControl,
     type ReplayState,

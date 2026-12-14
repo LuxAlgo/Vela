@@ -47,6 +47,10 @@ export interface VelaEventMap extends Record<string, unknown> {
   "indicator:removed": { id: string };
   /** An indicator's stored input/prop VALUES changed (settings dialog, `setInputs`) — what state persistence listens to. */
   "indicator:inputs": { id: string };
+  /** An indicator's saved settings changed: a template saved or deleted, its default set or
+   *  cleared, or a bulk restore. `key` is the indicator's key (`indicatorPresets.keyOf`); read
+   *  everything back with `indicatorPresets.get()`. */
+  "indicator:presets": { key: string };
   "indicator:error": { id: string; error: Error };
   /** No registered provider can serve the chart symbol — the load is PARKED, not failed:
    *  it resumes by itself if a capable provider registers later. */
