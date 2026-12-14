@@ -28,7 +28,7 @@ export function captureToolDefaults(d: Drawing): DrawingToolDefaults {
         const { value: _value, ...styling } = d.text;
         out.text = styling;
     }
-    const props = d.serialize().props;
+    const props = d.settingsProps();
     if (props !== undefined) out.props = clonePlain(props);
     return out;
 }

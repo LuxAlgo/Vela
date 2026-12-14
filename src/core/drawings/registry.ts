@@ -249,7 +249,7 @@ export function resetDrawingSettings(drawing: Drawing): void {
         // Drop lazily-created text styling (e.g. measure-box label color/size).
         drawing.text = undefined;
     }
-    const props = fresh.serialize().props;
+    const props = fresh.settingsProps();
     if (props !== undefined) drawing.applyProps(props);
 }
 

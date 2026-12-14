@@ -409,12 +409,19 @@ export class DrawingInteraction {
             return;
         }
         if (clones) {
+            const proj = this.deps.projector();
+            for (const c of clones) c.d.onDragEnd(proj);
             this.deps.emit({ kind: 'clone', docs: clones.map((c) => c.d.serialize()) });
         } else if (d) {
+            const proj = this.deps.projector();
+            d.onDragEnd(proj);
             const docs = [d.serialize()];
             for (const r of riders) {
                 const rd = this.byId(r.id);
-                if (rd) docs.push(rd.serialize());
+                if (rd) {
+                    rd.onDragEnd(proj);
+                    docs.push(rd.serialize());
+                }
             }
             if (docs.length > 1) this.deps.emit({ kind: 'edit-many', docs });
             else this.deps.emit({ kind: 'edit', doc: docs[0]! });

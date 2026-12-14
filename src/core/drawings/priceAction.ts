@@ -31,6 +31,18 @@ export function nearestBarIndex(bars: readonly PriceActionBar[], time: number): 
     return lo;
 }
 
+/** The bar whose open time is at or after `time` (bars ascending), or `bars.length` if none. */
+export function firstBarIndexAtOrAfter(bars: readonly PriceActionBar[], time: number): number {
+    let lo = 0;
+    let hi = bars.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (bars[mid]!.time < time) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
 /** A gap left by the candle at `i` (the middle of three): bullish when the next candle's low
  *  stays above the previous one's high, bearish when its high stays below the previous low. */
 export function gapAt(bars: readonly PriceActionBar[], i: number): { bull: boolean; top: number; bottom: number } | null {
@@ -71,17 +83,21 @@ export interface GapState {
     inverted: number | null;
 }
 
-/** A fair value gap around the candle at (or near) `i`, and what price has done to it since. */
-export function gapState(bars: readonly PriceActionBar[], i: number): GapState | null {
-    const g = nearestGap(bars, i);
-    if (!g) return null;
-    const { index, bull, top, bottom } = g;
+/** Scan bars from `startIndex` for what price did to a fair value gap. */
+export function gapFollowup(
+    bars: readonly PriceActionBar[],
+    startIndex: number,
+    index: number,
+    bull: boolean,
+    top: number,
+    bottom: number,
+): GapState {
     const mid = (top + bottom) / 2;
     let tested: number | null = null;
     let half: number | null = null;
     let filled: number | null = null;
     let inverted: number | null = null;
-    for (let j = index + 2; j < bars.length && inverted === null; j += 1) {
+    for (let j = Math.max(0, startIndex); j < bars.length && inverted === null; j += 1) {
         const b = bars[j]!;
         const reach = bull ? b.low : b.high;
         const into = (v: number): boolean => (bull ? reach <= v : reach >= v);
@@ -91,6 +107,13 @@ export function gapState(bars: readonly PriceActionBar[], i: number): GapState |
         if (filled !== null && (bull ? b.close < bottom : b.close > top)) inverted = j;
     }
     return { index, bull, top, bottom, mid, tested, half, filled, inverted };
+}
+
+/** A fair value gap around the candle at (or near) `i`, and what price has done to it since. */
+export function gapState(bars: readonly PriceActionBar[], i: number): GapState | null {
+    const g = nearestGap(bars, i);
+    if (!g) return null;
+    return gapFollowup(bars, g.index + 2, g.index, g.bull, g.top, g.bottom);
 }
 
 export interface BlockState {
@@ -110,15 +133,15 @@ export interface BlockState {
     retest: number | null;
 }
 
-/** An order block on the candle at `i` — its body, or its whole range — and what price has
- *  done to it since. Tests only count once price has first left the block; a close through
- *  it breaks it either way. */
-export function blockState(bars: readonly PriceActionBar[], i: number, range: 'body' | 'wick'): BlockState | null {
-    const c = bars[i];
-    if (!c) return null;
-    const bull = c.close < c.open;
-    const top = range === 'body' ? Math.max(c.open, c.close) : c.high;
-    const bottom = range === 'body' ? Math.min(c.open, c.close) : c.low;
+/** Scan bars from `startIndex` for what price did to an order block. */
+export function blockFollowup(
+    bars: readonly PriceActionBar[],
+    startIndex: number,
+    index: number,
+    bull: boolean,
+    top: number,
+    bottom: number,
+): BlockState {
     const mid = (top + bottom) / 2;
     let left = false;
     let tested: number | null = null;
@@ -126,7 +149,7 @@ export function blockState(bars: readonly PriceActionBar[], i: number, range: 'b
     let broken: number | null = null;
     let leftAfterBreak = false;
     let retest: number | null = null;
-    for (let j = i + 1; j < bars.length && retest === null; j += 1) {
+    for (let j = Math.max(0, startIndex); j < bars.length && retest === null; j += 1) {
         const b = bars[j]!;
         if (broken === null) {
             if (!left) left = bull ? b.low > top : b.high < bottom;
@@ -138,7 +161,19 @@ export function blockState(bars: readonly PriceActionBar[], i: number, range: 'b
         } else if (!leftAfterBreak) leftAfterBreak = bull ? b.high < bottom : b.low > top;
         else if (bull ? b.high >= bottom : b.low <= top) retest = j;
     }
-    return { index: i, bull, top, bottom, mid, tested, half, broken, retest };
+    return { index, bull, top, bottom, mid, tested, half, broken, retest };
+}
+
+/** An order block on the candle at `i` — its body, or its whole range — and what price has
+ *  done to it since. Tests only count once price has first left the block; a close through
+ *  it breaks it either way. */
+export function blockState(bars: readonly PriceActionBar[], i: number, range: 'body' | 'wick'): BlockState | null {
+    const c = bars[i];
+    if (!c) return null;
+    const bull = c.close < c.open;
+    const top = range === 'body' ? Math.max(c.open, c.close) : c.high;
+    const bottom = range === 'body' ? Math.min(c.open, c.close) : c.low;
+    return blockFollowup(bars, i + 1, i, bull, top, bottom);
 }
 
 export interface LiquidityState {
@@ -152,18 +187,29 @@ export interface LiquidityState {
     broken: number | null;
 }
 
+/** Scan bars from `startIndex` for when price swept or broke a liquidity level. */
+export function liquidityFollowup(
+    bars: readonly PriceActionBar[],
+    startIndex: number,
+    index: number,
+    high: boolean,
+    price: number,
+): LiquidityState {
+    let swept: number | null = null;
+    let broken: number | null = null;
+    for (let j = Math.max(0, startIndex); j < bars.length && broken === null; j += 1) {
+        const b = bars[j]!;
+        if (high ? b.close > price : b.close < price) broken = j;
+        else if (swept === null && (high ? b.high > price : b.low < price)) swept = j;
+    }
+    return { index, high, price, swept, broken };
+}
+
 /** Liquidity resting beyond the high or low of the candle at `i`, and when price took it. */
 export function liquidityState(bars: readonly PriceActionBar[], i: number, side: 'high' | 'low'): LiquidityState | null {
     const c = bars[i];
     if (!c) return null;
     const high = side === 'high';
     const price = high ? c.high : c.low;
-    let swept: number | null = null;
-    let broken: number | null = null;
-    for (let j = i + 1; j < bars.length && broken === null; j += 1) {
-        const b = bars[j]!;
-        if (high ? b.close > price : b.close < price) broken = j;
-        else if (swept === null && (high ? b.high > price : b.low < price)) swept = j;
-    }
-    return { index: i, high, price, swept, broken };
+    return liquidityFollowup(bars, i + 1, i, high, price);
 }
