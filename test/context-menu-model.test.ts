@@ -38,6 +38,8 @@ const AXIS_STATE: PriceAxisState = {
     countdown: false,
     indicatorValueLabels: true,
     indicatorNameLabels: false,
+    bidAskLabels: false,
+    bidAskLines: false,
     priceLine: true,
 };
 
@@ -109,8 +111,8 @@ describe('price-axis menu', () => {
             'More settings…',
         ]);
         expect(items.filter((i) => i.separatorBefore).map((i) => i.label)).toEqual(['Regular', 'Labels', 'More settings…']);
-        expect(items.find((i) => i.label === 'Labels')?.submenu?.map((i) => i.label)).toEqual(['Price axis labels', 'Last price label', 'Countdown to bar close', 'Indicator value labels', 'Indicator name labels']);
-        expect(items.find((i) => i.label === 'Levels')?.submenu?.map((i) => i.id)).toEqual(['toggle:currentPriceLine']);
+        expect(items.find((i) => i.label === 'Labels')?.submenu?.map((i) => i.label)).toEqual(['Price axis labels', 'Last price label', 'Countdown to bar close', 'Indicator value labels', 'Indicator name labels', 'Bid and ask labels']);
+        expect(items.find((i) => i.label === 'Levels')?.submenu?.map((i) => i.id)).toEqual(['toggle:currentPriceLine', 'toggle:bidAskLines']);
     });
 
     it('check marks track the state — exactly one scale mode at a time', () => {

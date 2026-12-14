@@ -103,6 +103,8 @@ export interface VelaCoreMessageCatalog {
     'chart.settings.bars': string;
     'chart.settings.baseLevelPct': string;
     'chart.settings.baseline': string;
+    'chart.settings.bidAskLabels': string;
+    'chart.settings.bidAskLines': string;
     'chart.settings.body': string;
     'chart.settings.borders': string;
     'chart.settings.bottom': string;
@@ -2431,6 +2433,8 @@ export interface VelaCoreMessageCatalog {
     'widget.comparePicker.title': string;
     'widget.contextMenu.auto': string;
     'widget.contextMenu.axisLabels': string;
+    'widget.contextMenu.bidAskLabels': string;
+    'widget.contextMenu.bidAskLines': string;
     'widget.contextMenu.countdown': string;
     'widget.contextMenu.indicatorNameLabels': string;
     'widget.contextMenu.indicatorValueLabels': string;

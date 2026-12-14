@@ -857,7 +857,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // Drawings that belong to the symbol go as the switch STARTS, not once the new bars
         // are in: until then they would sit on another instrument's prices. Synchronous, so
         // a caller that loads the new symbol's document right after this call keeps it.
-        if (next.symbol !== undefined && next.symbol !== m.symbol) this.drawings.onSymbolChange();
+        if (next.symbol !== undefined && next.symbol !== m.symbol) {
+            this.drawings.onSymbolChange();
+            // The same ticker on a different exchange has a different order book.
+            if (this.renderer.features.includes('quote')) this.renderer.applyFeature('quote', null);
+        }
         // A SESSION-ONLY flip (RTH↔ETH) changes WHICH bars exist but not the time axis:
         // the user's zoom/position carries over to the reload — captured here, before the
         // quiesce below discards it — unless the caller framed a window of its own. Any

@@ -9,6 +9,7 @@ All notable changes to Vela, newest first.
 - **Save over an existing drawing style.** Search saved names in the Styles menu and confirm a replacement to keep its place in the list.
 - **Linked drawings follow a drag live.** In a workspace with drawings linked, moving or reshaping a drawing updates its copies on the same market as you drag. Escape cancels the preview on all linked charts.
 - **Save indicator settings as templates.** Use **Templates** in the indicator settings dialog to save and reuse named settings or set a default for new copies. Workspaces share these settings across charts.
+- **Show bid and ask prices.** Hosts can supply live quotes with `chart.renderer.set('quote', { bid, ask })`. Users can toggle price labels and dotted lines independently in the price scale menu.
 
 ### Changed
 
