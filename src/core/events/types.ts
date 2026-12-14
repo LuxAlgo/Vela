@@ -115,6 +115,13 @@ export interface VelaEventMap extends Record<string, unknown> {
    *  cancelled). Transient: nothing is in the store yet. Multi-chart hosts mirror
    *  it on linked charts via `drawings.setExternalGhost`. */
   "drawing:draft": { doc: SerializedDrawing | null };
+  /** The user is dragging drawings already on the chart (moving them, or reshaping one by a
+   *  handle): `docs` holds their current shapes, at most once per frame and only when one
+   *  changed. `null` ends the drag: after `drawing:edited` when it is released, alone when
+   *  it is cancelled (Escape). A plain click and a drag that copies (Ctrl/Cmd) emit nothing.
+   *  Transient: the drawings change only on release. Multi-chart hosts mirror it on linked
+   *  charts via `drawings.setExternalDrag`. */
+  "drawing:dragging": { docs: SerializedDrawing[] | null };
   /** A user drawing's anchors/style/text changed. */
   "drawing:edited": { id: string };
   /** Selection changed. `ids` is every selected drawing in selection order; `id` is the

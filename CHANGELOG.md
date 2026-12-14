@@ -7,6 +7,7 @@ All notable changes to Vela, newest first.
 ### Added
 
 - **Save over an existing drawing style.** Search saved names in the Styles menu and confirm a replacement to keep its place in the list.
+- **Linked drawings follow a drag live.** In a workspace with drawings linked, moving or reshaping a drawing updates its copies on the same market as you drag. Escape cancels the preview on all linked charts.
 
 ### Changed
 

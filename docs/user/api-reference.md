@@ -472,6 +472,7 @@ can't paint drawings — `chart.drawings.supported` reports this), while the **m
 | `setClearOnSymbolChange(on)` · `getClearOnSymbolChange()` | no | Whether the drawings belong to the chart's symbol: on, a switch to another symbol removes them all as it starts, with the undo history and without a `drawing:*` event (a timeframe or session change keeps them). Off by default; the `drawings` option's `clearOnSymbolChange` sets it at construction. See [Drawings per symbol](./drawing-tools.md#drawings-per-symbol). |
 | `update(id, patch)` · `updateMany([{ id, patch }])` | no | Apply partial serialized records (for a custom settings UI; one undo step for `updateMany`). |
 | `select(ids \| null)` · `openSettings(id)` | yes | Select drawings on the chart, or open one's settings panel, from a host list such as an object tree. |
+| `setExternalDrag(docs \| null)` | yes | Show this chart's drawings in another chart's drag shapes, on screen only: each doc stands in for the drawing with its `id` (an unknown id is ignored), and `null` or `[]` puts them all back. It is not an edit: no undo step, no event, nothing saved, and the next change to this chart's drawings replaces it. Feed it `drawing:dragging` from the other chart, with the ids of this chart's copies. Inert without renderer support. |
 | `lock(id, v?)` · `show(id, v?)` | no | Lock/unlock · show/hide a single drawing. |
 | `bringToFront(id)` · `sendToBack(id)` | no | Reorder paint order. With the `drawingDepth` capability they clear the whole stack — candles and indicators included, not just the other drawings. |
 | `zIndex` (on `add`'s init and `update`'s patch) | no | The draw-order key. On a `drawingDepth` renderer it shares one space with the pane's series, so a drawing can sit under the candles or between two indicators — see [depth](./drawing-tools.md#depth-anywhere-in-the-stack). Persists with the drawing either way. |
@@ -498,6 +499,12 @@ primary `id` plus `ids`, every member of a multi-selection), and the tool/mode s
 part of it, or off the drawings (`id` is then `null`), and `drawing:click`
 (`{ id, part, time, price }`) on a press and release on a drawing without a drag. `part` names
 the part of a tool that has named parts, and is `null` over a plain body.
+`drawing:dragging` (`{ docs }`) follows a drag of drawings already on the chart while the
+pointer is down: `docs` holds the shapes of the drawings it moves or reshapes, at most once per
+frame and only when one changed. `docs` is `null` when the drag ends: right after the
+`drawing:edited` that saves it on release, or on its own when Escape cancels it. A click, and a
+drag that copies (Ctrl/Cmd), raise none. Nothing is saved before the release, so it is the event
+to mirror a drag live on another chart, through `drawings.setExternalDrag`.
 `drawing:types` fires when a drawing tool was registered, replaced or unregistered, once the
 toolbar and the placed drawings have followed.
 An undo or a redo raises `drawing:history` (`{ action: 'undo' | 'redo' }`) and none of the
