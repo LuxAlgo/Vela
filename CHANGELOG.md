@@ -4,6 +4,10 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **Save over an existing drawing style.** Search saved names in the Styles menu and confirm a replacement to keep its place in the list.
+
 ### Changed
 
 - **Optional layer canvases allocate backing stores only while active.** The native renderer no longer allocates full-viewport bitmap backing stores on mount for optional layers that have nothing to paint — volume, VPVR, user drawings, crosshair, heatmaps, inactive chart types, unmounted native indicators, and SDK renderer layers. Pure multi-instance native indicator types no longer create an idle base layer on mount, and layers whose content turns off or is removed release their backing stores back to zero while keeping their CSS layout box intact. Custom renderer layers can also implement an optional `hasContent(args)` method on `RendererLayerInstance` to skip idle frames and release their canvas automatically when empty.
@@ -11,8 +15,9 @@ All notable changes to Vela, newest first.
 ### Fixed
 
 - **Candles keep their wicks on inverted scales.** Wide candles show both wicks without drawing through the body. Zoomed-out candles remain visible.
-- **Loading animations stop when the chart removes them.** Switching markets or rebuilding the toolbar also releases old panel buttons.
+- **Loading animations stop when the chart removes them.** Rebuilding the toolbar also releases old panel buttons.
 - **Maximizing a collapsed pane expands it.** Restoring the split leaves the pane expanded. Collapsing a maximized pane restores the split first.
+- **Saved drawing styles keep their text.** Applying a style with a label replaces the drawing’s words. Styles without words preserve existing text. Long names fit the menu, and pressing Enter saves a style only once.
 
 ## [0.11.2]
 

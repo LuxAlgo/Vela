@@ -99,10 +99,16 @@ The panel leaves the chart usable: you can still drag the drawing's points while
 
 **Styles.** The bookmark button at the start of a selected drawing's toolbar, and the style
 menu in the panel's header, list the styles you saved for the tool, by name. **Save as style…**
-saves the drawing's current look under a name, and the × beside a style (or **Delete** on a
-focused one) deletes it. Hover a style
-to preview it on the drawing and click it to apply it. **Reset to default** returns the drawing to
-the tool's factory look. The button is hidden while several drawings are selected.
+saves the drawing's current look under a name, with its text when it has some, and the × beside
+a style (or **Delete** on a focused one) deletes it. Under the name field, **Save as style…** lists
+the styles already saved for the tool, and typing narrows the list to the names that contain what
+you typed. Pick one (click it, or the arrow keys then **Enter**) to save over it: the button then
+reads **Replace** and says which style it replaces. Pressing it asks before saving over the
+style, with **Cancel** focused; **Cancel** or **Escape** goes back to the name. A name already saved, in any case, replaces that
+style and keeps its place in the list. Hover a style to preview it on the drawing and click it to
+apply it. A style saved with text puts that text on the drawing; a style saved without text keeps
+the drawing's own. **Reset to default** returns the drawing to the tool's factory look. The button
+is hidden while several drawings are selected.
 
 **Text is typed on the chart.** Placing a text annotation opens a blinking caret at the click point
 next to an `Enter Text` placeholder, framed by a thin gray box that marks the text as being edited,
@@ -538,9 +544,10 @@ is: a [custom tool](#custom-tools) registered after the restore still comes back
   back to its factory look. `setToolDefaults()` keeps the settings of a tool that is not
   registered, for when it is.
 - **Saved styles.** `chart.drawings.toolTemplates()` returns every tool's saved styles and
-  `setToolTemplates()` replaces them, and `drawing:templates` follows changes. The workspace and
-  widget keep them with the other tool settings. The styles of a tool that is not registered are
-  kept too.
+  `setToolTemplates()` replaces them, and `drawing:templates` follows changes. A style keeps the
+  same settings as a tool's remembered ones, plus the words of the drawing it was saved from
+  (`settings.text.value`) when it had any. The workspace and widget keep them with the other tool
+  settings. The styles of a tool that is not registered are kept too.
 - **Timeframes.** A drawing's `showOn` lists the timeframe bands it shows on (`'s'`, `'1'`, `'5'`,
   `'15'`, `'60'`, `'240'`, `'D'`, `'W'`, `'M'`); a chart on any other timeframe — a custom one
   counts as the band below it — hides it. Leave it unset to show the drawing everywhere.
