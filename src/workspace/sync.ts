@@ -90,11 +90,11 @@ export function rangesWithin(a: { from: number; to: number }, b: { from: number;
     return Math.abs(a.from - b.from) <= epsMs && Math.abs(a.to - b.to) <= epsMs;
 }
 
-/** The renderer-config blocks the STYLE link mirrors whole — every look the settings
+/** The renderer-config blocks the STYLE link mirrors — every look the settings
  *  dialog edits: the Symbol tab's per-style cosmetics (`candles` … `columns`) and
  *  animation switches, the Canvas tab (`layout` = background/text, `panes` =
  *  separators, `grid`, `margins`), the Scales-and-lines tab (`priceScale`,
- *  `crosshair`), and the session shading colors. Two blocks travel in part (see
+ *  `crosshair`), and the session shading colors. Some blocks travel in part (see
  *  {@link styleConfigPatch}); the rest stays per cell: the draw-order keys name each
  *  cell's own indicators, timeline marks and trade markers are what the host feeds
  *  that cell's market, and `timeScale` is already workspace-global. */
@@ -117,8 +117,8 @@ export const STYLE_SYNC_CONFIG_KEYS = [
 
 /**
  * The patch that brings `follower` to `origin`'s style-link slice — PURE (null when
- * the two already agree, or when either document is shapeless). Whole blocks travel
- * as the origin resolved them. `series` contributes only its bar spacing: the chart
+ * the two already agree, or when either document is shapeless). Auto stays local
+ * to each viewport. `series` contributes only its bar spacing: the chart
  * type stays per cell (a candles cell and a line cell keep their own type) and the
  * baseline price belongs to the cell's market. A plugin chart type contributes only
  * the candle cosmetics it stores in its bag — its own settings mix looks with
@@ -132,7 +132,12 @@ export function styleConfigPatch(origin: unknown, follower: unknown): Record<str
     const patch: Record<string, unknown> = {};
     for (const key of STYLE_SYNC_CONFIG_KEYS) {
         const block = asRecord(from[key]);
-        if (block && JSON.stringify(block) !== JSON.stringify(to[key])) patch[key] = block;
+        if (!block) continue;
+        if (key === 'priceScale') {
+            const { auto: _from, ...style } = block;
+            const { auto: _to, ...other } = asRecord(to[key]) ?? {};
+            if (JSON.stringify(style) !== JSON.stringify(other)) patch[key] = style;
+        } else if (JSON.stringify(block) !== JSON.stringify(to[key])) patch[key] = block;
     }
     const spacing = asRecord(from.series)?.spacing;
     if (typeof spacing === 'number' && spacing !== asRecord(to.series)?.spacing) patch.series = { spacing };

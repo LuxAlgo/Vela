@@ -98,6 +98,16 @@ export class DrawingsControl {
         return this;
     }
 
+    /** Show drawings of this chart in another chart's drag shapes — how a multi-chart host
+     *  mirrors `drawing:dragging` live. Each doc stands in, on screen only, for the drawing
+     *  with its `id` (unknown ids are ignored); `null` or `[]` puts them all back, and the
+     *  next change to this chart's drawings replaces them anyway. Never an edit: no store
+     *  change, no undo step, no event. Silently inert on a renderer without the optional seam. */
+    setExternalDrag(docs: readonly SerializedDrawing[] | null): this {
+        this.ctrl.setExternalDrag(docs);
+        return this;
+    }
+
     /** Create a drawing programmatically (no clicking). Returns it, or null if unsupported. */
     add(type: DrawingTypeKey, init: AddInit = {}): Drawing | null {
         if (!this.ok('add')) return null;

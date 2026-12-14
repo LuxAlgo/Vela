@@ -47,6 +47,10 @@ export interface VelaEventMap extends Record<string, unknown> {
   "indicator:removed": { id: string };
   /** An indicator's stored input/prop VALUES changed (settings dialog, `setInputs`) — what state persistence listens to. */
   "indicator:inputs": { id: string };
+  /** An indicator's saved settings changed: a template saved or deleted, its default set or
+   *  cleared, or a bulk restore. `key` is the indicator's key (`indicatorPresets.keyOf`); read
+   *  everything back with `indicatorPresets.get()`. */
+  "indicator:presets": { key: string };
   "indicator:error": { id: string; error: Error };
   /** No registered provider can serve the chart symbol — the load is PARKED, not failed:
    *  it resumes by itself if a capable provider registers later. */
@@ -115,6 +119,13 @@ export interface VelaEventMap extends Record<string, unknown> {
    *  cancelled). Transient: nothing is in the store yet. Multi-chart hosts mirror
    *  it on linked charts via `drawings.setExternalGhost`. */
   "drawing:draft": { doc: SerializedDrawing | null };
+  /** The user is dragging drawings already on the chart (moving them, or reshaping one by a
+   *  handle): `docs` holds their current shapes, at most once per frame and only when one
+   *  changed. `null` ends the drag: after `drawing:edited` when it is released, alone when
+   *  it is cancelled (Escape). A plain click and a drag that copies (Ctrl/Cmd) emit nothing.
+   *  Transient: the drawings change only on release. Multi-chart hosts mirror it on linked
+   *  charts via `drawings.setExternalDrag`. */
+  "drawing:dragging": { docs: SerializedDrawing[] | null };
   /** A user drawing's anchors/style/text changed. */
   "drawing:edited": { id: string };
   /** Selection changed. `ids` is every selected drawing in selection order; `id` is the
@@ -201,8 +212,9 @@ export interface VelaEventMap extends Record<string, unknown> {
   "history:progress": { loaded: number; target: number };
   /**
    * The history load finished: `'depth'` = the requested bar count is loaded, `'genesis'` =
-   * the source has nothing older (full available history), `'aborted'` = a fetch failed or
-   * the data was non-monotonic — the chart keeps what loaded. Fires exactly once, including
+   * the source serves nothing older (the start of its history, or as far back as it serves
+   * this chart), `'aborted'` = a fetch failed or the data was non-monotonic — the chart
+   * keeps what loaded. Fires exactly once, including
    * for small/offline charts (immediately after their single load).
    */
   "history:complete": {
@@ -210,8 +222,22 @@ export interface VelaEventMap extends Record<string, unknown> {
     oldestTime: number;
     barsLoaded: number;
   };
-  /** Replay mode began (or seeked): the chart shows history up to `cursorTime`, `remaining` bars are hidden. */
-  "replay:start": { cursorTime: number; remaining: number };
+  /**
+   * Replay mode began (or seeked): the chart shows history up to `cursorTime`, `remaining`
+   * bars are hidden. When the requested time is older than every bar the source serves,
+   * `requestedFrom` is that time and `oldest` the open time of the oldest bar served, and
+   * either `clamped` is true (the replay starts a screen of bars into the history instead —
+   * `cursorTime` is later than asked) or `waiting` is true (`beforeHistory: 'wait'`: no bar
+   * on screen yet, `cursorTime` is the requested time).
+   */
+  "replay:start": {
+    cursorTime: number;
+    remaining: number;
+    clamped?: boolean;
+    waiting?: boolean;
+    requestedFrom?: number;
+    oldest?: number;
+  };
   /** One hidden bar was revealed (it also fires `bar`, like a live bar). A bar played tick
    *  by tick steps once, when its last tick settles it. */
   "replay:step": { cursorTime: number; remaining: number };

@@ -22,7 +22,7 @@ import type {
     SnapMode,
     ToolbarDefinition,
 } from '../../../core/drawings';
-import { applyToolDefaults, captureToolDefaults, deserializeDrawing, getDrawingType, reportDrawingError, resetDrawingSettings, reviveDrawing, shownOnTimeframe, Callout, Magnifier, TextLabel } from '../../../core/drawings';
+import { applyToolDefaults, captureToolTemplate, deserializeDrawing, getDrawingType, reportDrawingError, resetDrawingSettings, reviveDrawing, shownOnTimeframe, Callout, Magnifier, TextLabel } from '../../../core/drawings';
 import { formatTimeStamp } from '../chrome/ticks';
 import type { Unsubscribe } from '../../../core/util/types';
 import type { DrawingActionView } from '../../../core/ports/IChartRenderer';
@@ -87,6 +87,16 @@ export interface UserDrawingDeps {
     setToolbarGutter(px: number): void;
     /** The chart's translator (toolbar, settings, labels painted on drawings). Absent: English. */
     i18n?(): Translator;
+    /** Ensure the drawings canvas has its full plot backing store before painting. */
+    ensureCanvas?(): void;
+    /** Release the drawings canvas backing store when nothing needs to be drawn. */
+    releaseCanvas?(): void;
+    /** The chips a pane's price scale already shows (the last price, indicator values): the
+     *  drawings' price chips make room around them. Absent: none. */
+    scaleChips?(paneId: string): readonly { top: number; height: number }[];
+    /** A price as the pane's scale writes it ('' when the pane shows no values). Absent: the
+     *  drawing's own price format. */
+    scaleText?(price: number, paneId: string): string;
 }
 
 /** How near the pointer a host's snap target (or another drawing's) has to be to take the point. */
@@ -114,6 +124,8 @@ export function sliceKeyFor(zIndex: number, boundaries: readonly number[]): numb
  */
 export class UserDrawingController implements IDrawingsRendererPort {
     private ctx: CanvasRenderingContext2D | null = null;
+    private painted = false;
+    hasPriceTags = false;
     private drawings: Drawing[] = [];
     /** Ids painted on an interleave layer this frame — the top canvas paints only their handles. */
     private sliced = new Set<string>();
@@ -142,6 +154,14 @@ export class UserDrawingController implements IDrawingsRendererPort {
     private seriesGwUnsub: Unsubscribe | null = null;
     /** Last draft fingerprint reported upstream — gates the per-render emission to actual changes. */
     private lastDraftKey: string | null = null;
+    /** Last drag fingerprint reported upstream (null: no drag reported), and the frame that
+     *  will report the drag's next shape. */
+    private lastDragKey: string | null = null;
+    private dragFrame: number | null = null;
+    /** The drawings as the core last pushed them, and the ids shown in another chart's drag
+     *  shape instead (drawings sync) — the records those go back to. */
+    private storeDocs: readonly SerializedDrawing[] = [];
+    private externalDragIds = new Set<string>();
     // Transient ruler — not a persistent drawing. It reads the live projector lazily
     // (never during construction), so its ends stay on their time and price as the chart moves.
     private readonly measure = new MeasureOverlay(() => this.deps.projector());
@@ -178,7 +198,6 @@ export class UserDrawingController implements IDrawingsRendererPort {
         private readonly canvas: HTMLCanvasElement,
         private readonly deps: UserDrawingDeps,
     ) {
-        this.ctx = canvas.getContext('2d');
         this.popup = new DrawingSettingsPopup(overlayHost, deps.theme(), {
             chartBarMs: () => deps.chartBarMs(),
             timeZone: () => deps.timeZone?.() ?? 'UTC',
@@ -410,7 +429,30 @@ export class UserDrawingController implements IDrawingsRendererPort {
         this.render();
     }
 
+    /** Core push: show drawings in another chart's drag shapes (`null`/`[]` puts them back). */
+    setExternalDrag(docs: readonly SerializedDrawing[] | null): void {
+        const next = new Map((docs ?? []).map((doc) => [doc.id, doc]));
+        if (next.size === 0 && this.externalDragIds.size === 0) return;
+        const stored = new Map(this.storeDocs.map((doc) => [doc.id, doc]));
+        const shown = new Set<string>();
+        this.drawings = this.drawings.map((d) => {
+            const remote = next.get(d.id);
+            const doc = remote ?? (this.externalDragIds.has(d.id) ? stored.get(d.id) : undefined);
+            if (!doc) return d;
+            if (remote) shown.add(d.id);
+            const fresh = reviveDrawing(doc);
+            fresh.mount({ prev: d, invalidate: this.invalidate });
+            return fresh;
+        });
+        this.externalDragIds = shown;
+        this.invalidateSlices();
+        this.render();
+        this.deps.requestScaleUpdate();
+    }
+
     syncDrawings(docs: readonly SerializedDrawing[]): void {
+        this.storeDocs = docs;
+        this.externalDragIds.clear(); // the store is the truth again: a mirrored drag ends with it
         // Every drawing is rebuilt from its record (one of an unregistered type as a
         // placeholder); each new instance is handed the one it replaces, so what a drawing
         // computed from the chart's bars is not computed again for a re-sync.
@@ -697,6 +739,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             return;
         }
         this.interaction.move(x, y, snap, shift);
+        this.noteDrag();
         this.updateHover(x, y, mod); // show handles for the drawing under the cursor
     }
 
@@ -763,6 +806,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
         // see onPopupDismissed); once the drag lands, bring the bar back over the moved drawings.
         const dragged = this.interaction.isDragging() ? this.interaction.pressedId() : null;
         this.interaction.up(x, y); // commit a drag, or open settings on a no-move click
+        this.noteDrag(); // after the edit: a host sees the drag's end once the drawings hold its result
         if (dragged && this.selectedIds.has(dragged) && !this.popup.isOpen()) {
             if (this.selectedIds.size >= 2) this.openSettingsForSelection(this.selectionIds());
             else this.openSettingsById(dragged, x, y);
@@ -952,9 +996,14 @@ export class UserDrawingController implements IDrawingsRendererPort {
         );
     }
 
+    /** Lazily acquire the drawings canvas 2D context so untouched charts allocate no backing store. */
+    private context(): CanvasRenderingContext2D | null {
+        return this.ctx ?? (this.ctx = this.canvas.getContext('2d'));
+    }
+
     /** Widest of `lines` at `font`, measured on the drawings canvas (transform-independent). */
     private measureTextWidth(lines: readonly string[], font: string): number {
-        const ctx = this.ctx;
+        const ctx = this.context();
         if (!ctx) return 120;
         const prev = ctx.font;
         ctx.font = font;
@@ -1040,7 +1089,10 @@ export class UserDrawingController implements IDrawingsRendererPort {
                 this.clearSelection();
                 return true;
             }
-            if (this.interaction.cancel()) return true;
+            if (this.interaction.cancel()) {
+                this.noteDrag();
+                return true;
+            }
             if (this.measureMode) {
                 this.withModeIntent(() => this.exitMeasure());
                 return true;
@@ -1188,6 +1240,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             else buckets.set(key, { paneId: d.paneId, beforeZ, drawings: [d] });
             this.sliced.add(d.id);
         }
+        if (buckets.size > 0) this.deps.ensureCanvas?.();
         for (const [key, { paneId, beforeZ, drawings }] of buckets) {
             let canvas = this.sliceCache.get(key);
             if (!canvas) {
@@ -1216,7 +1269,13 @@ export class UserDrawingController implements IDrawingsRendererPort {
             slices.push({ beforeZ, canvas });
             out.set(paneId, slices);
         }
-        for (const key of [...this.sliceCache.keys()]) if (!buckets.has(key)) this.sliceCache.delete(key); // drop stale layers
+        for (const [key, canvas] of [...this.sliceCache.entries()]) {
+            if (!buckets.has(key)) {
+                canvas.width = 0;
+                canvas.height = 0;
+                this.sliceCache.delete(key); // drop stale layers
+            }
+        }
         for (const slices of out.values()) slices.sort((a, b) => a.beforeZ - b.beforeZ);
         return out;
     }
@@ -1226,12 +1285,57 @@ export class UserDrawingController implements IDrawingsRendererPort {
      *  or a drawing sent under the candles could never show what you grabbed), and the
      *  transients — the placing ghost, anchor markers, the snap ring, the ruler. */
     render(): void {
-        const ctx = this.ctx;
+        const proj = this.deps.projector();
+        const shown = this.onScreen();
+        const clones = this.interaction.dragClones();
+        const ghost = this.interaction.ghost();
+        const step = this.interaction.placingStep();
+        const markers = this.interaction.placingMarkers(proj);
+        const m = this.interaction.snapMarker();
+        const marquee = this.interaction.marqueeRect();
+        this.layoutTextEditor();
+        // Every placing change re-renders (deps.changed), so this catches each anchor
+        // click, cursor move and cancel; the fingerprint gate drops the no-change frames.
+        this.emitDraft(ghost);
+
+        const hasContent =
+            shown.length > 0 ||
+            clones !== null ||
+            ghost !== null ||
+            this.externalGhost !== null ||
+            step !== null ||
+            this.activeTool !== null ||
+            markers !== null ||
+            m !== null ||
+            this.measure.isActive() ||
+            marquee !== null ||
+            this.hoverTip !== null ||
+            this.textEditor !== null;
+
+        if (!hasContent) {
+            this.hasPriceTags = false;
+            if (this.painted) {
+                this.painted = false;
+                if (this.deps.releaseCanvas) {
+                    this.deps.releaseCanvas();
+                } else if (this.ctx && this.canvas.width > 0 && this.canvas.height > 0) {
+                    const dpr = this.deps.dpr();
+                    beginPlotFrame(this.ctx, dpr);
+                    this.ctx.clearRect(0, 0, this.canvas.width / dpr, this.canvas.height / dpr);
+                }
+            } else {
+                this.deps.releaseCanvas?.();
+            }
+            return;
+        }
+
+        this.deps.ensureCanvas?.();
+        const ctx = this.context();
         if (!ctx) return;
+        this.painted = true;
         const dpr = this.deps.dpr();
         beginPlotFrame(ctx, dpr);
         ctx.clearRect(0, 0, this.canvas.width / dpr, this.canvas.height / dpr);
-        const proj = this.deps.projector();
         // A transparent inline editor overlays the label it edits — mute the canvas copy so the
         // typed text isn't drawn twice (the callout editor is opaque, so its label stays).
         const edited = this.textEditor ? this.editedDrawing(this.textEditor.id) : null;
@@ -1248,28 +1352,20 @@ export class UserDrawingController implements IDrawingsRendererPort {
         this.painter.seriesLook = this.deps.seriesLook();
         this.painter.i18n = this.i18n();
         const onTop = (d: Drawing) => !this.isInterleaved(d) || this.lifted.has(d.id);
-        const shown = this.onScreen();
         this.painter.paintAll(ctx, shown.filter(onTop), proj, this.deps.theme(), targets);
         const under = shown.filter((d) => !onTop(d));
         this.painter.paintFront(ctx, under, proj, this.deps.theme(), targets);
         this.painter.paintHighlights(ctx, under, proj, handleIdsFor(targets));
         // A Ctrl-drag moves COPIES that are not in the store yet: paint them here, in full and with
         // handles, so they read as the real drawings they are about to become.
-        const clones = this.interaction.dragClones();
         if (clones) this.painter.paintAll(ctx, clones, proj, this.deps.theme(), { selected: new Set(clones.map((c) => c.id)) });
-        this.layoutTextEditor();
-        const ghost = this.interaction.ghost();
         if (ghost) this.painter.paintGhost(ctx, ghost, proj, this.deps.theme());
-        // A remote placement mirrored here (drawings sync) paints as the same ghost.
-        if (this.externalGhost) this.painter.paintGhost(ctx, this.externalGhost, proj, this.deps.theme());
-        // Every placing change re-renders (deps.changed), so this catches each anchor
-        // click, cursor move and cancel; the fingerprint gate drops the no-change frames.
-        this.emitDraft(ghost);
+        // Remote strokes stay translucent until the other chart commits them.
+        if (this.externalGhost) this.painter.paintGhost(ctx, this.externalGhost, proj, this.deps.theme(), true);
         // Armed-tool placement prompt (a type's `placementHint`): a bottom-center pill
         // telling the user what gesture to perform; it clears once placement starts.
         // A tool placed in several steps may prompt each one; that prompt stays up while
         // placing, since it tells the next click apart from the last.
-        const step = this.interaction.placingStep();
         const stepHint = step ? step.draft.stepHint(step.index) : null;
         if (stepHint) this.painter.paintPlacementHint(ctx, this.t(stepHint), this.deps.theme(), proj.width, proj.height);
         else if (this.activeTool && !ghost) {
@@ -1278,32 +1374,41 @@ export class UserDrawingController implements IDrawingsRendererPort {
         }
         // While placing, show control circles on the points clicked so far (so the user
         // sees where each anchor — e.g. a pitchfork's pivot — landed before it completes).
-        const markers = this.interaction.placingMarkers(proj);
         if (markers) this.painter.paintHandles(ctx, markers);
         // Magnet (Ctrl) affordance: a ring on the candle point the next anchor will snap to.
-        const m = this.interaction.snapMarker();
         const my = m ? proj.yOf(m.point.price, m.paneId) : null;
         if (m && my != null) this.painter.paintSnapRing(ctx, proj.xOf(m.point.time), my, this.deps.theme());
         // The transient ruler paints on top of everything (until cleared on the next press/pan/zoom).
         if (this.measure.isActive()) this.measure.paint(ctx, proj, this.deps.theme(), this.i18n());
-        const marquee = this.interaction.marqueeRect();
         if (marquee) this.painter.paintMarquee(ctx, marquee);
         // Axis tags sit in the price gutter and on the time strip, outside every pane's clip.
         const zone = this.deps.timeZone?.() ?? 'UTC';
         const barMs = this.deps.chartBarMs();
-        this.painter.paintAxisTags(ctx, shown, proj, this.deps.theme(), (time) => formatTimeStamp(time, zone, barMs, this.i18n().format), targets);
+        this.hasPriceTags = this.painter.paintAxisTags(ctx, shown, proj, this.deps.theme(), (time) => formatTimeStamp(time, zone, barMs, this.i18n().format), targets, {
+            taken: this.deps.scaleChips ? (paneId) => this.deps.scaleChips!(paneId) : undefined,
+            text: this.deps.scaleText ? (price, paneId) => this.deps.scaleText!(price, paneId) : undefined,
+        });
         if (this.hoverTip) this.painter.paintTip(ctx, this.hoverTip.text, this.hoverTip.x, this.hoverTip.y, this.deps.theme(), proj.width);
     }
 
     destroy(): void {
+        if (this.dragFrame != null) cancelAnimationFrame(this.dragFrame);
+        this.dragFrame = null;
         this.closeTextEditor();
         this.popup.destroy();
         this.toolbar.destroy();
+        for (const canvas of this.sliceCache.values()) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        this.sliceCache.clear();
         this.seriesGwUnsub?.();
         this.seriesGwUnsub = null;
         this.seriesGw = null;
         this.intentCb = null;
         this.drawings = [];
+        this.ctx = null;
+        this.painted = false;
     }
 
     /** Mark nothing as edited: close the popup + clear the selection (handles then follow hover). */
@@ -1452,7 +1557,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             extras: () => this.drawingActions?.(id) ?? [],
             saveTemplate: (name) => {
                 const d = live();
-                if (d) this.emit({ kind: 'template-save', type: d.type, name, settings: captureToolDefaults(d) });
+                if (d) this.emit({ kind: 'template-save', type: d.type, name, settings: captureToolTemplate(d) });
             },
             removeTemplate: (name) => this.emit({ kind: 'template-remove', type: drawing.type, name }),
             applyToolSettings: (settings) => {
@@ -1501,6 +1606,41 @@ export class UserDrawingController implements IDrawingsRendererPort {
         if (key === this.lastDraftKey) return;
         this.lastDraftKey = key;
         this.intentCb?.({ kind: 'draft', doc: ghost ? ghost.serialize() : null });
+    }
+
+    /** A pointer move, release or cancel may have changed a drag: report its end at once,
+     *  and its shapes on the next frame (one report per frame, however many moves). */
+    private noteDrag(): void {
+        if (this.interaction.movingIds().size === 0) {
+            if (this.dragFrame != null) cancelAnimationFrame(this.dragFrame);
+            this.dragFrame = null;
+            this.flushDrag();
+            return;
+        }
+        if (this.dragFrame != null) return;
+        if (typeof requestAnimationFrame !== 'function') {
+            this.flushDrag();
+            return;
+        }
+        this.dragFrame = requestAnimationFrame(() => {
+            this.dragFrame = null;
+            this.flushDrag();
+        });
+    }
+
+    /** Report the moving drawings' shapes upstream (`drag` intent), or `null` once nothing
+     *  moves — only when that differs from the last report. */
+    private flushDrag(): void {
+        const moving = this.interaction.movingIds();
+        const docs: SerializedDrawing[] = [];
+        for (const id of moving) {
+            const d = this.drawings.find((x) => x.id === id);
+            if (d) docs.push(d.serialize());
+        }
+        const key = docs.length ? JSON.stringify(docs) : null;
+        if (key === this.lastDragKey) return;
+        this.lastDragKey = key;
+        this.intentCb?.({ kind: 'drag', docs: docs.length ? docs : null });
     }
 
     private emit(i: DrawingIntent): void {

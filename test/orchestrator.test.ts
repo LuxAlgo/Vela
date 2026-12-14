@@ -3661,3 +3661,62 @@ describe('handle.updateCode — the outcome, rollback and declared defaults', ()
         }
     });
 });
+
+describe('saved indicator defaults (chart.indicatorPresets)', () => {
+    const SRC = '//@version=5\nindicator("Mock")\nplot(close)';
+
+    it('a new script copy added with presetDefault runs once, already on the saved default', async () => {
+        const engine = new MockEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer: new FakeRenderer(), engines: [engine], dataFeed: new MockDataFeed() });
+        chart.indicatorPresets.setDefault('script:pine:Mock', { inputs: { Length: 30 } });
+        const ind = chart.addIndicator(SRC, { presetDefault: true });
+        await chart.ready();
+        await flush();
+        expect(ind.inputValues().Length).toBe(30);
+        expect(engine.runLengths[ind.id]).toEqual([30]);
+        expect(chart.indicatorPresets.keyOf(ind)).toBe('script:pine:Mock');
+        chart.destroy();
+    });
+
+    it('a script put back without presetDefault keeps its own values, not the saved default', async () => {
+        const engine = new MockEngine();
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer: new FakeRenderer(), engines: [engine], dataFeed: new MockDataFeed() });
+        chart.indicatorPresets.setDefault('script:pine:Mock', { inputs: { Length: 30 } });
+        const restored = chart.addIndicator(SRC);
+        const explicit = chart.addIndicator(SRC, { presetDefault: true, inputs: { Length: 7 } });
+        await chart.ready();
+        await flush();
+        expect(restored.inputValues().Length).toBe(14);
+        // An explicit input beats the saved default.
+        expect(explicit.inputValues().Length).toBe(7);
+        chart.destroy();
+    });
+
+    it('a new native copy takes the saved default; a saved value of the wrong kind is skipped', async () => {
+        const multi: NativeIndicatorDescriptor = { ...testNativeDescriptor, type: 'test-native-multi', multiInstance: true };
+        registerNativeIndicator(multi);
+        try {
+            const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer: new FakeRenderer(), engines: [], dataFeed: new MockDataFeed() });
+            chart.indicatorPresets.setDefault('native:test-native-multi', { inputs: { len: 9 } });
+            expect(chart.addNativeIndicator('test-native-multi', { presetDefault: true }).inputValues().len).toBe(9);
+            expect(chart.addNativeIndicator('test-native-multi').inputValues().len).toBe(5);
+            chart.indicatorPresets.setDefault('native:test-native-multi', { inputs: { len: 'nine' } });
+            expect(chart.addNativeIndicator('test-native-multi', { presetDefault: true }).inputValues().len).toBe(5);
+            chart.destroy();
+        } finally {
+            unregisterNativeIndicator(multi.type);
+        }
+    });
+
+    it('every change to the saved settings is announced with the indicator key', () => {
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer: new FakeRenderer(), engines: [], dataFeed: new MockDataFeed() });
+        const keys: string[] = [];
+        chart.on('indicator:presets', ({ key }) => keys.push(key));
+        chart.indicatorPresets.saveTemplate('native:sma', 'Fast', { inputs: { length: 9 } });
+        chart.indicatorPresets.setDefault('native:sma', { inputs: { length: 9 } });
+        chart.indicatorPresets.setDefault('native:sma', { inputs: { length: 9 } }); // unchanged: silent
+        chart.indicatorPresets.removeTemplate('native:sma', 'fast');
+        expect(keys).toEqual(['native:sma', 'native:sma', 'native:sma']);
+        chart.destroy();
+    });
+});

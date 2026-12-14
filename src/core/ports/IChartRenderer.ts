@@ -11,6 +11,7 @@ import type { IDrawingsRendererPort } from '../drawings/port';
 import type { MarkClickEvent, MarkGroup, TimelineMark } from '../marks/types';
 import type { SymbolFacts } from './MarketDataFeed';
 import type { MessageLike, TextDirection, Translator } from '../i18n/types';
+import type { IndicatorPresetsUi } from '../indicator-presets';
 
 /** The language and direction attributes of a renderer's root element (`null` = unset). */
 export interface RendererRootAttributes {
@@ -372,9 +373,11 @@ export interface IChartRenderer {
     setIndicatorPane?(handle: IndicatorRenderHandle, paneId: string, opts?: { ownScale?: boolean }): void;
     /** Set the top-to-bottom pane display order (an array of pane ids). */
     orderPanes?(orderedIds: string[]): void;
-    /** Collapse a pane to a thin strip (legend + expand button) or restore it. */
+    /** Collapse a pane to a thin strip (legend + expand button) or restore it. Collapsing the
+     *  maximized pane restores the split first — a pane is never collapsed and maximized at once. */
     setPaneCollapsed?(paneId: string, collapsed: boolean): void;
-    /** Maximize one pane to fill the plot, or restore the previous split (`null`). */
+    /** Maximize one pane to fill the plot, or restore the previous split (`null`). Maximizing a
+     *  collapsed pane expands it first. */
     setPaneMaximized?(paneId: string | null): void;
     /**
      * Set a pane's height weight: panes share the plot height in proportion to their weights
@@ -467,6 +470,14 @@ export interface IChartRenderer {
      * always opens its own dialog.
      */
     setIndicatorSettingsOpener?(opener: ((indicatorId: string) => boolean) | null): void;
+
+    /**
+     * Hand the settings dialog the chart's saved indicator settings (`chart.indicatorPresets`):
+     * with them, its footer offers a Templates menu (saved templates, Save as template…, Set as
+     * default, Reset settings) in place of the plain reset button. The chart calls this once.
+     * Optional — a renderer without it keeps its reset button.
+     */
+    setIndicatorPresets?(presets: IndicatorPresetsUi | null): void;
 
     /**
      * Hide (`false`) or show (`true`) a mounted indicator's visuals while keeping its legend row
@@ -569,9 +580,8 @@ export interface IChartRenderer {
      */
     applyConfig?(config: unknown): void;
     /**
-     * The renderer's cosmetic config changed via {@link applyConfig} — the in-chart
-     * settings dialog commits through it, so this is how host chrome mirroring a config
-     * value (a bottom-bar timezone, a persisted template) learns about in-chart edits.
+     * The renderer's cosmetic config changed, for example via {@link applyConfig}
+     * or a price-axis control. Host chrome and persistence can follow in-chart edits.
      * Re-pull {@link getConfig} / `readFeature` for the new values. Optional — paired
      * with `applyConfig`.
      */

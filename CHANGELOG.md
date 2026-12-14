@@ -2,6 +2,32 @@
 
 All notable changes to Vela, newest first.
 
+## [0.11.3]
+
+### Added
+
+- **Save over an existing drawing style.** Search saved names in the Styles menu and confirm a replacement to keep its place in the list.
+- **Linked drawings follow a drag live.** In a workspace with drawings linked, moving or reshaping a drawing updates its copies on the same market as you drag. Escape cancels the preview on all linked charts.
+- **Save indicator settings as templates.** Use **Templates** in the indicator settings dialog to save and reuse named settings or set a default for new copies. Workspaces share these settings across charts.
+- **Show bid and ask prices.** Hosts can supply live quotes with `chart.renderer.set('quote', { bid, ask })`. Users can toggle price labels and dotted lines independently in the price scale menu.
+- **Show drawing prices on the price scale.** Turn on **Price labels** in drawing settings to show the highest and lowest anchor prices. Horizontal lines and rays show their price by default.
+
+### Changed
+
+- **Optional layer canvases allocate backing stores only while active.** The native renderer no longer allocates full-viewport bitmap backing stores on mount for optional layers that have nothing to paint — volume, VPVR, user drawings, crosshair, heatmaps, inactive chart types, unmounted native indicators, and SDK renderer layers. Pure multi-instance native indicator types no longer create an idle base layer on mount, and layers whose content turns off or is removed release their backing stores back to zero while keeping their CSS layout box intact. Custom renderer layers can also implement an optional `hasContent(args)` method on `RendererLayerInstance` to skip idle frames and release their canvas automatically when empty.
+- **Drawing tags use solid colors.** Price tags move aside to make room for other labels on the scale.
+
+### Fixed
+
+- **Candles keep their wicks on inverted scales.** Wide candles show both wicks without drawing through the body. Zoomed-out candles remain visible.
+- **Loading animations stop when the chart removes them.** Rebuilding the toolbar also releases old panel buttons.
+- **Maximizing a collapsed pane expands it.** Restoring the split leaves the pane expanded. Collapsing a maximized pane restores the split first.
+- **Saved drawing styles keep their text.** Applying a style with a label replaces the drawing’s words. Styles without words preserve existing text. Long names fit the menu, and pressing Enter saves a style only once.
+- **Freehand strokes show their full color as you draw.** Brush and highlighter strokes now keep the same opacity when you release the pointer. Linked charts still show a lighter preview.
+- **Custom chart colors survive theme changes.** Switching between light and dark keeps your background, text, grid, border and pane divider choices. If your text would blend into the new background, the chart temporarily uses a readable color.
+- **The price scale remembers your choices.** With Auto off, a new market, timeframe or restored chart fits its bars once and stays manual. Edits to scale modes, inversion, labels and the last price line now save on their own.
+- **Replay loads earlier candles for context.** If the requested date predates available history, replay starts farther into the available bars and reports the adjustment. Linked charts with shorter histories wait until their first bar closes.
+
 ## [0.11.2]
 
 ### Added

@@ -1,5 +1,6 @@
 export type { Millis } from './time';
 export type { OHLCV } from './ohlcv';
+export type { Quote } from './quote';
 
 export type { InputType, InputValue, InputSchema, InputCondition, InputWhen, InputDisplay, InputMultiple, InputGroupHelp } from './inputs';
 export { inputVisible, inputDeltas } from './inputs';
