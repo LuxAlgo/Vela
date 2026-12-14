@@ -120,6 +120,21 @@ async function openLiveChart() {
 }
 
 describe('a candle whose final values arrive after the next candle opened', () => {
+    it('forwards a correction to only the close time once, without changing the bar identity', async () => {
+        const { chart, feed, renderer } = await openLiveChart();
+        try {
+            const closed = history()[3]!;
+            const corrected = { ...closed, closeTime: closed.time + 30_000 };
+            feed.push!(corrected);
+            feed.push!({ ...corrected });
+            await flush();
+            expect(renderer.updates).toEqual([corrected]);
+            expect(renderer.bars).toHaveLength(5);
+        } finally {
+            chart.destroy();
+        }
+    });
+
     it('is replaced on the chart with its final values', async () => {
         const { feed, renderer } = await openLiveChart();
         // The 16:05 candle opens; the 16:04 one still reads what it last showed while forming.
