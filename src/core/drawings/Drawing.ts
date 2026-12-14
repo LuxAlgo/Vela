@@ -238,6 +238,15 @@ export abstract class Drawing {
     }
 
     /**
+     * Hook run once when an interactive drag (move, handle drag, or Ctrl-drag clone)
+     * commits — lets candle-derived tools refresh their snapshot against the target candle.
+     * Default: no-op.
+     */
+    onDragEnd(_proj: Projector): void {
+        /* base keeps its placed props as-is */
+    }
+
+    /**
      * Map the point of placement step `index` to the anchor the drawing stores: constrain it
      * (the same price as the first point, the nearest bar), or read the chart at it. Called
      * for each click and, with `preview`, for the cursor between clicks, so the ghost shows
@@ -471,6 +480,11 @@ export abstract class Drawing {
     /** Per-type extras to serialize into `props` (override in subclasses). */
     protected writeProps(): Record<string, unknown> | undefined {
         return undefined;
+    }
+    /** Per-type settings captured into tool defaults and style templates (defaults to
+     *  {@link writeProps}; tools that persist instance-specific snapshots omit them here). */
+    settingsProps(): Record<string, unknown> | undefined {
+        return this.writeProps();
     }
     /** Read per-type extras from a `props` bag (override in subclasses). */
     protected readProps(_props: Record<string, unknown>): void {
