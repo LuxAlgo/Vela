@@ -19,6 +19,7 @@ All notable changes to Vela, newest first.
 - **Loading animations stop when the chart removes them.** Rebuilding the toolbar also releases old panel buttons.
 - **Maximizing a collapsed pane expands it.** Restoring the split leaves the pane expanded. Collapsing a maximized pane restores the split first.
 - **Saved drawing styles keep their text.** Applying a style with a label replaces the drawing’s words. Styles without words preserve existing text. Long names fit the menu, and pressing Enter saves a style only once.
+- **Freehand strokes show their full color as you draw.** Brush and highlighter strokes now keep the same opacity when you release the pointer. Linked charts still show a lighter preview.
 
 ## [0.11.2]
 

@@ -1352,8 +1352,8 @@ export class UserDrawingController implements IDrawingsRendererPort {
         // handles, so they read as the real drawings they are about to become.
         if (clones) this.painter.paintAll(ctx, clones, proj, this.deps.theme(), { selected: new Set(clones.map((c) => c.id)) });
         if (ghost) this.painter.paintGhost(ctx, ghost, proj, this.deps.theme());
-        // A remote placement mirrored here (drawings sync) paints as the same ghost.
-        if (this.externalGhost) this.painter.paintGhost(ctx, this.externalGhost, proj, this.deps.theme());
+        // Remote strokes stay translucent until the other chart commits them.
+        if (this.externalGhost) this.painter.paintGhost(ctx, this.externalGhost, proj, this.deps.theme(), true);
         // Armed-tool placement prompt (a type's `placementHint`): a bottom-center pill
         // telling the user what gesture to perform; it clears once placement starts.
         // A tool placed in several steps may prompt each one; that prompt stays up while

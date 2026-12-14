@@ -221,9 +221,12 @@ export class DrawingPainter {
         }
     }
 
-    /** Paint the in-progress drawing (during placing) at reduced opacity. */
-    paintGhost(ctx: CanvasRenderingContext2D, ghost: Drawing, proj: Projector, theme: VelaTheme): void {
-        ctx.globalAlpha = GHOST_ALPHA;
+    /** Paint the in-progress drawing (during placing) at reduced opacity, except a tool that
+     *  paints at full strength while placed (a freehand stroke: what you drag is what you get).
+     *  `mirrored` is another chart's placement shown here (drawings sync); it always reads as a
+     *  preview, since it is not this chart's own and is not finished until it is there. */
+    paintGhost(ctx: CanvasRenderingContext2D, ghost: Drawing, proj: Projector, theme: VelaTheme, mirrored = false): void {
+        ctx.globalAlpha = !mirrored && ghost.placesAtFullStrength() ? 1 : GHOST_ALPHA;
         // Two-time-anchor tools (regression channel, fixed-range VP) preview their TIME SPAN while
         // placing (two vertical guides + a connecting line) rather than the finished shape.
         if (ghost instanceof RegressionChannel || ghost instanceof FixedRangeVolumeProfile) {
