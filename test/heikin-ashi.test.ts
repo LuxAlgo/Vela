@@ -52,6 +52,11 @@ describe('heikin ashi transform', () => {
         expect(replaced).toEqual(heikinAshiFull([...RAW.slice(0, 3), corrected])[3]);
     });
 
+    it('retains close time and sequence metadata', () => {
+        const raw = { ...RAW[0]!, closeTime: RAW[0]!.time + 60_000, seq: 12 };
+        expect(heikinAshiNext(raw, undefined)).toMatchObject({ time: raw.time, closeTime: raw.closeTime, seq: 12 });
+    });
+
     it('barTransformFor: heikinashi only, as a stable singleton', () => {
         const t = barTransformFor('heikinashi');
         expect(t).not.toBeNull();
