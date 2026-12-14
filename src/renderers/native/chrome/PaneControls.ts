@@ -54,9 +54,11 @@ const STYLE_ID = 'vela-pane-controls';
 /** The cluster's glyph size. Icons inherit it from the slot, so it is set once in CSS. */
 const ICON_PX = 12;
 
-/** The cluster's scrim pill. It floats over CHART CONTENT (candles of any color), not over a
- *  panel, so it stays a neutral darkening rather than a themed surface. */
-const CLUSTER_PILL = 'rgba(0,0,0,0.65)';
+/** The cluster's floating pill — themed elevated surface with a hairline border so
+ *  button icons (`--vela-fg-muted` / `--vela-fg-bright`) stay legible in both dark
+ *  and light themes (same treatment as the cell controls cluster). */
+const CLUSTER_PILL = 'color-mix(in srgb, var(--vela-surface-elev) 92%, transparent)';
+const CLUSTER_RING = 'inset 0 0 0 1px var(--vela-border)';
 
 /** Hover/active states as CSS, so they can never lag behind a pointer or drift from the
  *  tokens (the buttons only carry their per-instance color/opacity inline). */
@@ -138,6 +140,7 @@ export class PaneControls {
                     padding: '2px',
                     borderRadius: 'var(--vela-radius-md)',
                     background: CLUSTER_PILL,
+                    boxShadow: CLUSTER_RING,
                     pointerEvents: 'auto',
                 });
                 this.root.appendChild(cluster);
@@ -240,6 +243,7 @@ export class PaneControls {
             // so the chip keeps the exact slot it occupies once the full cluster reveals on hover.
             const soloChip = stateChipRole != null && !hovered;
             cluster.style.background = soloChip ? 'transparent' : CLUSTER_PILL;
+            cluster.style.boxShadow = soloChip ? 'none' : CLUSTER_RING;
             for (const child of cluster.children) {
                 const btn = child as HTMLElement;
                 btn.style.display = 'inline-flex';

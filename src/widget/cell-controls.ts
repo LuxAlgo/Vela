@@ -25,9 +25,11 @@ const CONTROLS_BOTTOM_PX = TIME_AXIS_H + 12;
 /** Cluster height incl. padding (20px buttons + 2px padding each side). */
 const CLUSTER_H = 24;
 
-/** The cluster's scrim pill — floats over chart content, so a neutral darkening
- *  rather than a themed surface (same value as the pane clusters). */
-const CLUSTER_PILL = 'rgba(0,0,0,0.65)';
+/** The cluster's floating pill — themed elevated surface with a hairline border so
+ *  button icons (`--vela-fg-muted` / `--vela-fg-bright`) stay legible in both dark
+ *  and light themes (same treatment as the pane clusters). */
+const CLUSTER_PILL = 'color-mix(in srgb, var(--vela-surface-elev) 92%, transparent)';
+const CLUSTER_RING = 'inset 0 0 0 1px var(--vela-border)';
 
 /**
  * CSS `left` that centers the cluster on the plot (candles), not the full cell.
@@ -139,6 +141,7 @@ export class CellControls {
             padding: '2px',
             borderRadius: 'var(--vela-radius-md)',
             background: CLUSTER_PILL,
+            boxShadow: CLUSTER_RING,
             pointerEvents: 'auto',
         });
         // Hover on the HOST (not a canvas child) so moving the cursor onto the cluster —
