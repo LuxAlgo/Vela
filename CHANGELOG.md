@@ -12,6 +12,10 @@ All notable changes to Vela, newest first.
 - **Show bid and ask prices.** Hosts can supply live quotes with `chart.renderer.set('quote', { bid, ask })`. Users can toggle price labels and dotted lines independently in the price scale menu.
 - **Show drawing prices on the price scale.** Turn on **Price labels** in drawing settings to show the highest and lowest anchor prices. Horizontal lines and rays show their price by default.
 
+### Fixed
+
+- **A locked drawing can no longer be deleted on its own.** Delete/Backspace and the floating toolbar's trash button now leave a single locked drawing in place, as the eraser, middle-click and multi-selection delete already did.
+
 ### Changed
 
 - **Optional layer canvases allocate backing stores only while active.** The native renderer no longer allocates full-viewport bitmap backing stores on mount for optional layers that have nothing to paint — volume, VPVR, user drawings, crosshair, heatmaps, inactive chart types, unmounted native indicators, and SDK renderer layers. Pure multi-instance native indicator types no longer create an idle base layer on mount, and layers whose content turns off or is removed release their backing stores back to zero while keeping their CSS layout box intact. Custom renderer layers can also implement an optional `hasContent(args)` method on `RendererLayerInstance` to skip idle frames and release their canvas automatically when empty.
