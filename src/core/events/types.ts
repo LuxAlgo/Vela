@@ -210,7 +210,7 @@ export interface VelaEventMap extends Record<string, unknown> {
     oldestTime: number;
     barsLoaded: number;
   };
-  /** Replay mode began (or seeked): the chart shows history up to `cursorTime`, `remaining` bars are hidden. */
+  /** Replay mode began or seeked. `cursorTime` is the newest visible bar's open or the requested replay clock when no bars are visible. */
   "replay:start": { cursorTime: number; remaining: number };
   /** One hidden bar was revealed (it also fires `bar`, like a live bar). A bar played tick
    *  by tick steps once, when its last tick settles it. */
