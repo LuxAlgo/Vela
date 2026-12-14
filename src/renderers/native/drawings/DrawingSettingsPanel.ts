@@ -142,8 +142,50 @@ const LEVEL_LINE_TYPES = new Set(['hline', 'hray']);
  *  position (its own section edits entry, stop and target). */
 const NO_POINTS = new Set(['freehand', 'highlighter', 'vline', 'position']);
 const MAX_POINTS = 8;
-/** The least height (px) the panel takes beside the toolbar; with less it sits over it. */
-const MIN_ROOM = 200;
+/** The least height (px) a tall panel accepts beside the toolbar before falling back
+ *  to sitting over it with the chart's full height budget. Short panels whose natural
+ *  height fits beside the toolbar (`room >= h`) still stay beside it. */
+export const MIN_BESIDE_ROOM = 420;
+
+export interface BesidePlacement {
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight?: number;
+}
+
+/**
+ * Pure placement solver for {@link DrawingSettingsPanel.placeBeside}: pins the panel
+ * above or below the quick toolbar when that side fits the panel's natural height (or at
+ * least {@link MIN_BESIDE_ROOM} px for taller panels like Fib Retracement). Otherwise
+ * sits over the toolbar clamped inside the host's vertical margins so the panel keeps
+ * the chart's full `max-height: calc(100% - 24px)` budget instead of squishing.
+ */
+export function computeBesidePlacement(
+    hostW: number,
+    hostH: number,
+    panelW: number,
+    panelH: number,
+    bar: PopupAnchor,
+    drawing: PopupAnchor | null,
+): BesidePlacement {
+    const gap = 8;
+    const edge = 12;
+    const room = { above: bar.y - gap - edge, below: hostH - (bar.y + bar.h) - gap - edge };
+    const awayAbove = drawing != null && drawing.y + drawing.h / 2 > bar.y + bar.h / 2;
+    const order: Array<'above' | 'below'> = awayAbove ? ['above', 'below'] : ['below', 'above'];
+    const side = order.find((s) => room[s] >= panelH) ?? (room.above > room.below ? 'above' : 'below');
+    const left = Math.max(4, Math.min(bar.x, hostW - panelW - 4)); // the toolbar's own side margin
+    const minRoom = Math.min(panelH, MIN_BESIDE_ROOM);
+    if (room[side] < minRoom) {
+        // Too little room either side (e.g. a tall Fib panel with the toolbar near mid-chart):
+        // sit over the toolbar, kept inside the chart's vertical edges with full height budget.
+        const usableH = Math.min(panelH, Math.max(0, hostH - edge * 2));
+        return { left, top: Math.max(edge, Math.min(bar.y, hostH - usableH - edge)) };
+    }
+    if (side === 'below') return { left, top: bar.y + bar.h + gap, maxHeight: room[side] };
+    return { left, bottom: hostH - bar.y + gap, maxHeight: room[side] };
+}
 /** Paths the rich sections own, kept out of the generic rows. */
 const POSITION_PATHS = new Set(['riskPercent', 'accountBalance', 'quantity', 'direction', 'entryPrice', 'stopPrice', 'targetPrice', 'showText', 'showHeader', 'showLossSize', 'showTargetLabel', 'showStopLabel', 'showPrices', 'showProgress']);
 const LEVEL_PATHS = new Set(['showRatios']);
@@ -423,8 +465,6 @@ export class DrawingSettingsPanel {
         const H = this.host.clientHeight;
         if (W === 0 || H === 0) return;
         const p = ui.panel;
-        const gap = 8;
-        const edge = 12;
         ui.positioner.style.padding = '0';
         p.style.position = 'absolute';
         p.style.margin = '0';
@@ -435,19 +475,11 @@ export class DrawingSettingsPanel {
         const h = p.offsetHeight;
         ui.positioner.style.display = shown;
 
-        const room = { above: bar.y - gap - edge, below: H - (bar.y + bar.h) - gap - edge };
-        const awayAbove = drawing != null && drawing.y + drawing.h / 2 > bar.y + bar.h / 2;
-        const order: Array<'above' | 'below'> = awayAbove ? ['above', 'below'] : ['below', 'above'];
-        const side = order.find((s) => room[s] >= h) ?? (room.above > room.below ? 'above' : 'below');
-        p.style.left = `${Math.max(4, Math.min(bar.x, W - w - 4))}px`; // the toolbar's own side margin
-        if (room[side] < MIN_ROOM) {
-            // Too little room either side (a short chart): over the toolbar, kept in view.
-            p.style.top = `${Math.max(edge, Math.min(bar.y, H - h - edge))}px`;
-            return;
-        }
-        p.style.maxHeight = `${room[side]}px`;
-        if (side === 'below') p.style.top = `${bar.y + bar.h + gap}px`;
-        else p.style.bottom = `${H - bar.y + gap}px`;
+        const placed = computeBesidePlacement(W, H, w, h, bar, drawing);
+        p.style.left = `${placed.left}px`;
+        if (placed.maxHeight != null) p.style.maxHeight = `${placed.maxHeight}px`;
+        if (placed.top != null) p.style.top = `${placed.top}px`;
+        if (placed.bottom != null) p.style.bottom = `${placed.bottom}px`;
     }
 
     close(): void {
