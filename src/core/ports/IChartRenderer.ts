@@ -571,9 +571,8 @@ export interface IChartRenderer {
      */
     applyConfig?(config: unknown): void;
     /**
-     * The renderer's cosmetic config changed via {@link applyConfig} — the in-chart
-     * settings dialog commits through it, so this is how host chrome mirroring a config
-     * value (a bottom-bar timezone, a persisted template) learns about in-chart edits.
+     * The renderer's cosmetic config changed, for example via {@link applyConfig}
+     * or a price-axis control. Host chrome and persistence can follow in-chart edits.
      * Re-pull {@link getConfig} / `readFeature` for the new values. Optional — paired
      * with `applyConfig`.
      */

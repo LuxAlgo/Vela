@@ -251,6 +251,8 @@ export interface ChartConfig {
         labelBackground: string;
     };
     priceScale: {
+        /** Fit continuously, or freeze after fitting the first frame of each series. */
+        auto?: boolean;
         mode: ScaleMode;
         log: boolean;
         /** Inverted price axis (high at the bottom). */
@@ -768,6 +770,7 @@ export function mergeConfig(base: ChartConfig, patch: unknown): ChartConfig {
             labelBackground: isColor(cross.labelBackground) ? cross.labelBackground : base.crosshair.labelBackground,
         },
         priceScale: {
+            auto: isBool(ps.auto) ? ps.auto : base.priceScale.auto,
             mode: isScaleMode(ps.mode) ? ps.mode : base.priceScale.mode,
             log: isBool(ps.log) ? ps.log : base.priceScale.log,
             invert: isBool(ps.invert) ? ps.invert : base.priceScale.invert,

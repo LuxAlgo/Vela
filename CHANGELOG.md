@@ -21,6 +21,7 @@ All notable changes to Vela, newest first.
 - **Saved drawing styles keep their text.** Applying a style with a label replaces the drawing’s words. Styles without words preserve existing text. Long names fit the menu, and pressing Enter saves a style only once.
 - **Freehand strokes show their full color as you draw.** Brush and highlighter strokes now keep the same opacity when you release the pointer. Linked charts still show a lighter preview.
 - **Custom chart colors survive theme changes.** Switching between light and dark keeps your background, text, grid, border and pane divider choices. If your text would blend into the new background, the chart temporarily uses a readable color.
+- **The price scale remembers your choices.** With Auto off, a new market, timeframe or restored chart fits its bars once and stays manual. Edits to scale modes, inversion, labels and the last price line now save on their own.
 
 ## [0.11.2]
 

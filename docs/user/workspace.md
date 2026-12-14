@@ -285,7 +285,7 @@ the same change to its group, and enabling the link aligns the group to the acti
 cell once. Cells a later layout change adds to a linked group inherit the group's
 presentation on arrival (from the active cell when it belongs to the group). The
 chart type itself stays per cell — a candles cell and a line cell keep their types
-and share their colors — and so do the baseline price and the **Events** tab. The
+and share their colors — and so do the **Auto** scale setting, baseline price and **Events** tab. The
 display timezone and theme are already workspace-global, so neither rides this link.
 
 **Symbol**, **Interval** (timeframe), **Crosshair** and **Style** are also switches
