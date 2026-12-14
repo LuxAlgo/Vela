@@ -12,6 +12,7 @@ All notable changes to Vela, newest first.
 
 - **Candles keep their wicks on inverted scales.** Wide candles show both wicks without drawing through the body. Zoomed-out candles remain visible.
 - **Loading animations stop when the chart removes them.** Switching markets or rebuilding the toolbar also releases old panel buttons.
+- **Maximizing a collapsed pane expands it.** Restoring the split leaves the pane expanded. Collapsing a maximized pane restores the split first.
 
 ## [0.11.2]
 

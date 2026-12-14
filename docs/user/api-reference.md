@@ -382,8 +382,8 @@ renderer); elsewhere they warn and no-op, and `list()` still reports the panes.
 | `list()` | The panes, top to bottom: `{ id, kind, order, collapsed, maximized, heightWeight?, indicators }`, where `kind` is `'price'` or `'study'` and each indicator entry is `{ id, title, shorttitle?, ownScale }`. `heightWeight` is the pane's share of the height (see `setHeightWeight`); a renderer that doesn't report pane sizes leaves it out. A study pane is listed while it holds an indicator. |
 | `setHeightWeight(paneId, weight)` | Size a pane. The panes share the plot height in proportion to their weights — by default 3 for the price pane and 1 for each study pane — so `setHeightWeight('price', 6)` next to two study panes gives the price pane three quarters of the height. The weight stays when other indicators join the pane, until the user drags a separator or you set it again; a collapsed pane applies it when expanded. `weight` must be a positive number. |
 | `move(paneId, dir)` | Move a study pane one slot `'up'` or `'down'`. The price pane stays on top. |
-| `collapse(paneId, collapsed?)` | Collapse a pane to a thin strip with its legend, or restore it (`false`). |
-| `maximize(paneId \| null)` | Let one pane fill the plot, hiding the others, or restore the split with `null`. |
+| `collapse(paneId, collapsed?)` | Collapse a pane to a thin strip with its legend, or restore it (`false`). Collapsing the maximized pane restores the split first. |
+| `maximize(paneId \| null)` | Let one pane fill the plot, hiding the others, or restore the split with `null`. Maximizing a collapsed pane expands it, and it stays expanded after the split is restored. |
 | `moveIndicator(id, target)` | Move or merge an indicator — the same as its handle's [`moveTo(target)`](#indicatorhandle). |
 | `remove(paneId)` | Remove a study pane and every indicator in it. The price pane can't be removed. |
 

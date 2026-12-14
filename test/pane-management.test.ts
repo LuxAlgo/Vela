@@ -277,6 +277,63 @@ describe('pane management — order / collapse / maximize', () => {
         chart.panes.maximize(null);
         expect(chart.panes.list().every((p) => !p.maximized)).toBe(true);
     });
+
+    it('maximizing a collapsed pane expands it first, and it stays expanded after Restore', async () => {
+        const { chart, renderer } = await makeChart();
+        const a = chart.addIndicator('//@version=5\nindicator("A")\nplot(close)');
+        const b = chart.addIndicator('//@version=5\nindicator("B")\nplot(close)');
+        await flush();
+        const paneA = chart.panes.list().find((p) => p.indicators.some((i) => i.id === a.id))!.id;
+        const paneB = chart.panes.list().find((p) => p.indicators.some((i) => i.id === b.id))!.id;
+        chart.panes.collapse(paneA);
+        chart.panes.collapse(paneB);
+        const changed = vi.fn();
+        chart.on('pane:changed', changed);
+
+        chart.panes.maximize(paneA);
+        expect(chart.panes.list().find((p) => p.id === paneA)).toMatchObject({ collapsed: false, maximized: true });
+        expect(renderer.collapseCalls[renderer.collapseCalls.length - 1]).toEqual({ id: paneA, collapsed: false });
+        expect(renderer.maximizeCalls[renderer.maximizeCalls.length - 1]).toBe(paneA);
+        expect(changed).toHaveBeenCalled();
+        // The other collapsed pane stays collapsed.
+        expect(chart.panes.list().find((p) => p.id === paneB)!.collapsed).toBe(true);
+
+        chart.panes.maximize(null);
+        expect(chart.panes.list().find((p) => p.id === paneA)).toMatchObject({ collapsed: false, maximized: false });
+        expect(chart.panes.list().find((p) => p.id === paneB)!.collapsed).toBe(true);
+    });
+
+    it('collapsing the maximized pane restores the split first', async () => {
+        const { chart, renderer } = await makeChart();
+        const a = chart.addIndicator('//@version=5\nindicator("A")\nplot(close)');
+        await flush();
+        const paneId = chart.panes.list().find((p) => p.indicators.some((i) => i.id === a.id))!.id;
+        chart.panes.maximize(paneId);
+
+        chart.panes.collapse(paneId);
+        expect(chart.panes.list().find((p) => p.id === paneId)).toMatchObject({ collapsed: true, maximized: false });
+        expect(renderer.maximizeCalls[renderer.maximizeCalls.length - 1]).toBeNull();
+        expect(renderer.collapseCalls[renderer.collapseCalls.length - 1]).toEqual({ id: paneId, collapsed: true });
+    });
+
+    it('the price pane collapsed from code expands when maximized', async () => {
+        const { chart } = await makeChart();
+        chart.panes.collapse('price');
+        chart.panes.maximize('price');
+        expect(chart.panes.list().find((p) => p.id === 'price')).toMatchObject({ collapsed: false, maximized: true });
+    });
+
+    it('a pane the renderer reports maximized is never left recorded as collapsed', async () => {
+        const { chart, renderer } = await makeChart();
+        const a = chart.addIndicator('//@version=5\nindicator("A")\nplot(close)');
+        await flush();
+        const paneId = chart.panes.list().find((p) => p.indicators.some((i) => i.id === a.id))!.id;
+        renderer.firePaneAction({ type: 'collapse', paneId, collapsed: true });
+        renderer.firePaneAction({ type: 'maximize', paneId, maximized: true });
+        expect(chart.panes.list().find((p) => p.id === paneId)).toMatchObject({ collapsed: false, maximized: true });
+        renderer.firePaneAction({ type: 'collapse', paneId, collapsed: true });
+        expect(chart.panes.list().find((p) => p.id === paneId)).toMatchObject({ collapsed: true, maximized: false });
+    });
 });
 
 describe('pane management — renderer-initiated actions', () => {
