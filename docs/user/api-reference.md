@@ -268,7 +268,7 @@ Subscribe with `chart.on(event, handler)`; every subscription returns an unsubsc
 | `script:run` | the [`ScriptRun`](#capturing-what-a-script-computes) | A script computed — the first pass over the history, a live tick, a new bar, an input edit, a viewport move, a market switch. Carries the run itself (title, cause, the plots/variables/broker state at the computed bar), so a listener reads it instead of resolving a handle and pulling a snapshot. Forming-bar (`'tick'`) runs are throttled to ~1/s; every other cause fires unconditionally. Never fires for native indicators — they run no script. |
 | `context:changed` | `{ id }` | An indicator's execution context advanced (run finished; throttled to ~1/s while streaming). Re-pull `handle.context()` if you consume it. Fires only for context-capable engines. **Prefer `script:run`**, which delivers the data rather than a signal to go fetch it. |
 | `bar` | the bar (OHLCV) | A live tick — the forming bar updated or a new bar appended. A bar revealed by a [replay](#chartreplay--the-bar-replay-control-surface) fires it too. A closed candle's late final values replace it on the chart without firing `bar`, so the event always carries the newest bar. |
-| `replay:start` | `{ cursorTime, remaining }` | Replay began (or seeked): the chart shows history up to `cursorTime`, `remaining` bars are hidden. |
+| `replay:start` | `{ cursorTime, remaining }` | Replay began or seeked. `cursorTime` is the newest visible bar's open, or the requested replay clock when no bars are visible. `remaining` bars are hidden. |
 | `replay:step` | `{ cursorTime, remaining }` | Replay revealed one bar (a bar played tick by tick steps when it settles). |
 | `replay:tick` | `{ cursorTime, index, count }` | [Tick replay](#tick-replay) applied tick `index` of `count` to the bar forming at `cursorTime`. |
 | `replay:play` · `replay:pause` | `{ intervalMs }` · — | Timed reveal started (or changed pace) · paused (`pause()`, or a seek while playing). |
@@ -613,6 +613,8 @@ full history, resumes them, and fetches the bars that closed in the meantime. Sw
 timeframe (or session) keeps the replay going on the new bars, at the same point in time: the
 chart keeps the bars that had closed by the end of what was revealed (a coarser bar still open at
 that point stays hidden), and playback carries on if it was on. Switching the symbol ends the replay.
+A data source can include a `closeTime` on each bar, the exclusive end in epoch milliseconds.
+Replay uses that end during timeframe or session switches and synchronized workspace replay.
 Script alerts stay quiet while a replay runs: a replayed bar is history, so it never raises the
 `alert` event (on the chart or on an indicator handle). In a multi-chart workspace,
 [`workspace.replay`](./workspace.md#bar-replay-across-the-grid) replays every chart together on
@@ -626,9 +628,13 @@ one clock.
 | `play(intervalMs?)` | Reveal one bar every `intervalMs` — one update, with [tick replay](#tick-replay) (default: the last pace, initially 1000). Calling it again while playing changes the pace. |
 | `pause()` | Stop the timer; the replay stays where it is. |
 | `stop()` | Leave replay: full history back, live updates resumed. Called while a `start()` is still loading older history, it cancels that load instead (the chart returns to its previous depth, the pending `start()` resolves without replaying). |
-| `state` | `{ active, playing, cursorTime, remaining, nextTime, intervalMs }` — `cursorTime` is the newest bar on screen (`null` when off, and while a timeframe switch reloads the bars — `active` stays `true` through it); `nextTime` is the open time of the next bar a step completes (`null` when nothing is left). |
+| `state` | `{ active, playing, cursorTime, remaining, nextTime, intervalMs }` — `cursorTime` is the newest visible bar’s open time (`null` when off, when no bar has closed yet, or while a timeframe switch reloads the bars — `active` stays `true` through it); `nextTime` is the open time of the next bar a step completes (`null` when nothing is left). |
 | `bounds` | `{ first, last }` — the open times of the oldest and newest bar a replay can start from (hidden bars included while replaying), or `null` before any bar loaded. A random start, or a "start from the first bar" button, reads it. |
 | `setTicks(source \| null)` | Play each revealed bar as intrabar updates instead of whole (see below); `null` goes back to whole bars. |
+
+Pass `closedBy` alongside `from` to keep bars with explicit close times only when they closed at or
+before `closedBy`. Bars without a close time use the `from` cutoff. The replay state exposes the
+explicit `cursorCloseTime` and `nextCloseTime` when available, and `bounds` exposes `lastCloseTime`.
 
 ```js
 await chart.replay.start({ from: Date.UTC(2024, 5, 3, 14) });

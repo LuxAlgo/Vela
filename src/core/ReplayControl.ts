@@ -8,14 +8,18 @@ export interface ReplayState {
     active: boolean;
     /** Bars are being revealed on a timer (`play`), as opposed to paused / stepped by hand. */
     playing: boolean;
-    /** Open time (epoch ms) of the newest bar on screen; null when replay is off. */
+    /** Open time (epoch ms) of the newest visible bar, or null when replay is off or no bar has closed yet. */
     cursorTime: number | null;
+    /** Explicit close time of the cursor bar, if supplied by the data source. */
+    cursorCloseTime?: number;
     /** Bars still hidden to the right of the cursor. */
     remaining: number;
     /** Open time (epoch ms) of the next bar a step completes — the one forming tick by tick,
      *  else the next hidden one; null when nothing is left or replay is off. Lets a host
      *  keep several charts on one clock (see `VelaWorkspace.replay`). */
     nextTime: number | null;
+    /** Explicit close time of the next bar, if supplied by the data source. */
+    nextCloseTime?: number;
     /** Delay between two updates while playing (ms) — two bars, or two ticks with {@link ReplayControl.setTicks}. */
     intervalMs: number;
 }
@@ -28,6 +32,9 @@ export interface ReplayStartOptions {
      * oldest bar the source serves).
      */
     from: number;
+    /** When set, bars with explicit close times are kept if they closed by this epoch ms.
+     *  For bars without a close time, `from` still sets the inclusive open-time cutoff. */
+    closedBy?: number;
 }
 
 /** Why a replay ended (`replay:end`). */
@@ -76,6 +83,8 @@ export interface ReplayController {
 export interface ReplayBounds {
     first: number;
     last: number;
+    /** Explicit close time of the newest bar, if supplied by the data source. */
+    lastCloseTime?: number;
 }
 
 /**

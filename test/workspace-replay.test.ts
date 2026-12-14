@@ -89,9 +89,9 @@ class Renderer implements IChartRenderer {
 type TestCell = { id: string; chart: Vela; renderer: Renderer };
 const charts: Vela[] = [];
 
-function cell(id: string, symbol: string, timeframe: string): TestCell {
+function cell(id: string, symbol: string, timeframe: string, dataFeed: MarketDataFeed = new Feed()): TestCell {
     const renderer = new Renderer();
-    const chart = new Vela({} as HTMLElement, { symbol, timeframe, bars: BASE_BARS, live: true, volume: false }, { renderer, dataFeed: new Feed() });
+    const chart = new Vela({} as HTMLElement, { symbol, timeframe, bars: BASE_BARS, live: true, volume: false }, { renderer, dataFeed });
     charts.push(chart);
     return { id, chart, renderer };
 }
@@ -140,6 +140,59 @@ describe('bar close arithmetic', () => {
 });
 
 describe('WorkspaceReplay', () => {
+    it('clears a queued early close when seeking the shared clock beyond it', async () => {
+        const bar = (start: number, end: number) => ({ time: T0 + start * MIN, closeTime: T0 + end * MIN, open: 1, high: 1, low: 1, close: 1 });
+        const active = [bar(0, 5), bar(40, 45), bar(45, 50), bar(50, 55)];
+        const early = [bar(-60, 0), bar(0, 30)];
+        const a = cell('a', 'AAA', '5', { load: async () => active, subscribe: () => () => {} });
+        const b = cell('b', 'BBB', '60', { load: async () => early, subscribe: () => () => {} });
+        const { replay } = workspace([a, b]);
+        await Promise.all([a.chart.ready(), b.chart.ready()]);
+        await replay.start({ from: T0, cell: 'a' });
+        expect(b.renderer.bars).toEqual(early.slice(0, 1));
+        await replay.start({ from: T0 + 40 * MIN, cell: 'a' });
+        expect(b.renderer.bars).toEqual(early);
+        expect(replay.state.active).toBe(true);
+        expect(replay.step()).toBe(true);
+        expect(a.renderer.bars).toEqual(active.slice(0, 3));
+    });
+
+    it('waits for the explicit close when starting and stepping across timeframes', async () => {
+        const fridayOpen = Date.parse('2026-12-04T21:00:00+08:00');
+        const mondayOpen = Date.parse('2026-12-07T09:00:00+08:00');
+        const mondayClose = Date.parse('2026-12-07T15:00:00+08:00');
+        const bar = (time: number, closeTime: number) => ({ time, closeTime, open: 1, high: 1, low: 1, close: 1 });
+        const previous = bar(fridayOpen - DAY, fridayOpen - 6 * HOUR);
+        const overnight = bar(fridayOpen, mondayClose);
+        const daily = [previous, overnight, bar(mondayClose + 6 * HOUR, mondayClose + DAY)];
+        const intraday = [bar(mondayOpen, mondayOpen + 5 * MIN), bar(mondayOpen + 5 * MIN, mondayOpen + 10 * MIN), bar(mondayClose - 5 * MIN, mondayClose), bar(mondayClose + 6 * HOUR, mondayClose + 6 * HOUR + 5 * MIN)];
+        const a = cell('a', 'AAA', '5', { load: async () => intraday, subscribe: () => () => {} });
+        const b = cell('b', 'AAA', 'D', { load: async () => daily, subscribe: () => () => {} });
+        const c = cell('c', 'AAA', 'D', { load: async () => daily.slice(1), subscribe: () => () => {} });
+        const { replay } = workspace([a, b, c]);
+        await Promise.all([a, b, c].map((x) => x.chart.ready()));
+        const starts: Array<{ cursorTime: number; remaining: number }> = [];
+        c.chart.on('replay:start', (event) => starts.push(event));
+
+        await replay.start({ from: mondayOpen, cell: 'a' });
+        expect(b.renderer.bars).toEqual([previous]);
+        expect(c.renderer.bars).toEqual([]);
+        expect(c.chart.replay.state).toMatchObject({ active: true, cursorTime: null, nextTime: fridayOpen });
+        expect(starts).toEqual([{ cursorTime: mondayOpen + 5 * MIN, remaining: 2 }]);
+        expect(replay.step()).toBe(true);
+        expect(a.renderer.bars).toEqual(intraday.slice(0, 2));
+        expect(b.renderer.bars).toEqual([previous]);
+        expect(c.renderer.bars).toEqual([]);
+        expect(replay.step()).toBe(true);
+        expect(a.renderer.bars).toEqual(intraday.slice(0, 3));
+        expect(b.renderer.bars).toEqual([previous, overnight]);
+        expect(c.renderer.bars).toEqual([overnight]);
+
+        await replay.start({ from: fridayOpen, cell: 'b' });
+        expect(a.renderer.bars).toEqual(intraday.slice(0, 3));
+        expect(b.renderer.bars).toEqual([previous, overnight]);
+    });
+
     it('start rewinds every chart to the shared time — no chart shows a bar that had not closed', async () => {
         const a = cell('a', 'AAA', '60');
         const b = cell('b', 'AAA', '15');

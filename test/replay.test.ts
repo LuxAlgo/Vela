@@ -14,7 +14,7 @@ import type {
 } from '../src/core/ports/IChartRenderer';
 import type { ScriptingEngine, EngineCapabilities, PreparedScript, ExecutionRequest, ExecutionHandlers, ExecutionSession } from '../src/core/ports/ScriptingEngine';
 import type { MarketDataFeed, BarRange } from '../src/core/ports/MarketDataFeed';
-import type { MarketConfig, VelaTheme } from '../src/core/options';
+import type { MarketConfig, PriceStyle, VelaTheme } from '../src/core/options';
 import type { OHLCV } from '../src/core/model/ohlcv';
 import type { Pane } from '../src/core/model/scene';
 import type { IndicatorModel } from '../src/core/model/indicator';
@@ -84,6 +84,11 @@ class FakeRenderer implements IChartRenderer {
     readonly name = 'fake';
     readonly features: readonly string[] = [];
     priceStyleFeature: unknown = undefined;
+    changeStyle?: (style: PriceStyle) => void;
+    onPriceStyleChange(cb: (style: PriceStyle) => void): Unsubscribe {
+        this.changeStyle = cb;
+        return () => { this.changeStyle = undefined; };
+    }
     bars: OHLCV[] = [];
     setBarsCalls: { n: number; preserveView: boolean }[] = [];
     updated: OHLCV[] = [];
@@ -542,6 +547,87 @@ describe('chart.replay', () => {
         await flush();
 
         expect(chart.replay.state).toMatchObject({ active: true, cursorTime: cursor - 3 * HOUR });
+    });
+
+    it('carries replay across timeframes using the bars’ explicit close times', async () => {
+        const fridayOpen = Date.parse('2026-12-04T21:00:00+08:00');
+        const mondayOpen = Date.parse('2026-12-07T09:00:00+08:00');
+        const mondayClose = Date.parse('2026-12-07T15:00:00+08:00');
+        const bar = (time: number, closeTime: number) => ({ time, closeTime, open: 1, high: 1, low: 1, close: 1 });
+        const previous = bar(fridayOpen - 24 * HOUR, fridayOpen - 6 * HOUR);
+        const overnight = bar(fridayOpen, mondayClose);
+        const daily = [previous, overnight, bar(mondayClose + 6 * HOUR, mondayClose + 24 * HOUR)];
+        const intraday = [bar(mondayOpen, mondayOpen + 5 * 60_000), bar(mondayClose - 5 * 60_000, mondayClose), bar(mondayClose + 6 * HOUR, mondayClose + 6 * HOUR + 5 * 60_000)];
+        const renderer = new FakeRenderer();
+        const feed = new ReplayFeed();
+        feed.load = async ({ timeframe }) => (timeframe === 'D' ? daily : intraday);
+        const chart = new Vela(EL, { symbol: 'AAA', timeframe: '5', live: false, volume: false }, { renderer, dataFeed: feed });
+        charts.push(chart);
+        await chart.ready();
+        await chart.replay.start({ from: mondayOpen });
+        const loadEnds: OHLCV[][] = [];
+        const historyComplete: OHLCV[][] = [];
+        const offLoad = chart.on('load:end', () => loadEnds.push(renderer.bars.slice()));
+        const offHistory = chart.on('history:complete', () => historyComplete.push(renderer.bars.slice()));
+
+        await chart.setMarket({ timeframe: 'D' });
+        offLoad();
+        offHistory();
+        expect(loadEnds).toEqual([[previous]]);
+        expect(historyComplete).toEqual([[previous]]);
+        expect(renderer.bars).toEqual([previous]);
+        expect(chart.replay.step()).toBe(true);
+        expect(renderer.bars).toEqual([previous, overnight]);
+
+        await chart.setMarket({ timeframe: '5' });
+        expect(renderer.bars).toEqual(intraday.slice(0, 2));
+        expect(chart.replay.state.active).toBe(true);
+    });
+
+    it.each([false, true])('keeps an unclosed preview bar hidden while replaying during a deep load (stop: %s)', async (stop) => {
+        const mondayOpen = Date.parse('2026-12-07T09:00:00+08:00');
+        const bar = (time: number, closeTime: number) => ({ time, closeTime, open: 1, high: 1, low: 1, close: 1 });
+        const previous = bar(Date.parse('2026-12-03T21:00:00+08:00'), Date.parse('2026-12-04T15:00:00+08:00'));
+        const overnight = bar(Date.parse('2026-12-04T21:00:00+08:00'), Date.parse('2026-12-07T15:00:00+08:00'));
+        const renderer = new FakeRenderer();
+        let loadingFull = false;
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        const feed: MarketDataFeed = {
+            async load({ timeframe, bars }) {
+                if (timeframe !== 'D') return [bar(mondayOpen, mondayOpen + 5 * 60_000), bar(mondayOpen + 5 * 60_000, mondayOpen + 10 * 60_000)];
+                if (bars === 6_000) {
+                    loadingFull = true;
+                    await gate;
+                }
+                return [previous, overnight];
+            },
+            subscribe: () => () => {},
+        };
+        const chart = new Vela(EL, { symbol: 'AAA', timeframe: '5', live: false, volume: false }, { renderer, dataFeed: feed });
+        charts.push(chart);
+        await chart.ready();
+        await chart.replay.start({ from: mondayOpen });
+
+        const switching = chart.setMarket({ timeframe: 'D', bars: 6_000 });
+        await vi.waitFor(() => expect(loadingFull).toBe(true));
+        const preview = renderer.bars.slice();
+        renderer.changeStyle!('heikinashi');
+        const transformed = renderer.bars.map((b) => b.time);
+        renderer.changeStyle!('candles');
+        const untransformed = renderer.bars.slice();
+        if (stop) chart.replay.stop();
+        const previewAfterStop = renderer.bars.slice();
+        release();
+        await switching;
+
+        expect(preview).toEqual([previous]);
+        expect(transformed).toEqual([previous.time]);
+        expect(untransformed).toEqual([previous]);
+        const expected = stop ? [previous, overnight] : [previous];
+        expect(previewAfterStop).toEqual(expected);
+        expect(renderer.bars).toEqual(expected);
+        expect(chart.replay.state.active).toBe(!stop);
     });
 
     it('a carried replay point older than the new series deepens it, then resumes', async () => {
