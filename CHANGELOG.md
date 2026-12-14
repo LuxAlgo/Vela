@@ -10,10 +10,12 @@ All notable changes to Vela, newest first.
 - **Linked drawings follow a drag live.** In a workspace with drawings linked, moving or reshaping a drawing updates its copies on the same market as you drag. Escape cancels the preview on all linked charts.
 - **Save indicator settings as templates.** Use **Templates** in the indicator settings dialog to save and reuse named settings or set a default for new copies. Workspaces share these settings across charts.
 - **Show bid and ask prices.** Hosts can supply live quotes with `chart.renderer.set('quote', { bid, ask })`. Users can toggle price labels and dotted lines independently in the price scale menu.
+- **Show drawing prices on the price scale.** Turn on **Price labels** in drawing settings to show the highest and lowest anchor prices. Horizontal lines and rays show their price by default.
 
 ### Changed
 
 - **Optional layer canvases allocate backing stores only while active.** The native renderer no longer allocates full-viewport bitmap backing stores on mount for optional layers that have nothing to paint — volume, VPVR, user drawings, crosshair, heatmaps, inactive chart types, unmounted native indicators, and SDK renderer layers. Pure multi-instance native indicator types no longer create an idle base layer on mount, and layers whose content turns off or is removed release their backing stores back to zero while keeping their CSS layout box intact. Custom renderer layers can also implement an optional `hasContent(args)` method on `RendererLayerInstance` to skip idle frames and release their canvas automatically when empty.
+- **Drawing tags use solid colors.** Price tags move aside to make room for other labels on the scale.
 
 ### Fixed
 

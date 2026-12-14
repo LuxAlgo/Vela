@@ -208,7 +208,7 @@ describe('bid and ask labels on the price scale', () => {
         expect(chipOf(chips, BID_COLOR)).toBeUndefined();
     });
 
-    it('moves indicator value labels out of the way of the bid and ask', () => {
+    it.each([104, 100])('moves indicator labels away from the bid and ask at %i', (value) => {
         const { scene, render, chips } = setup();
         scene.indicators.set('ma', {
             id: 'ma',
@@ -217,18 +217,19 @@ describe('bid and ask labels on the price scale', () => {
             overlay: true,
             paneHint: 'price',
             paneId: 'price',
-            series: [{ id: 'MA', title: 'MA', kind: 'line', paneId: 'price', points: scene.bars.map((b) => ({ time: b.time, value: 104 })), style: { color: '#f0a030', width: 1, lineStyle: 'solid' } }],
+            series: [{ id: 'MA', title: 'MA', kind: 'line', paneId: 'price', points: scene.bars.map((b) => ({ time: b.time, value })), style: { color: '#f0a030', width: 1, lineStyle: 'solid' } }],
             fills: [],
             backgrounds: [],
             priceLines: [],
             inputs: [],
             inputValues: {},
         } as never);
-        scene.quote = { bid: 96, ask: 104 };
+        scene.quote = { bid: 200 - value, ask: value };
         render();
         const ask = chipOf(chips, ASK_COLOR)!;
         const ma = axisChips(chips).find((c) => c.color.toLowerCase() === '#f0a030' || c.color.startsWith('RGB'))!;
-        expect(ask.y + 8).toBeCloseTo(90);
+        expect(overlaps(ma, chipOf(chips, BID_COLOR)!)).toBe(false);
+        expect(overlaps(ma, lastChip(chips)!)).toBe(false);
         expect(overlaps(ma, ask)).toBe(false);
     });
 });
@@ -314,6 +315,7 @@ describe('market quotes on a mounted chart', () => {
     let chart: Vela;
     let restoreCanvas: () => void;
     const data = setup().scene.bars;
+    const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
     beforeEach(async () => {
         (globalThis as { CSS?: unknown }).CSS ??= { escape: (v: string) => v };
@@ -339,5 +341,24 @@ describe('market quotes on a mounted chart', () => {
         chart.renderer.set('quote', { bid: 99, ask: 101 });
         await chart.setMarket({ symbol: 'BBB:BTCUSDT', data });
         expect(chart.renderer.get('quote')).toBeNull();
+    });
+
+    it('moves a drawing chip away from a live ask, then returns it when the quote clears', async () => {
+        chart.renderer.set('bidAskLabels', true);
+        chart.drawings.add('hline', { anchors: [{ time: T0, price: 100.71 }] });
+        await frame();
+        const positions = () => [...new Map(painted.filter((p) => p.text === '100.71').map((p) => [p.canvas, p.y])).values()];
+        const [initial] = positions();
+        expect(initial).toBeDefined();
+        painted.length = 0;
+        chart.renderer.set('quote', { ask: 100.71 });
+        await frame();
+        const chips = positions();
+        expect(chips).toHaveLength(2);
+        expect(Math.abs(chips[0]! - chips[1]!)).toBeGreaterThanOrEqual(15);
+        painted.length = 0;
+        chart.renderer.set('quote', null);
+        await frame();
+        expect(positions()).toEqual([initial]);
     });
 });

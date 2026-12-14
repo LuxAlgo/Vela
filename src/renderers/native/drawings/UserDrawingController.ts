@@ -91,6 +91,12 @@ export interface UserDrawingDeps {
     ensureCanvas?(): void;
     /** Release the drawings canvas backing store when nothing needs to be drawn. */
     releaseCanvas?(): void;
+    /** The chips a pane's price scale already shows (the last price, indicator values): the
+     *  drawings' price chips make room around them. Absent: none. */
+    scaleChips?(paneId: string): readonly { top: number; height: number }[];
+    /** A price as the pane's scale writes it ('' when the pane shows no values). Absent: the
+     *  drawing's own price format. */
+    scaleText?(price: number, paneId: string): string;
 }
 
 /** How near the pointer a host's snap target (or another drawing's) has to be to take the point. */
@@ -119,6 +125,7 @@ export function sliceKeyFor(zIndex: number, boundaries: readonly number[]): numb
 export class UserDrawingController implements IDrawingsRendererPort {
     private ctx: CanvasRenderingContext2D | null = null;
     private painted = false;
+    hasPriceTags = false;
     private drawings: Drawing[] = [];
     /** Ids painted on an interleave layer this frame — the top canvas paints only their handles. */
     private sliced = new Set<string>();
@@ -1306,6 +1313,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             this.textEditor !== null;
 
         if (!hasContent) {
+            this.hasPriceTags = false;
             if (this.painted) {
                 this.painted = false;
                 if (this.deps.releaseCanvas) {
@@ -1376,7 +1384,10 @@ export class UserDrawingController implements IDrawingsRendererPort {
         // Axis tags sit in the price gutter and on the time strip, outside every pane's clip.
         const zone = this.deps.timeZone?.() ?? 'UTC';
         const barMs = this.deps.chartBarMs();
-        this.painter.paintAxisTags(ctx, shown, proj, this.deps.theme(), (time) => formatTimeStamp(time, zone, barMs, this.i18n().format), targets);
+        this.hasPriceTags = this.painter.paintAxisTags(ctx, shown, proj, this.deps.theme(), (time) => formatTimeStamp(time, zone, barMs, this.i18n().format), targets, {
+            taken: this.deps.scaleChips ? (paneId) => this.deps.scaleChips!(paneId) : undefined,
+            text: this.deps.scaleText ? (price, paneId) => this.deps.scaleText!(price, paneId) : undefined,
+        });
         if (this.hoverTip) this.painter.paintTip(ctx, this.hoverTip.text, this.hoverTip.x, this.hoverTip.y, this.deps.theme(), proj.width);
     }
 

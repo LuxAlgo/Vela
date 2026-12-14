@@ -5,7 +5,7 @@ import type { OHLCV } from '../../../core/model/ohlcv';
 import { isLineLikeSeries, seriesShownOn, type LineStyle, type LineLikeSeries } from '../../../core/model/series';
 import { textOf } from '../../../core/i18n/text';
 import { ACCENT, BEARISH } from '../../../core/palette';
-import { spreadAxisTags, type AxisTagSlot } from './axisTags';
+import { placeAxisTags, spreadAxisTags, type AxisTagSlot } from './axisTags';
 import { blend, cssRgba, readableInk, rgbaCss, type Rgba } from './tagColors';
 import type { CoordinateSystem } from '../core/CoordinateSystem';
 import type { SceneGraph, PaneNode } from '../core/SceneGraph';
@@ -177,6 +177,20 @@ export class ChromeRenderer {
         return dr;
     }
 
+    /** Drawing labels avoid the last price, quotes and indicator values on the same axis. */
+    private scaleChips = new Map<string, AxisTagSlot[]>();
+
+    /** The occupied slots on the pane’s own price scale in the last frame. */
+    axisChips(paneId: string): readonly AxisTagSlot[] {
+        return this.scaleChips.get(paneId) ?? [];
+    }
+
+    private takeScaleChip(paneId: string, slot: AxisTagSlot): void {
+        const list = this.scaleChips.get(paneId);
+        if (list) list.push(slot);
+        else this.scaleChips.set(paneId, [slot]);
+    }
+
     /** Clear the chrome canvas and draw drawings + axes + current-price line.
      *  `surface` (background + text) paints the axis-scale gutters — the host passes the live
      *  chart background so the scales read as part of the plot, with contrast-corrected text.
@@ -196,6 +210,7 @@ export class ChromeRenderer {
         this.axisTextColor = surface?.textColor ?? theme.textColor;
         beginPlotFrame(ctx, dpr);
         ctx.clearRect(0, 0, fullW, fullH);
+        this.scaleChips = new Map();
         // Paint the price-axis (right) + time-axis (bottom) gutters opaquely so drawings or
         // series pixels beneath never bleed into the scales. Data/drawings stay clear of
         // these strips, so this only ever covers the axis areas.
@@ -238,7 +253,12 @@ export class ChromeRenderer {
         this.drawPaneSeparators(ctx, scene, theme, fullW, panes);
         this.drawBidAskLines(ctx, scene, coords, dataW, pricePane);
         const quoteChips = this.quoteChips(scene, coords, pricePane);
-        this.drawIndicatorTags(ctx, scene, coords, theme, dataW, fullW, panes, pricePane, quoteChips);
+        if (pricePane && !pricePane.collapsed) {
+            const chip = this.priceChipSlot(scene, coords, pricePane);
+            if (chip) this.takeScaleChip(pricePane.id, chip);
+            for (const q of quoteChips) this.takeScaleChip(pricePane.id, { top: q.top, height: TAG_H, fixed: true });
+        }
+        this.drawIndicatorTags(ctx, scene, coords, theme, dataW, fullW, panes, pricePane);
         this.drawPriceLineAndCountdown(ctx, scene, coords, theme, dataW, pricePane);
         this.drawQuoteChips(ctx, theme, dataW, quoteChips);
         this.drawTimeAxis(ctx, scene, coords, theme, dataW, dataH, fullH);
@@ -437,7 +457,7 @@ export class ChromeRenderer {
      * A plot gets no tag when it is off the price scale (`display.priceScale`), has no value or
      * an invisible color on the last bar (`color = na`, a fill anchor), or sits outside its pane.
      */
-    private drawIndicatorTags(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, fullW: number, panes: PaneNode[], pricePane: PaneNode | null, quoteChips: readonly QuoteChip[] = []): void {
+    private drawIndicatorTags(ctx: CanvasRenderingContext2D, scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, dataW: number, fullW: number, panes: PaneNode[], pricePane: PaneNode | null): void {
         const showValues = scene.showIndicatorValueLabels;
         const showNames = scene.showIndicatorNameLabels;
         const hasOptIn = scene.showPriceLabel && [...scene.indicators.values()].some((m) => m.priceAxisLabel === true);
@@ -481,7 +501,6 @@ export class ChromeRenderer {
             }
             if (tags.length === 0) continue;
 
-            const priceChip = pane === pricePane ? this.priceChipSlot(scene, coords, pane) : null;
             const anyEdgeNames = showNames || tags.some((t) => t.solidPill && t.column === 0);
             const groups = new Map<number, IndicatorTag[]>();
             for (const t of tags) {
@@ -498,18 +517,20 @@ export class ChromeRenderer {
             ctx.textBaseline = 'middle';
             ctx.textAlign = 'center';
             for (const [key, group] of groups) {
-                // The last-price chip shares the master column, and with names on every row.
+                // A spread can anchor one fixed slot. Multiple fixed slots (quotes and
+                // the last price) leave separate gaps the indicator tags must fit into.
                 const slots = group.map((t) => t.slot);
-                if (priceChip && key === 0) slots.push(priceChip);
-                // The bid and ask chips are already placed (around the last-price chip): tags make room for them too.
-                if (pane === pricePane && key === 0) for (const q of quoteChips) slots.push({ top: q.top, height: TAG_H, fixed: true });
-                const tops = spreadAxisTags(slots, top, bottom);
+                const fixed = key === 0 ? this.axisChips(pane.id) : [];
+                const tops = fixed.length > 1
+                    ? placeAxisTags(slots, fixed, top, bottom)
+                    : spreadAxisTags([...slots, ...fixed], top, bottom);
                 group.forEach((t, i) => {
-                    const chipTop = tops[i]!;
-                    if (chipTop < top || chipTop + TAG_H > bottom) return; // no room left in the pane
+                    const chipTop = tops[i];
+                    if (chipTop == null || chipTop < top || chipTop + TAG_H > bottom) return;
                     const y = chipTop + TAG_H / 2;
                     const fill = rgbaCss(t.color, 1);
                     if (showValues || t.solidPill) {
+                        if (t.column === 0) this.takeScaleChip(pane.id, { top: chipTop, height: TAG_H, fixed: true });
                         const x = axisColumnX(dataW, t.column) + 1;
                         const w = ctx.measureText(t.text).width + TAG_PAD;
                         ctx.fillStyle = fill;

@@ -1899,6 +1899,13 @@ export class NativeRenderer implements IChartRenderer {
             setToolbarGutter: (px) => this.setToolbarGutter(px),
             ensureCanvas: () => this.ensureCanvasBacked(this.drawingsCanvas),
             releaseCanvas: () => this.releaseCanvas(this.drawingsCanvas),
+            scaleChips: (paneId) => this.chrome.axisChips(paneId),
+            scaleText: (price, paneId) => {
+                const pane = this.scene.panes.get(paneId);
+                if (!pane) return '';
+                const mintick = paneId === PRICE_PANE_ID ? this.scene.priceMintick : undefined;
+                return formatAxisValue(pane.scale, pane.bounds.height, price, percentScaleFor(this.scene, pane), mintick, pane.axisFormat, this.scene.format, 'priceAxis');
+            },
         });
         this.userDrawings.historyChords = this.historyChordsEnabled; // may be set before init()
         this.userDrawings.setDrawingActions(this.drawingActionsProvider); // may be set before init()
@@ -3797,12 +3804,11 @@ export class NativeRenderer implements IChartRenderer {
             this.computeScales();
             this.paintData();
         } else if (repaintsChrome(level) && this.paintedData) {
-            // Chrome-only tier (the countdown's wall-clock tick): neither data nor viewport
-            // changed, so repaint just the chrome canvas over the frame's existing scales —
-            // the geometry backend, volume/VPVR and SDK layers stay untouched. prepare()
-            // re-wires the drawing resolvers (three closures over live refs — cheap).
+            // A live quote can move a drawing label without changing the viewport or data.
+            // Leave geometry, volume, VPVR and SDK layers untouched.
             this.chrome.prepare(this.scene, this.coords, this.theme);
             this.chrome.render(this.scene, this.coords, this.theme, this.axisSurface());
+            if (this.userDrawings?.hasPriceTags) this.userDrawings.render();
             this.trackMarkPopover();
         }
         this.renderCrosshairLayer(); // L2 crosshair
