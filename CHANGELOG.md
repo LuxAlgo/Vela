@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Live candles on Binance perpetual charts.** USDⓈ-M perpetual charts now receive real-time candle updates on Binance's native intervals.
+
 ## [0.11.3]
 
 ### Added
