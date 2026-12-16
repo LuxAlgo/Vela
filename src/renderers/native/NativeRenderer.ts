@@ -37,12 +37,14 @@ import type { Pane } from '../../core/model/scene';
 import type { IndicatorModel, PaneAxisBand } from '../../core/model/indicator';
 import type { ScenePatch } from '../../core/model/patch';
 import type { InputValue, SymbolPickerFn } from '../../core/model/inputs';
-import type { RendererDisplayOptions, NativeBackend, PriceStyle, MoveTarget, ThemeId, IntroAnimation, IntroStyle, PriceAxisTicksFn, FreePanTrigger } from '../../core/options';
+import type { RendererDisplayOptions, NativeBackend, PriceStyle, MoveTarget, ThemeId, IntroAnimation, IntroStyle, PriceAxisTicksFn, FreePanTrigger, WebGLAntialias } from '../../core/options';
 import type { SymbolFacts } from '../../core/ports/MarketDataFeed';
 import { priceStyleApplies, shownPriceStyle } from '../../chart-types/applicability';
 import { chartType } from '../../chart-types/registry';
 import { nativeIndicatorEntry } from '../../core/native-indicators/NativeIndicator';
 import {
+    normalizeMaxDevicePixelRatio,
+    resolveWebGLAntialias,
     resolveEaseMs,
     resolveLiveBarEaseMs,
     resolveIntro,
@@ -274,6 +276,17 @@ export class NativeRenderer implements IChartRenderer {
     private plotBackingHeight = 0;
     private plotCssWidth = 0;
     private plotCssHeight = 0;
+    /** Effective device pixel ratio cap (`null` = uncapped). */
+    private maxDpr: number | null = null;
+    /** WebGL2 hardware MSAA policy (`false` default, `'auto'` disables MSAA at DPR ≥ 2, `true` enables). */
+    private webglAntialiasMode: WebGLAntialias = false;
+    /** True while canvases are shrunk and frame scheduling is paused via {@link setSuspended}. */
+    private suspended = false;
+    /** 2D canvases listening for `contextrestored` so Chrome 2D context recovery repaints automatically. */
+    private readonly restored2dCanvases = new Set<HTMLCanvasElement>();
+    private readonly on2dContextRestored = (): void => {
+        this.scheduler?.invalidate(InvalidateLevel.Full);
+    };
 
     private readonly coords = new CoordinateSystem();
     private readonly scene = new SceneGraph();
@@ -476,6 +489,8 @@ export class NativeRenderer implements IChartRenderer {
             this.scene.candleOverride = candleOverrideFor(opts.priceStyle, this.scene.style.chartTypes);
             if (typeof opts.priceAxisTicks === 'function') this.priceAxisTicks.setHook(opts.priceAxisTicks);
             if (opts.freePan !== undefined) this.applyFreePan(opts.freePan);
+            if (opts.maxDevicePixelRatio !== undefined) this.maxDpr = normalizeMaxDevicePixelRatio(opts.maxDevicePixelRatio);
+            if (opts.webglAntialias !== undefined) this.webglAntialiasMode = opts.webglAntialias === 'auto' ? 'auto' : Boolean(opts.webglAntialias);
         }
         // Seed a theme so getConfig()/applyConfig() work before mount (mount overwrites
         // it with the real, Vela-resolved theme). Candle colors follow opts.
@@ -483,7 +498,7 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     readonly name = 'native';
-    readonly features: readonly string[] = ['logScale', 'currentPriceLine', 'priceLabel', 'countdown', 'indicatorValueLabels', 'indicatorNameLabels', 'bidAskLabels', 'bidAskLines', 'quote', 'upColor', 'downColor', 'glow', 'animZoom', 'animPan', 'animScroll', 'animAutoscale', 'animLiveBar', 'intro', 'zoomAnchor', 'axisDrag', 'paneResize', 'freePan', 'candleZOrder', 'candleVisible', 'seriesOrder', 'highlights', 'sessionZones', 'gridlines', 'axisLabels', 'scaleMode', 'invertScale', 'scalePriceOnly', 'paneScales', 'autoScale', 'timezone', 'keyboard', 'historyChords', 'priceStyle', 'shownPriceStyle', 'priceBaseline', 'baselinePrice', 'previousClose', 'settings', 'attribution', 'dialogHost', 'tradeMarkers', 'marks', 'indicatorTitles', 'indicatorValues', 'crosshairOverride', 'drawingsInteractive', 'priceAxisTicks'];
+    readonly features: readonly string[] = ['logScale', 'currentPriceLine', 'priceLabel', 'countdown', 'indicatorValueLabels', 'indicatorNameLabels', 'bidAskLabels', 'bidAskLines', 'quote', 'upColor', 'downColor', 'glow', 'animZoom', 'animPan', 'animScroll', 'animAutoscale', 'animLiveBar', 'intro', 'zoomAnchor', 'axisDrag', 'paneResize', 'freePan', 'candleZOrder', 'candleVisible', 'seriesOrder', 'highlights', 'sessionZones', 'gridlines', 'axisLabels', 'scaleMode', 'invertScale', 'scalePriceOnly', 'paneScales', 'autoScale', 'timezone', 'keyboard', 'historyChords', 'priceStyle', 'shownPriceStyle', 'priceBaseline', 'baselinePrice', 'previousClose', 'settings', 'attribution', 'dialogHost', 'tradeMarkers', 'marks', 'indicatorTitles', 'indicatorValues', 'crosshairOverride', 'drawingsInteractive', 'priceAxisTicks', 'maxDevicePixelRatio', 'webglAntialias'];
 
     /** Apply a render feature live — mutate the field + invalidate, no engine re-run. */
     applyFeature(key: string, value: unknown): void {
@@ -711,6 +726,23 @@ export class NativeRenderer implements IChartRenderer {
                 this.settingsDialog = null; // recreated lazily against the new host
                 this.inputsUI?.setDialogHost(this.dialogHost);
                 return; // own DOM, no repaint needed
+            case 'maxDevicePixelRatio': {
+                const next = normalizeMaxDevicePixelRatio(value);
+                if (next === this.maxDpr) return;
+                this.maxDpr = next;
+                if (!this.suspended && this.wrapper) {
+                    this.maybeReconcileWebglAntialias();
+                    this.syncSize();
+                }
+                return;
+            }
+            case 'webglAntialias': {
+                const next: WebGLAntialias = value === 'auto' ? 'auto' : Boolean(value);
+                if (next === this.webglAntialiasMode) return;
+                this.webglAntialiasMode = next;
+                if (!this.suspended && this.wrapper) this.maybeReconcileWebglAntialias();
+                return;
+            }
             default:
                 return;
         }
@@ -787,6 +819,8 @@ export class NativeRenderer implements IChartRenderer {
             case 'indicatorValues': return this.indicatorValuesOn;
             case 'attribution': return this.attributionHtml ?? this.attributionEnabled;
             case 'dialogHost': return this.dialogHost ?? undefined;
+            case 'maxDevicePixelRatio': return this.maxDpr;
+            case 'webglAntialias': return this.webglAntialiasMode;
             default: return undefined;
         }
     }
@@ -1465,7 +1499,7 @@ export class NativeRenderer implements IChartRenderer {
      * as a PNG data URL.
      */
     screenshotCanvas(): HTMLCanvasElement | null {
-        if (!this.dataCanvas) return null;
+        if (!this.dataCanvas || this.suspended) return null;
         this.computeScales();
         this.paintData();
         const out = document.createElement('canvas');
@@ -1509,6 +1543,7 @@ export class NativeRenderer implements IChartRenderer {
      * Style and sweep duration come from the resolved `intro` setting.
      */
     private playIntro(): void {
+        if (this.suspended) return;
         if (this.introRaf != null) cancelAnimationFrame(this.introRaf);
         this.introRaf = null;
         const { style, duration } = this.intro;
@@ -2037,10 +2072,29 @@ export class NativeRenderer implements IChartRenderer {
         return this.createPlotCanvas({ pointerEvents: true });
     }
 
+    /** Effective device pixel ratio for canvas backing stores: real DPR capped by `maxDevicePixelRatio`. */
+    private effectiveDpr(): number {
+        const raw = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
+        return this.maxDpr !== null ? Math.min(raw, this.maxDpr) : raw;
+    }
+
+    /** Attach a `contextrestored` listener on a 2D layer canvas so Chromium 2D context recovery repaints automatically. */
+    private watch2dContextRestore(canvas: HTMLCanvasElement | null | undefined): void {
+        if (!canvas || typeof canvas.addEventListener !== 'function' || this.restored2dCanvases.has(canvas)) return;
+        this.restored2dCanvases.add(canvas);
+        canvas.addEventListener('contextrestored', this.on2dContextRestored);
+    }
+
+    private unwatch2dContextRestore(canvas: HTMLCanvasElement | null | undefined): void {
+        if (!canvas || !this.restored2dCanvases.delete(canvas)) return;
+        canvas.removeEventListener?.('contextrestored', this.on2dContextRestored);
+    }
+
     private createGeometryBackend(): HTMLCanvasElement {
         if ((this.backendMode === 'auto' || this.backendMode === 'webgl2') && supportsWebGL2()) {
             const canvas = this.makeDataCanvas();
-            const gl = new WebGL2Backend();
+            const antialias = resolveWebGLAntialias(this.webglAntialiasMode, this.effectiveDpr());
+            const gl = new WebGL2Backend({ antialias });
             gl.glow = this.glowAmount;
             gl.onNeedsRedraw = () => this.scheduler?.invalidate(InvalidateLevel.Full);
             gl.onContextFailed = () => this.swapToCanvas2dFallback();
@@ -2054,8 +2108,33 @@ export class NativeRenderer implements IChartRenderer {
         const canvas = this.makeDataCanvas();
         const c2 = new Canvas2dBackend();
         c2.mount(canvas);
+        this.watch2dContextRestore(canvas);
         this.backend = c2;
         return canvas;
+    }
+
+    /**
+     * When `webglAntialias` is `'auto'` (or toggled live), the desired MSAA state may differ
+     * from the live WebGL2 context's immutable `antialias` attribute (e.g. moving a window
+     * across the 2× DPR boundary). Rebuild the geometry canvas with the new attribute.
+     */
+    private maybeReconcileWebglAntialias(): void {
+        if (!(this.backend instanceof WebGL2Backend)) return;
+        const want = resolveWebGLAntialias(this.webglAntialiasMode, this.effectiveDpr());
+        if (this.backend.antialias === want) return;
+        const old = this.dataCanvas;
+        if (!old || typeof old.replaceWith !== 'function') return;
+        this.input?.detach();
+        this.backend.destroy();
+        const canvas = this.createGeometryBackend();
+        old.replaceWith(canvas);
+        this.dataCanvas = canvas;
+        this.input?.attach(canvas);
+        if (this.keyboardEnabled) {
+            this.keyboard?.detach();
+            this.setKeyboardEnabled(true);
+        }
+        this.syncSize();
     }
 
     /**
@@ -2071,6 +2150,7 @@ export class NativeRenderer implements IChartRenderer {
         const canvas = this.makeDataCanvas();
         const c2 = new Canvas2dBackend();
         c2.mount(canvas);
+        this.watch2dContextRestore(canvas);
         this.backend = c2;
         old.replaceWith(canvas); // keep the same z-position under the chrome canvas
         this.dataCanvas = canvas;
@@ -2083,7 +2163,8 @@ export class NativeRenderer implements IChartRenderer {
      * e.g. dragging the window to a monitor with different scaling, or an OS/
      * browser zoom change (the ResizeObserver doesn't fire for those). A
      * `(resolution: Xdppx)` query only tracks one dpr boundary, so it's re-armed
-     * for the new dpr each time it fires.
+     * for the new real dpr each time it fires (even when `maxDevicePixelRatio` caps
+     * the backing store, so transitions across the cap boundary are never missed).
      */
     private watchDpr(): void {
         if (typeof window.matchMedia !== 'function') return;
@@ -2093,8 +2174,10 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     private readonly onDprChange = (): void => {
-        this.watchDpr(); // re-arm for the new dpr
-        this.resize(); // syncSize re-reads dpr and re-sizes both canvases together
+        this.watchDpr(); // re-arm for the new real dpr
+        if (this.suspended) return;
+        this.maybeReconcileWebglAntialias();
+        this.resize(); // syncSize re-reads effectiveDpr and re-sizes canvases together
     };
 
     setTheme(theme: VelaTheme): void {
@@ -2208,16 +2291,75 @@ export class NativeRenderer implements IChartRenderer {
         this.syncCountdownTimer();
     }
 
+    /** Whether rendering surfaces and frame scheduling are currently suspended. */
+    isSuspended(): boolean {
+        return this.suspended;
+    }
+
+    /**
+     * Suspend (`true`) or resume (`false`) canvas backing stores and frame scheduling.
+     * When suspended, every plot canvas shrinks to 1×1 (or 0×0 for lazy optional layers),
+     * offscreen slice/glow buffers are released, animations and countdown ticks stop, and
+     * the scheduler pauses. Resuming restores backing stores and repaints synchronously.
+     */
+    setSuspended(on: boolean): void {
+        if (this.suspended === on) return;
+        this.suspended = on;
+        if (on) {
+            if (this.introRaf != null) {
+                cancelAnimationFrame(this.introRaf);
+                this.introRaf = null;
+                this.modelAlpha = 1;
+                this.scene.bars = this.bars;
+            }
+            if (this.markPulseRaf !== null) {
+                cancelAnimationFrame(this.markPulseRaf);
+                this.markPulseRaf = null;
+            }
+            this.animator?.stop();
+            this.panVelocity = 0;
+            this.scrollTargetRO = null;
+            this.scheduler?.pause();
+            if (this.countdownUnsub != null) {
+                this.countdownUnsub();
+                this.countdownUnsub = null;
+            }
+            this.backend?.releaseBuffers?.();
+            this.indicatorSlices.release();
+            this.userDrawings?.releaseSlices();
+            this.volumeRenderer.reset();
+            this.vpvrRenderer.reset();
+            this.crosshairLayer.reset();
+            this.releaseCanvas(this.dataCanvas, 1);
+            this.releaseCanvas(this.backdropCanvas, 1);
+            this.releaseCanvas(this.volumeCanvas, 1);
+            this.releaseCanvas(this.vpvrCanvas, 0);
+            this.releaseCanvas(this.chromeCanvas, 1);
+            this.releaseCanvas(this.drawingsCanvas, 0);
+            this.releaseCanvas(this.cursorCanvas, 1);
+            for (const l of this.extLayers) this.releaseCanvas(l.canvas, 0);
+            return;
+        }
+        this.scheduler?.resume();
+        this.syncCountdownTimer();
+        this.maybeReconcileWebglAntialias();
+        if (this.wrapper && this.wrapper.clientWidth > 0 && this.wrapper.clientHeight > 0) {
+            this.syncSize();
+        } else {
+            this.scheduler?.invalidate(InvalidateLevel.Full);
+        }
+    }
+
     /** Subscribe to the second pulse while the countdown chip is on (so it ticks); unsubscribe
      *  otherwise. Chrome tier: only the chip's text moves — an idle chart must not recompute
      *  scales or repaint the geometry/volume/VPVR/SDK layers once a second (that cost
      *  multiplies by the cell count in a multi-chart workspace). */
     private syncCountdownTimer(): void {
-        if (this.scene.showCountdown) {
+        if (this.scene.showCountdown && !this.suspended) {
             if (this.countdownUnsub == null) {
                 const clock = this.hostClock ?? (this.ownClock ??= new SecondClock());
                 this.countdownUnsub = clock.onTick(() => {
-                    if (this.scene.showCountdown && this.scene.bars.length > 0) this.scheduler?.invalidate(InvalidateLevel.Chrome);
+                    if (this.scene.showCountdown && !this.suspended && this.scene.bars.length > 0) this.scheduler?.invalidate(InvalidateLevel.Chrome);
                 });
             }
         } else if (this.countdownUnsub != null) {
@@ -2243,6 +2385,8 @@ export class NativeRenderer implements IChartRenderer {
         this.resizeObserver = null;
         this.dprMedia?.removeEventListener('change', this.onDprChange);
         this.dprMedia = null;
+        for (const c of [...this.restored2dCanvases]) this.unwatch2dContextRestore(c);
+        this.restored2dCanvases.clear();
         this.userDrawings?.destroy();
         this.userDrawings = null;
         this.settingsDialog?.destroy();
@@ -3048,6 +3192,7 @@ export class NativeRenderer implements IChartRenderer {
 
     /** One animation frame: ease zoom + integrate inertia + glide autoscale, then paint. */
     private animTick(dtMs: number): boolean {
+        if (this.suspended) return false;
         const vp = this.coords.getViewport();
         let barSpacing = vp.barSpacing;
         let rightOffset = vp.rightOffset;
@@ -3791,6 +3936,7 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     private renderFrame(level: InvalidateLevel): void {
+        if (this.suspended) return;
         // Cursor tier: only the crosshair moved → repaint just the overlay layer,
         // leaving the geometry (L0) + chrome (L1) layers untouched. Light/Full
         // recompute the scales then repaint L0 + L1; the crosshair always follows
@@ -4448,7 +4594,10 @@ export class NativeRenderer implements IChartRenderer {
             canvas.height = opts.minSize;
         }
         Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%' });
-        if (!opts.pointerEvents) canvas.style.pointerEvents = 'none';
+        if (!opts.pointerEvents) {
+            canvas.style.pointerEvents = 'none';
+            this.watch2dContextRestore(canvas);
+        }
         return pinPlotCanvas(canvas);
     }
 
@@ -4534,6 +4683,7 @@ export class NativeRenderer implements IChartRenderer {
         if (i < 0) return;
         const [l] = this.extLayers.splice(i, 1);
         l!.instance.destroy?.();
+        this.unwatch2dContextRestore(l!.canvas);
         this.releaseCanvas(l!.canvas);
         l!.canvas.remove();
         this.layerOrderSig = '';
@@ -4980,10 +5130,11 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     private syncSize(): void {
+        if (this.suspended) return;
         const w = this.wrapper.clientWidth;
         const h = this.wrapper.clientHeight;
         if (w <= 0 || h <= 0) return;
-        const dpr = window.devicePixelRatio || 1;
+        const dpr = this.effectiveDpr();
         // The plot area is inset to the right of the toolbar gutter; the canvases fill the plot
         // sub-container (0-based), so the coordinate system / pointer coords stay unchanged.
         this.plot.style.left = `${this.toolbarGutter}px`;
@@ -4998,19 +5149,19 @@ export class NativeRenderer implements IChartRenderer {
         // Prefer the observer-reported device-pixel size when it describes the CURRENT box
         // (within 1 device px of the rect — the browser's snapping can differ from plain
         // rounding by up to a pixel, which is exactly why its report wins). A stale report
-        // (e.g. right after the toolbar gutter moved the plot) is rejected; the observer
-        // fires again with the fresh box and re-syncs.
+        // (e.g. right after the toolbar gutter moved the plot, or while maxDevicePixelRatio
+        // caps dpr below the display's native dpr) is rejected.
         const dev = this.plotDeviceSize;
         if (dev && Math.abs(dev.width - rect.width * dpr) <= 1 && Math.abs(dev.height - rect.height * dpr) <= 1) {
             bw = Math.max(1, dev.width);
             bh = Math.max(1, dev.height);
         }
-        // Bitmap px == device px: each canvas gets an explicit CSS size derived from its
-        // backing store, so nothing is rescaled at composite time. The box's fractional
-        // device OFFSET is left alone on purpose: the compositor pixel-snaps a layer's
-        // layout position by itself, but an explicit sub-pixel translate becomes part of
-        // the composite matrix and RESAMPLES the texture — a half-device-pixel translate
-        // blends every horizontal edge 50/50 (measured, not theory). Never "compensate".
+        // Bitmap px == device px (or capped effective px): each canvas gets an explicit CSS
+        // size derived from its backing store, so nothing is rescaled at composite time. The
+        // box's fractional device OFFSET is left alone on purpose: the compositor pixel-snaps
+        // a layer's layout position by itself, but an explicit sub-pixel translate becomes
+        // part of the composite matrix and RESAMPLES the texture — a half-device-pixel
+        // translate blends every horizontal edge 50/50 (measured, not theory). Never "compensate".
         const pw = bw / dpr;
         const ph = bh / dpr;
         this.plotBackingWidth = bw;
@@ -5018,8 +5169,10 @@ export class NativeRenderer implements IChartRenderer {
         this.plotCssWidth = pw;
         this.plotCssHeight = ph;
         const size = (canvas: HTMLCanvasElement): void => {
-            canvas.width = bw;
-            canvas.height = bh;
+            if (canvas.width !== bw || canvas.height !== bh) {
+                canvas.width = bw;
+                canvas.height = bh;
+            }
             canvas.style.width = `${pw}px`;
             canvas.style.height = `${ph}px`;
         };

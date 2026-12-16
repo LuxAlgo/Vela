@@ -36,6 +36,21 @@ export function effectiveSession<S extends string | undefined>(session: S, si: R
     return session === 'all' && !declaresAllSession(si) ? 'extended' : session;
 }
 
+/**
+ * History loading policy for {@link MarketConfig.history}.
+ * - `'eager'` (default): loads up to `bars` upfront (in background chunks for deep requests).
+ * - `'paged'`: treats `bars` as the maximum cap, loads `pageBars` initially, and loads older
+ *   pages on demand as the user pans near the oldest loaded bar.
+ */
+export interface MarketHistoryConfig {
+    mode: 'eager' | 'paged';
+    /** Bars loaded initially and per page in `'paged'` mode. Default 2000. */
+    pageBars?: number;
+    /** Trigger the next page when the visible left edge is within this many bars of the
+     *  oldest loaded bar. Default 50. */
+    edgeBars?: number;
+}
+
 /** How the chart obtains its candles. */
 export interface MarketConfig {
     /** The market's symbol. A bare ticker (`'BTCUSDT'`) resolves against the registered
@@ -47,6 +62,9 @@ export interface MarketConfig {
     /** Trading session to show ({@link MarketSession}). Absent = the provider's default
      *  (`regular` on session markets); continuous markets ignore it entirely. */
     session?: MarketSession;
+    /** History loading policy: `'eager'` (default) or `'paged'` (load on demand as the user
+     *  pans toward older bars, capped at `bars`). */
+    history?: MarketHistoryConfig;
     /**
      * The window to frame on the FIRST paint — a preset name (`'1D'`, `'YTD'`, …) or an
      * explicit `{from, to}`. Set it when the initial view is known up front (a range
@@ -73,6 +91,8 @@ export interface MarketSwitch {
     bars?: number;
     /** Switch the shown trading session (reloads like a timeframe change). */
     session?: MarketSession;
+    /** Update the history loading policy (takes effect on the switched load or subsequent paging). */
+    history?: MarketHistoryConfig;
     data?: OHLCV[];
     visibleRange?: VisibleRangePreset | VisibleRange;
     /** Force a full in-place reload even when symbol/timeframe/session strings did not
@@ -191,6 +211,14 @@ export interface VelaOptions extends MarketConfig, LocalizationOptions {
      *  time and price together (`true` / `'drag'`, `'alt'`, `'shift'`, `'mod'`, or a custom
      *  predicate; `false` by default). Seeds the runtime `freePan` feature and `priceScale.freePan`. */
     freePan?: FreePanTrigger;
+    /** Cap the effective device pixel ratio used for canvas backing stores (and workspace
+     *  layout screenshots), leaving the CSS layout size unchanged. Positive finite number;
+     *  absent = uncapped (`window.devicePixelRatio || 1`). Native renderer only. */
+    maxDevicePixelRatio?: number;
+    /** WebGL2 hardware MSAA policy (native renderer). Default `false` (analytic shader
+     *  anti-aliasing without MSAA buffer overhead). `'auto'` enables MSAA only when the
+     *  effective DPR is below 2; `true` requests MSAA at all DPRs. */
+    webglAntialias?: WebGLAntialias;
 }
 
 /** Pointer press state handed to a custom {@link FreePanTrigger} predicate. */
@@ -398,6 +426,21 @@ export function resolveAnimations(animations: boolean | AnimationConfig | undefi
 /** Native geometry-layer backend selection. */
 export type NativeBackend = 'auto' | 'canvas2d' | 'webgl2';
 
+/** WebGL2 hardware MSAA policy: `false` (default, analytic shader AA), `'auto'` (off at DPR ≥ 2), or `true`. */
+export type WebGLAntialias = 'auto' | boolean;
+
+/** Normalize a `maxDevicePixelRatio` value to a positive finite cap, or `null` when uncapped. */
+export function normalizeMaxDevicePixelRatio(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Resolve {@link WebGLAntialias} against `effectiveDpr` into the WebGL2 `antialias` context attribute. */
+export function resolveWebGLAntialias(mode: WebGLAntialias | undefined, effectiveDpr: number): boolean {
+    if (mode === true) return true;
+    if (mode === 'auto') return effectiveDpr < 2;
+    return false;
+}
+
 /** How the base price series is drawn on the price pane (native renderer).
  *  A plugin chart type (registered via `vela/plugin`) adds its own id to this union
  *  volume-at-price (plus a right-edge visible-range profile); it needs the
@@ -433,6 +476,10 @@ export interface RendererDisplayOptions {
     priceAxisTicks?: PriceAxisTicksFn | null;
     /** Free panning (`VelaOptions.freePan`); absent = off. */
     freePan?: FreePanTrigger;
+    /** Effective device pixel ratio cap (`VelaOptions.maxDevicePixelRatio`); absent/null = uncapped. */
+    maxDevicePixelRatio?: number | null;
+    /** WebGL2 hardware MSAA policy (`VelaOptions.webglAntialias`); absent = `false`. */
+    webglAntialias?: WebGLAntialias;
 }
 
 /**

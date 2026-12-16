@@ -95,6 +95,8 @@ export interface CellSeed {
     bars?: number;
     /** Trading session to show (markets that have one; `regular` is the default). */
     session?: string;
+    /** History loading policy (`eager` or `paged`). */
+    history?: VelaOptions['history'];
     /** Offline bars for this cell — replaces the provider (boot-only). */
     data?: OHLCV[];
     /** Initial visible window (boot-only). */
@@ -107,17 +109,18 @@ export type PooledCellState = CellState;
 
 /** What a cell BOOTS from: a pooled state (restored slot) or an options seed — plus
  *  the boot-only extras a pooled state never carries (offline bars, initial window). */
-export type CellBoot = PooledCellState & Pick<CellSeed, 'data' | 'visibleRange'>;
+export type CellBoot = PooledCellState & Pick<CellSeed, 'data' | 'visibleRange' | 'history'>;
 
 /** The per-cell SEED the workspace's top-level chart options provide — same words as
  *  the widget; `cells[id]` spreads over this. */
-export function seedDefaults(opts: Pick<VelaOptions, 'symbol' | 'timeframe' | 'bars' | 'priceStyle' | 'session' | 'data' | 'visibleRange'>): CellSeed {
+export function seedDefaults(opts: Pick<VelaOptions, 'symbol' | 'timeframe' | 'bars' | 'priceStyle' | 'session' | 'history' | 'data' | 'visibleRange'>): CellSeed {
     return {
         symbol: opts.symbol,
         timeframe: opts.timeframe,
         bars: opts.bars,
         priceStyle: opts.priceStyle,
         session: opts.session,
+        history: opts.history,
         data: opts.data,
         visibleRange: opts.visibleRange,
     };
@@ -130,13 +133,13 @@ export function seedDefaults(opts: Pick<VelaOptions, 'symbol' | 'timeframe' | 'b
  *  sub-key (see {@link cellDrawings}). */
 export type CellChartDefaults = Pick<
     VelaOptions,
-    'renderer' | 'defaultLanguage' | 'currentPriceLine' | 'logScale' | 'animations' | 'glow' | 'upColor' | 'downColor' | 'drawings' | 'settings' | 'priceAxis' | 'freePan'
+    'renderer' | 'defaultLanguage' | 'currentPriceLine' | 'logScale' | 'animations' | 'glow' | 'upColor' | 'downColor' | 'drawings' | 'settings' | 'priceAxis' | 'freePan' | 'maxDevicePixelRatio' | 'webglAntialias'
 >;
 
 /** The {@link CellChartDefaults} pick of a workspace's options (pure, for the build). */
 export function cellChartDefaults(opts: CellChartDefaults): CellChartDefaults {
-    const { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan } = opts;
-    return { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan };
+    const { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan, maxDevicePixelRatio, webglAntialias } = opts;
+    return { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan, maxDevicePixelRatio, webglAntialias };
 }
 
 /** The cell form of the shell's `drawings` option: everything passes through EXCEPT the
@@ -423,6 +426,7 @@ export class ChartCell {
                 bars: seed.bars,
                 priceStyle: seed.priceStyle,
                 session: normalizeSession(seed.session),
+                history: seed.history,
                 data: seed.data,
                 visibleRange: seed.visibleRange,
                 theme: deps.theme,

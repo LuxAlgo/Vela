@@ -284,6 +284,15 @@ export interface IChartRenderer {
      */
     setLocalization?(i18n: Translator, root: RendererRootAttributes): void;
     resize(): void;
+    /**
+     * Suspend (`true`) or resume (`false`) rendering surfaces and frame scheduling.
+     * When suspended, the renderer shrinks its canvas backing stores to minimal dimensions
+     * (releasing GPU and bitmap memory) and pauses scheduled paints; resuming restores
+     * backing stores and repaints. Optional.
+     */
+    setSuspended?(on: boolean): void;
+    /** Whether rendering is currently suspended via {@link setSuspended}. Optional. */
+    isSuspended?(): boolean;
     destroy(): void;
 
     /**

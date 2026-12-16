@@ -107,8 +107,10 @@ export type * from './core/model';
 export type {
     VelaOptions,
     MarketConfig,
+    MarketHistoryConfig,
     MarketSwitch,
     MarketSnapshot,
+    WebGLAntialias,
     VelaTheme,
     ThemeName,
     ThemeId,

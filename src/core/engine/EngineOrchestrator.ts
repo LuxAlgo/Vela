@@ -265,6 +265,12 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     /** `history:complete` fired for the CURRENT load. Each market load re-arms the cycle
      *  (see {@link resetHistoryTracking}) — `historyComplete()` is per-load, not per-chart. */
     private historyCompleted = false;
+    /** Reason of the most recent history completion or page load — gates paged history growth. */
+    private lastHistoryReason: 'depth' | 'genesis' | 'aborted' | null = null;
+    /** True while a paged-history older page is currently being fetched. */
+    private pagingHistory = false;
+    /** True while the chart is explicitly suspended via {@link suspend}. */
+    private suspended = false;
     private resolveHistoryComplete!: () => void;
     private historyCompletePromise = new Promise<void>((resolve) => {
         this.resolveHistoryComplete = resolve;
@@ -445,6 +451,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private onViewportChange(range: VisibleRange): void {
         this.visibleRange = { left: range.from, right: range.to };
         this.events.emit('viewport:changed', { from: range.from, to: range.to });
+        this.maybePageHistory(range.from);
         if (this.viewportTimer != null) clearTimeout(this.viewportTimer);
         this.viewportTimer = setTimeout(() => {
             this.viewportTimer = null;
@@ -477,6 +484,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      *  superseded setMarket awaiters so their promises resolve instead of hanging. */
     private bumpGeneration(): number {
         const gen = ++this.generation;
+        this.pagingHistory = false;
         this.progressiveAbort?.abort(); // the superseded load's source stops polling promptly
         this.progressiveAbort = null;
         for (const w of this.supersedeWaiters.splice(0)) w();
@@ -568,8 +576,13 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // now, the rest as soon as they land (the load's own metadata request, usually ahead
         // of the bars). A symbol switch starts from unknown, so the chosen style comes back.
         this.syncSymbolFacts();
-        const requested = market.bars ?? 500;
+        const cap = market.bars ?? 500;
         const initialRange = market.visibleRange;
+        const paged = this.pagedConfig();
+        // In paged mode (without an explicit initial visibleRange), load only the first page
+        // up front; older pages stream in on demand as the user pans toward the oldest bar.
+        const requested = paged && initialRange == null ? Math.min(paged.cap, paged.pageBars) : cap;
+        const loadCfg = requested !== cap ? { ...market, bars: requested } : market;
         // Only a DEEP request is worth splitting, and only when a requested initial window
         // does not pin the frame (a chunked load would paint the wrong range, then jump).
         const deep = !market.data?.length && initialRange == null && requested > SINGLE_LOAD_BARS;
@@ -618,7 +631,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 // chart) — the provider's own resolution can lag its abort by one poll.
                 abort.signal.addEventListener('abort', () => signal(true), { once: true });
                 this.feed.loadProgressive!(
-                    market,
+                    loadCfg,
                     (bars) => {
                         paint(bars, false);
                         if (painted) signal(true);
@@ -656,7 +669,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             // Paint the newest chunk, stream the rest in behind it. The first chunk is a full
             // CHUNK_BARS, not a token head: at this depth the round trips are what cost, so
             // each one carries as much as the source answers well.
-            const head = await this.feed.load({ ...market, bars: Math.min(requested, CHUNK_BARS) });
+            const head = await this.feed.load({ ...loadCfg, bars: Math.min(requested, CHUNK_BARS) });
             if (this.generation !== gen) return;
             this.setBarSeries(head);
             if (opts.firstLoad) this.activateBarLayers(); // bar-following layers ride the FIRST candles
@@ -669,16 +682,16 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         } else if (deep) {
             // RANGELESS feed at depth: it cannot fetch a range, so chunking would re-download
             // the head every time — keep the two-fetch shape, a quick preview then everything.
-            const preview = await this.feed.load({ ...market, bars: PREVIEW_BARS });
+            const preview = await this.feed.load({ ...loadCfg, bars: PREVIEW_BARS });
             if (this.generation !== gen) return;
             this.setBarSeries(preview);
             if (opts.firstLoad) this.activateBarLayers(); // bar-following layers follow the FIRST candles, not the deep fetch
-            const full = await this.feed.load(market);
+            const full = await this.feed.load(loadCfg);
             if (this.generation !== gen) return;
             this.setBarSeries(full, { preserveView: true });
             this.completeHistory('depth');
         } else {
-            const bars = await this.feed.load(market);
+            const bars = await this.feed.load(loadCfg);
             if (this.generation !== gen) return;
             this.setBarSeries(bars);
             if (opts.firstLoad) this.activateBarLayers();
@@ -695,9 +708,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     /** Start the live tick subscription + the tab-restore catch-up listener — never for a
-     *  market the source refused (nothing would ever stream). */
+     *  market the source refused (nothing would ever stream) or while explicitly suspended. */
     private startLive(): void {
-        if (!this.config.live || this.unavailableGen === this.generation) return;
+        if (this.suspended || !this.config.live || this.unavailableGen === this.generation) return;
         // A provider-backed load that painted nothing: either the market has no history or
         // the fetch failed (a provider error reads as empty). Live bars tell the two apart.
         this.historyMissing = this.rawBars.length === 0 && !this.config.market.data?.length;
@@ -709,7 +722,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // quiet symbol that could be many seconds away).
         if (typeof document !== 'undefined') {
             this.onVisible = () => {
-                if (document.visibilityState !== 'visible') return;
+                if (this.suspended || document.visibilityState !== 'visible') return;
                 const last = this.bars[this.bars.length - 1];
                 if (!last || this.healing || !this.canHeal() || Date.now() - this.lastHealAt <= HEAL_COOLDOWN_MS) return;
                 void this.healGap(last.time);
@@ -740,6 +753,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private resetHistoryTracking(): void {
         this.resolveHistoryComplete();
         this.historyCompleted = false;
+        this.lastHistoryReason = null;
+        this.pagingHistory = false;
         this.historyState = 'complete';
         this.historyCompletePromise = new Promise<void>((resolve) => {
             this.resolveHistoryComplete = resolve;
@@ -848,6 +863,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             !m.data?.length &&
             ((next.bars ?? 0) <= this.rawBars.length || typeof this.feed.loadRange === 'function');
         if (!identityChanged && !depthChanged) {
+            if (next.history !== undefined) m.history = next.history;
             // Nothing to reload — honor at most a framing request.
             if (typeof next.visibleRange === 'string') this.setVisibleRangePreset(next.visibleRange);
             else if (next.visibleRange) this.renderer.setVisibleRange(next.visibleRange);
@@ -899,6 +915,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             if (next.timeframe !== undefined) m.timeframe = next.timeframe;
             if (next.bars !== undefined) m.bars = next.bars;
             if (next.session !== undefined) m.session = next.session;
+            if (next.history !== undefined) m.history = next.history;
             // Carrying the window is not enough — the incoming series must REACH it, or
             // the viewport clamp throws the user somewhere else (sessions cover very
             // different wall-clock spans for the same bar count: an RTH tape reaches
@@ -1107,6 +1124,37 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         void this.backfillHistory(gen, requested);
     }
 
+    /** Active paged-history parameters, or null when eager/offline/rangeless. */
+    private pagedConfig(): { pageBars: number; edgeBars: number; cap: number } | null {
+        const m = this.config.market;
+        if (m.history?.mode !== 'paged') return null;
+        if (m.data?.length || typeof this.feed.loadRange !== 'function') return null;
+        const cap = m.bars ?? 500;
+        const pageBars = Math.max(1, Math.floor(m.history.pageBars ?? 2000));
+        const edgeBars = Math.max(0, Math.floor(m.history.edgeBars ?? 50));
+        return { pageBars, edgeBars, cap };
+    }
+
+    /**
+     * In `'paged'` history mode, grow history by one page when the visible left edge approaches
+     * the oldest loaded bar — gated on completed history with reason `'depth'`, no replay, no
+     * concurrent page/switch, and below the configured `bars` cap.
+     */
+    private maybePageHistory(from: number): void {
+        const paged = this.pagedConfig();
+        if (!paged || this.pagingHistory || this.historyState !== 'complete' || this.lastHistoryReason !== 'depth') return;
+        if (this.replayQueue || this.replayLoading || this.replayCarrying || this.switchingMarket || this.rawBars.length === 0) return;
+        if (this.rawBars.length >= paged.cap) return;
+        const edgeIdx = Math.min(paged.edgeBars, this.rawBars.length - 1);
+        const edgeTime = this.rawBars[edgeIdx]!.time;
+        if (from > edgeTime) return;
+        const next = Math.min(paged.cap, this.rawBars.length + paged.pageBars);
+        if (next <= this.rawBars.length) return;
+        this.pagingHistory = true;
+        this.events.emit('history:page', { loaded: this.rawBars.length, cap: paged.cap });
+        void this.backfillHistory(this.generation, next, { paging: true });
+    }
+
     /**
      * The detached backward backfill: fetch chunks strictly older than the current oldest
      * bar until the requested depth (reason `'depth'`), the oldest bar the source serves
@@ -1115,9 +1163,18 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * pokes the sessions with `'backfill'` so run policy stays with the engines. The
      * generation check after each await abandons the loop when the chart is superseded.
      */
-    private async backfillHistory(gen: number, requested: number): Promise<void> {
+    private async backfillHistory(gen: number, requested: number, opts?: { paging?: boolean }): Promise<void> {
+        const paging = opts?.paging === true;
+        const finish = (reason: 'depth' | 'genesis' | 'aborted'): void => {
+            if (paging) {
+                this.pagingHistory = false;
+                this.lastHistoryReason = reason;
+                return;
+            }
+            this.completeHistory(reason);
+        };
         try {
-            while (this.generation === gen && this.rawBars.length < requested && this.rawBars.length > 0) {
+            while (this.generation === gen && (!paging || !this.replayQueue) && this.rawBars.length < requested && this.rawBars.length > 0) {
                 const remaining = requested - this.rawBars.length;
                 // A flat chunk per request: only depths past SINGLE_LOAD_BARS reach this loop,
                 // so there is no small near-window to fill quickly — every remaining round trip
@@ -1128,19 +1185,23 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                     limit: Math.min(step, remaining) + 1,
                 });
                 if (this.generation !== gen) return; // superseded mid-fetch (switch/destroy)
+                if (paging && this.replayQueue) {
+                    this.pagingHistory = false;
+                    return;
+                }
                 // Merge against the CURRENT array — live ticks appended during the fetch —
                 // keeping only genuinely older bars (the existing boundary bar wins).
                 const oldest = this.rawBars[0]!.time;
                 const head = chunk.filter((b) => b.time < oldest);
                 if (head.length === 0) {
-                    this.completeHistory('genesis'); // the source serves nothing older: its first bar, or its limit
+                    finish('genesis'); // the source serves nothing older: its first bar, or its limit
                     return;
                 }
                 for (let i = 1; i < head.length; i += 1) {
                     // Ordered as live bars are: by time, then by `seq` within one millisecond.
                     if (!isNewerBar(head[i]!, head[i - 1]!)) {
                         console.warn('[vela] non-monotonic history chunk — stopping the backfill');
-                        this.completeHistory('aborted');
+                        finish('aborted');
                         return;
                     }
                 }
@@ -1148,11 +1209,17 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 this.notifySessionsBars('backfill');
                 this.events.emit('history:progress', { loaded: this.rawBars.length, target: requested });
             }
-            if (this.generation === gen) this.completeHistory('depth');
+            if (this.generation === gen) {
+                if (paging && this.replayQueue) this.pagingHistory = false;
+                else finish('depth');
+            }
         } catch (e) {
-            if (isDataUnavailableError(e)) return this.marketUnavailable(gen, e);
+            if (isDataUnavailableError(e)) {
+                if (paging && this.generation === gen) this.pagingHistory = false;
+                return this.marketUnavailable(gen, e);
+            }
             console.warn(`[vela] history backfill failed — keeping ${this.rawBars.length} bars (${e instanceof Error ? e.message : String(e)})`);
-            if (this.generation === gen) this.completeHistory('aborted');
+            if (this.generation === gen) finish('aborted');
         }
     }
 
@@ -1164,6 +1231,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private completeHistory(reason: 'depth' | 'genesis' | 'aborted'): void {
         if (this.historyCompleted) return;
         this.historyCompleted = true;
+        this.lastHistoryReason = reason;
         this.historyState = 'complete';
         this.notifySessionsBars('complete');
         this.events.emit('history:complete', { reason, oldestTime: this.rawBars[0]?.time ?? 0, barsLoaded: this.rawBars.length });
@@ -2584,6 +2652,38 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     setVisibleRangePreset(preset: VisibleRangePreset): void {
         const range = presetToRange(preset, this.bars);
         if (range) this.renderer.setVisibleRange(range, { rightMargin: true });
+    }
+
+    /** Whether this chart is currently suspended via {@link suspend}. */
+    isSuspended(): boolean {
+        return this.suspended;
+    }
+
+    /**
+     * Suspend live data updates and shrink renderer backing stores while pausing frame
+     * scheduling. Live connections will not reopen until {@link resume}.
+     */
+    suspend(): void {
+        if (this.suspended) return;
+        this.suspended = true;
+        this.stopLive();
+        this.renderer.setSuspended?.(true);
+    }
+
+    /**
+     * Resume a suspended chart: restore renderer backing stores, restart live updates,
+     * and backfill any bars that closed while suspended without relying on visibility events.
+     */
+    resume(): void {
+        if (!this.suspended) return;
+        this.suspended = false;
+        this.renderer.setSuspended?.(false);
+        if (this.switchingMarket || this.replayQueue) return;
+        this.startLive();
+        if (this.config.live && this.unavailableGen !== this.generation) {
+            const last = this.rawBars[this.rawBars.length - 1];
+            if (last && !this.healing && this.canHeal()) void this.healGap(last.time);
+        }
     }
 
     destroy(): void {
