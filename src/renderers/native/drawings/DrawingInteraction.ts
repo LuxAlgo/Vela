@@ -179,6 +179,13 @@ export class DrawingInteraction {
         return this.hitAt(x, y) != null;
     }
 
+    /** Is the press at (x,y) on a locked drawing, with no tool armed and no gesture in flight?
+     *  Such a press can't move the drawing, so a drag from it pans and only a click reaches it. */
+    lockedAt(x: number, y: number): boolean {
+        if (this.deps.activeTool() != null || this.state.kind !== 'idle') return false;
+        return this.hitAt(x, y)?.locked === true;
+    }
+
     /** A cursor hint for hovering (pointer over a drawing/handle), or null off any drawing. */
     cursorAt(x: number, y: number): string | null {
         if (this.deps.activeTool() != null) return null; // armed → keep the crosshair
