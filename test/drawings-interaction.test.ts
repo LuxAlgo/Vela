@@ -590,6 +590,16 @@ describe('DrawingInteraction: dragging', () => {
         expect(edit?.kind === 'edit' && edit.doc.anchors[0]).toEqual({ time: 10, price: 40 });
     });
 
+    it('a drawing reaching the plot edge does not claim a press on the axis strips', () => {
+        const box = createDrawing('box', { id: 'dw-9', paneId: 'price', anchors: [{ time: 150, price: 20 }, { time: 400, price: -50 }] })!;
+        const h = harness(null, [hline(), box]);
+        expect(h.it.claim(150, 70)).toBe(true); // on the plot: the hline
+        expect(h.it.claim(205, 70)).toBe(false); // the price-axis strip, right of the plot (width 200)
+        expect(h.it.claim(180, 99)).toBe(true); // the rectangle, on the plot
+        expect(h.it.claim(180, 105)).toBe(false); // the time-axis strip, under the plot (height 100)
+        expect(h.it.cursorAt(205, 70)).toBeNull();
+    });
+
     it('a locked drawing opens settings on click but never drags', () => {
         const d = trend();
         d.locked = true;
