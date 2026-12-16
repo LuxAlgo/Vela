@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Drawings at the plot edge no longer cover the axes.** A drawing that reaches the right or bottom edge of the plot no longer takes a press or the hover cursor on the price or time scale, so you can drag the scale there.
+
 ## [0.11.3]
 
 ### Added
