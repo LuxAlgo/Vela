@@ -155,6 +155,11 @@ export interface MarketDataFeed {
      * leaving a silently blank chart. Absent ≡ the feed never parks.
      */
     onUnresolved?(cb: (info: { symbol: string; providers: string[] }) => void): Unsubscribe;
+    /**
+     * Warm the feed's cache with the initial head chunk for `cfg` without switching the active
+     * chart or evicting the active symbol's cached bars. Optional — feeds without caching omit it.
+     */
+    prefetch?(cfg: MarketConfig): Promise<void>;
     /** Release feed-owned resources (parked waits, timers). Absent ≡ nothing to release. */
     destroy?(): void;
 }

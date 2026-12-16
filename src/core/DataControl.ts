@@ -1,5 +1,6 @@
-import type { MarketDataFeed, SymbolInfo, BarRange } from './ports/MarketDataFeed';
+import type { MarketDataFeed, SymbolInfo } from './ports/MarketDataFeed';
 import type { DataProvider, ProviderInfo, ProviderCapabilities, SymbolDescriptor } from './ports/DataProvider';
+import type { MarketConfig } from './options';
 import { MultiProviderFeed } from '../data/MultiProviderFeed';
 import type { Resolved } from '../data/ProviderRegistry';
 
@@ -14,9 +15,11 @@ import type { Resolved } from '../data/ProviderRegistry';
  * unsupported feature).
  */
 export class DataControl {
+    private readonly feed: MarketDataFeed;
     private readonly registry: MultiProviderFeed | null;
 
     constructor(feed: MarketDataFeed) {
+        this.feed = feed;
         this.registry = feed instanceof MultiProviderFeed ? feed : null;
     }
 
@@ -109,5 +112,14 @@ export class DataControl {
     /** Resolves when every registered provider's eager index has settled. */
     ready(): Promise<void> {
         return this.registry?.ready() ?? Promise.resolve();
+    }
+
+    /**
+     * Warm the feed's bar cache (and symbol metadata) with the head chunk of `market`
+     * without switching the active chart or evicting the active symbol's history.
+     * Safe no-op on feeds that do not support prefetching.
+     */
+    prefetch(market: MarketConfig): Promise<void> {
+        return this.feed.prefetch?.(market) ?? Promise.resolve();
     }
 }

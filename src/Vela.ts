@@ -93,6 +93,8 @@ export class Vela {
             priceStyle: options.priceStyle ?? 'candles',
             priceAxisTicks: options.priceAxis?.ticks ?? null,
             freePan: options.freePan ?? false,
+            maxDevicePixelRatio: options.maxDevicePixelRatio ?? null,
+            webglAntialias: options.webglAntialias ?? false,
         };
         const RendererClass = options.renderer ?? NativeRenderer;
         if (typeof RendererClass !== 'function') {
@@ -116,6 +118,7 @@ export class Vela {
                 timeframe: options.timeframe,
                 bars: options.bars,
                 session: options.session,
+                history: options.history,
                 visibleRange: options.visibleRange,
                 data: options.data,
             },
@@ -544,6 +547,30 @@ export class Vela {
      */
     setTheme(theme: NonNullable<VelaOptions['theme']>): this {
         this.orchestrator.setTheme(resolveTheme(theme));
+        return this;
+    }
+
+    /** Whether the chart is currently suspended via {@link suspend}. */
+    get suspended(): boolean {
+        return this.orchestrator.isSuspended();
+    }
+
+    /**
+     * Suspend live data sessions and shrink rendering canvases to minimal backing stores
+     * while pausing frame scheduling. Safe to call repeatedly; resume with {@link resume}.
+     */
+    suspend(): this {
+        this.orchestrator.suspend();
+        return this;
+    }
+
+    /**
+     * Resume a suspended chart: restore rendering canvases and repaint, restart live data
+     * sessions, and backfill any bars that closed while suspended without relying on page
+     * visibility events.
+     */
+    resume(): this {
+        this.orchestrator.resume();
         return this;
     }
 

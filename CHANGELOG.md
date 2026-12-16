@@ -2,6 +2,20 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Cap rendering resolution on high-DPI displays.** Pass `maxDevicePixelRatio` as a chart or workspace option — or change it live with `chart.renderer.set('maxDevicePixelRatio', value)` — to bound canvas backing-store pixel density and workspace layout screenshots without changing layout size.
+- **Configurable WebGL2 antialiasing.** Pass `webglAntialias` (`false`, `'auto'`, or `true`) as a chart or workspace option, or update it live through `chart.renderer.set('webglAntialias', value)`. Hardware MSAA remains off by default (lines and circles are feathered in the shader); `'auto'` enables MSAA only below 2× effective pixel density.
+- **Suspend and resume charts and workspaces.** Call `chart.suspend()` / `chart.resume()`, `workspace.suspend()` / `workspace.resume()`, or `chart.renderer.setSuspended(on)` to pause frame scheduling, shrink canvas backing stores, and stop live data feeds while charts are hidden or backgrounded. Resuming restores canvases, restarts live streams, and catches up any bars that closed while suspended without relying on page visibility events.
+- **On-demand paged history and market prefetching.** Configure `history: { mode: 'paged', pageBars, edgeBars }` to load an initial page up front and fetch older pages as the user pans near the start of loaded history, stopping at `bars` or the beginning of available data. Hosts can also call `chart.data.prefetch(market)` to warm the cache for another symbol or timeframe ahead of switching without disturbing the active chart.
+
+### Changed
+
+- **Maximized workspaces suspend hidden cells automatically.** When a cell is maximized over a multi-chart layout, its hidden siblings shrink their canvases and pause frame scheduling until the split is restored.
+- **Automatic repaint on 2D canvas context recovery.** Native 2D layer canvases now listen for `contextrestored` events and schedule a full repaint when the browser recovers a purged surface.
+
 ## [0.11.3]
 
 ### Added

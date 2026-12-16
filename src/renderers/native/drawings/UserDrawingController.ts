@@ -112,6 +112,8 @@ export function sliceKeyFor(zIndex: number, boundaries: readonly number[]): numb
     return boundaries.find((b) => b >= zIndex)!;
 }
 
+const EMPTY_USER_SLICES: ReadonlyMap<string, DrawingSlice[]> = new Map();
+
 /**
  * The native renderer's implementation of {@link IDrawingsRendererPort}. Owns the top
  * drawings canvas (L1.5, over the series) plus the INTERLEAVE layers — prepainted
@@ -1225,10 +1227,10 @@ export class UserDrawingController implements IDrawingsRendererPort {
     prepareSlices(paneIds: readonly string[]): ReadonlyMap<string, DrawingSlice[]> {
         this.sliced.clear();
         this.lastBounds = new Map(paneIds.map((id) => [id, this.deps.seriesBoundaries(id)]));
-        const out = new Map<string, DrawingSlice[]>();
-        const dpr = this.deps.dpr();
-        const proj = this.deps.projector();
-        const theme = this.deps.theme();
+        if (this.drawings.length === 0) {
+            if (this.sliceCache.size > 0) this.clearSliceCache();
+            return EMPTY_USER_SLICES;
+        }
         const buckets = new Map<string, { paneId: string; beforeZ: number; drawings: Drawing[] }>(); // keyed `paneId|beforeZ`
         for (const d of this.onScreen()) {
             if (!d.visible || this.lifted.has(d.id)) continue; // a dragged drawing rides the top canvas
@@ -1240,7 +1242,15 @@ export class UserDrawingController implements IDrawingsRendererPort {
             else buckets.set(key, { paneId: d.paneId, beforeZ, drawings: [d] });
             this.sliced.add(d.id);
         }
-        if (buckets.size > 0) this.deps.ensureCanvas?.();
+        if (buckets.size === 0) {
+            if (this.sliceCache.size > 0) this.clearSliceCache();
+            return EMPTY_USER_SLICES;
+        }
+        const out = new Map<string, DrawingSlice[]>();
+        const dpr = this.deps.dpr();
+        const proj = this.deps.projector();
+        const theme = this.deps.theme();
+        this.deps.ensureCanvas?.();
         for (const [key, { paneId, beforeZ, drawings }] of buckets) {
             let canvas = this.sliceCache.get(key);
             if (!canvas) {
@@ -1278,6 +1288,21 @@ export class UserDrawingController implements IDrawingsRendererPort {
         }
         for (const slices of out.values()) slices.sort((a, b) => a.beforeZ - b.beforeZ);
         return out;
+    }
+
+    /** Release cached interleave slice canvases without touching the top layer's painted flag. */
+    private clearSliceCache(): void {
+        for (const canvas of this.sliceCache.values()) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        this.sliceCache.clear();
+    }
+
+    /** Release cached interleave slice canvases and mark the top layer clean (used on suspend). */
+    releaseSlices(): void {
+        this.clearSliceCache();
+        this.painted = false;
     }
 
     /** Repaint the TOP drawings layer (called every data frame + on internal changes): the

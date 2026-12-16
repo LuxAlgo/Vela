@@ -127,6 +127,12 @@ export class CrosshairRenderer {
         if (vertical) this.chip(ctx, x, dataH + 1, formatTimeStamp(coords.logicalToTime(logical), scene.timezone, coords.barInterval, scene.format, 'crosshair', showSeconds), chipBg, 'center', true, theme.background);
     }
 
+    /** Mark the canvas clean after the renderer released its backing store (e.g. suspend). */
+    reset(): void {
+        this.painted = false;
+        this.shade = null;
+    }
+
     destroy(): void {
         this.canvas = null;
         this.ctx = null;

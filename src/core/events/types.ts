@@ -210,6 +210,8 @@ export interface VelaEventMap extends Record<string, unknown> {
   "viewport:changed": { from: number; to: number };
   /** A deep-history backfill chunk landed (`loaded` of `target` bars are on the chart). */
   "history:progress": { loaded: number; target: number };
+  /** Paged history (`history: { mode: 'paged' }`) started loading an older page. */
+  "history:page": { loaded: number; cap: number };
   /**
    * The history load finished: `'depth'` = the requested bar count is loaded, `'genesis'` =
    * the source serves nothing older (the start of its history, or as far back as it serves

@@ -297,4 +297,20 @@ export class RendererControl {
         this.renderer.setWallClock?.(clock);
         return this;
     }
+
+    /** Whether the renderer's canvases and frame scheduler are currently suspended. */
+    get suspended(): boolean {
+        return this.renderer.isSuspended?.() ?? false;
+    }
+
+    /**
+     * Suspend (`true`) or resume (`false`) the renderer's canvases and frame scheduler.
+     * Suspending shrinks backing stores to minimal size to reclaim GPU/bitmap memory and
+     * pauses scheduled paints; resuming restores backing stores and repaints. Silent no-op
+     * on a renderer without suspend support.
+     */
+    setSuspended(on: boolean): this {
+        this.renderer.setSuspended?.(on);
+        return this;
+    }
 }

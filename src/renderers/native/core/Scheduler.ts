@@ -48,6 +48,7 @@ type RafCanceller = (handle: number) => void;
 export class Scheduler {
     private level = InvalidateLevel.None;
     private handle: number | null = null;
+    private paused = false;
     private readonly raf: RafScheduler;
     private readonly cancel: RafCanceller;
 
@@ -60,20 +61,43 @@ export class Scheduler {
         this.cancel = cancel ?? ((h) => cancelAnimationFrame(h));
     }
 
+    get isPaused(): boolean {
+        return this.paused;
+    }
+
     invalidate(level: InvalidateLevel): void {
         if (level <= InvalidateLevel.None) return;
         if (level > this.level) this.level = level;
-        if (this.handle === null) this.handle = this.raf(() => this.flush());
+        if (!this.paused && this.handle === null) this.handle = this.raf(() => this.flush());
     }
 
-    /** Force a synchronous repaint now (used by resize so layout is immediate). */
+    /** Force a synchronous repaint now (used by resize so layout is immediate). Suppressed while paused. */
     flushNow(level: InvalidateLevel): void {
         if (this.handle !== null) {
             this.cancel(this.handle);
             this.handle = null;
         }
         if (level > this.level) this.level = level;
+        if (this.paused) return;
         this.flush();
+    }
+
+    /** Pause scheduling: cancel any armed rAF while remembering pending invalidation levels. */
+    pause(): void {
+        this.paused = true;
+        if (this.handle !== null) {
+            this.cancel(this.handle);
+            this.handle = null;
+        }
+    }
+
+    /** Resume scheduling; if `flush` is true, flush pending invalidations synchronously, else arm rAF if dirty. */
+    resume(flush = false): void {
+        if (!this.paused) return;
+        this.paused = false;
+        if (this.level === InvalidateLevel.None) return;
+        if (flush) this.flush();
+        else if (this.handle === null) this.handle = this.raf(() => this.flush());
     }
 
     private flush(): void {
@@ -88,6 +112,7 @@ export class Scheduler {
             this.cancel(this.handle);
             this.handle = null;
         }
+        this.paused = false;
         this.level = InvalidateLevel.None;
     }
 }
