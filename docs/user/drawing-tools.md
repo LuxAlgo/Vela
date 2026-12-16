@@ -69,7 +69,8 @@ the magnet so the locked angle is kept exactly.
 
 Select a drawing (click it) to show its **handles** and a compact **quick-settings popup** floating
 beside it. The popup is built from each tool's own schema, so it shows only the controls that tool
-supports — line color/width/style, fill and text. The popup also locks and deletes the drawing, and
+supports — line color/width/style, fill and text. The popup also locks and deletes the drawing (a
+locked drawing can't be dragged: a drag that starts on it pans the chart, and a click still selects it), and
 its overflow menu (the `⋮` button) duplicates it in place, reorders it (bring-to-front /
 send-to-back), or resets its settings. A duplicate lands exactly on its source and becomes the
 selection, ready to drag away. An app built on Vela can add its own buttons to the popup and
