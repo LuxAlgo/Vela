@@ -161,3 +161,53 @@ describe('NativeRenderer drawingsInteractive feature', () => {
         expect(JSON.stringify(r.getConfig())).toBe(before);
     });
 });
+
+describe('InputController over a locked drawing', () => {
+    function lockedHarness() {
+        const h = harness();
+        const lockedAt = vi.fn(() => true);
+        Object.assign(h.deps, { drawingsLockedAt: lockedAt });
+        return { ...h, lockedAt };
+    }
+
+    it('pans on a drag that starts on a locked drawing', () => {
+        const h = lockedHarness();
+        h.fire('pointerdown');
+        h.fire('pointermove', { clientX: 130, clientY: 112, buttons: 1 });
+        h.fire('pointerup', { clientX: 130, clientY: 112 });
+        expect(h.deps.apply).toHaveBeenCalled();
+        expect(h.deps.drawingsPointerDown).not.toHaveBeenCalled();
+        expect(h.deps.drawingsPointerMove).not.toHaveBeenCalled();
+        expect(h.deps.drawingsPointerUp).not.toHaveBeenCalled();
+        expect(h.deps.onClick).not.toHaveBeenCalled();
+    });
+
+    it('hands a click without a drag to the drawing, not to the plot', () => {
+        const h = lockedHarness();
+        h.fire('pointerdown');
+        h.fire('pointerup', { clientX: 101 });
+        expect(h.deps.drawingsPointerDown).toHaveBeenCalledWith(100, 100, 'off', false, false);
+        expect(h.deps.drawingsPointerUp).toHaveBeenCalledWith(101, 100, 'off');
+        expect(h.deps.onClick).not.toHaveBeenCalled();
+    });
+
+    it('keeps Shift and Ctrl presses on the drawing (selection toggles)', () => {
+        const h = lockedHarness();
+        h.fire('pointerdown', { shiftKey: true });
+        h.fire('pointerup', { shiftKey: true });
+        h.fire('pointerdown', { ctrlKey: true });
+        h.fire('pointerup', { ctrlKey: true });
+        expect(h.deps.drawingsPointerDown).toHaveBeenCalledTimes(2);
+        expect(h.lockedAt).not.toHaveBeenCalled();
+    });
+
+    it('still lets an unlocked drawing take the whole gesture', () => {
+        const h = lockedHarness();
+        h.lockedAt.mockReturnValue(false);
+        h.fire('pointerdown');
+        h.fire('pointermove', { clientX: 130, buttons: 1 });
+        h.fire('pointerup', { clientX: 130 });
+        expect(h.deps.drawingsPointerMove).toHaveBeenCalledTimes(1);
+        expect(h.deps.drawingsPointerUp).toHaveBeenCalledTimes(1);
+    });
+});

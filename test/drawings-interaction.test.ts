@@ -602,6 +602,17 @@ describe('DrawingInteraction: dragging', () => {
         expect(h.settings).toEqual([['dw-1', 40, 65]]); // click → settings
     });
 
+    it('lockedAt reports a press on a locked drawing, and only while nothing else owns the press', () => {
+        const d = trend();
+        const h = harness(null, [d]);
+        expect(h.it.lockedAt(30, 70)).toBe(false); // unlocked → the drawing drags
+        d.locked = true;
+        expect(h.it.lockedAt(30, 70)).toBe(true);
+        expect(h.it.lockedAt(150, 10)).toBe(false); // off the drawing
+        h.setTool('hline');
+        expect(h.it.lockedAt(30, 70)).toBe(false); // an armed tool places over it
+    });
+
     it('Escape during a drag restores the original anchors', () => {
         const d = trend();
         const h = harness(null, [d]);

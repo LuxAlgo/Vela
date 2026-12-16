@@ -63,6 +63,9 @@ export interface InputControllerDeps {
     // ── user drawings (optional) — let the drawings layer claim a gesture before pan ──
     /** True when a press at (x,y) belongs to the drawings layer (armed tool, or over a drawing). */
     drawingsClaim?(x: number, y: number): boolean;
+    /** True when a claimed press at (x,y) is on a locked drawing: a drag from it pans the
+     *  chart, and only a click (no drag) reaches the drawing. */
+    drawingsLockedAt?(x: number, y: number): boolean;
     /** Shift+press on empty plot: arm the measure ruler AND start it at (x,y). `snap` is
      *  the effective magnet. True when it started (the drawings layer then owns the rest
      *  of the gesture). */
@@ -264,6 +267,9 @@ export class InputController {
     // (a finished placement leaves plain cursor mode for the second click).
     private lastPressDrawing = false;
     private prevPressDrawing = false;
+    // The press began on a locked drawing and runs as a pan: a release without a drag is
+    // handed to the drawings layer as a click (select, settings) instead of a plot click.
+    private lockedPress = false;
 
     constructor(private readonly deps: InputControllerDeps) {}
 
@@ -435,9 +441,16 @@ export class InputController {
         this.startY = y;
         this.prevPressDrawing = this.lastPressDrawing;
         this.lastPressDrawing = false;
+        this.lockedPress = false;
         // The drawings layer gets first refusal: when a tool is armed or the press is
         // over a drawing/handle it claims the WHOLE gesture (no pan/fling), atomically.
-        if (e.button === 0 && this.drawings && this.deps.drawingsClaim?.(x, y)) {
+        // A plain press on a locked drawing is the exception: the drawing can't move, so
+        // the gesture pans, and onUp hands a click without a drag to the drawing.
+        const claimed = e.button === 0 && this.drawings && (this.deps.drawingsClaim?.(x, y) ?? false);
+        if (claimed && !e.shiftKey && !e.ctrlKey && !e.metaKey && this.deps.drawingsLockedAt?.(x, y)) {
+            this.lockedPress = true;
+            this.lastPressDrawing = true;
+        } else if (claimed) {
             this.region = 'drawing';
             this.lastPressDrawing = true;
             this.deps.drawingsPointerDown?.(x, y, this.snapMode(e), e.shiftKey, e.ctrlKey || e.metaKey);
@@ -683,6 +696,11 @@ export class InputController {
             this.deps.drawingsPointerUp?.(x, y, this.snapMode(e));
         } else if (this.dragging && this.region === 'separator') {
             this.deps.endPaneResize?.();
+        } else if (tapRelease && this.lockedPress) {
+            // A click on a locked drawing: replay it as a drawings press + release.
+            const snap = this.snapMode(e);
+            this.deps.drawingsPointerDown?.(this.startX, this.startY, snap, false, false);
+            this.deps.drawingsPointerUp?.(x, y, snap);
         } else if (tapRelease && this.region === 'data' && e.button === 0) {
             this.deps.onClick(x, y);
         } else if (this.dragging && this.region === 'data' && wasTouch) {
