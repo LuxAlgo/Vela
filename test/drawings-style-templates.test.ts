@@ -43,6 +43,23 @@ const RED = { style: { lineColor: '#ff0000', lineWidth: 3 } };
 const BLUE = { style: { lineColor: '#0000ff' } };
 
 describe('saved styles for a drawing tool', () => {
+    it('copies only text styling and saved words, keeping the target’s own metadata intact', () => {
+        const text = { value: 'Weekly', size: 'large', hAlign: 'right', vAlign: 'top', place: 'end', side: 'below', italic: true } as const;
+        const source = { ...text, owner: 'source', extra: { label: 'High' } };
+        const target = { ...text, value: '', owner: 'target' };
+        const line = createDrawing('hray', { paneId: 'price', anchors: [{ time: 0, price: 1 }], text: source })!;
+        expect(captureToolTemplate(line).text).toEqual(text);
+        const other = createDrawing('hray', { paneId: 'price', anchors: [{ time: 0, price: 2 }], text: target })!;
+        applyToolDefaults(other, { text: source });
+        expect(other.text).toMatchObject({ ...text, owner: 'target' });
+        expect(other.text).not.toHaveProperty('extra');
+        const { ctrl } = setup();
+        ctrl.setToolDefaults({ hray: { text: source } });
+        ctrl.setToolTemplates({ hray: [{ name: 'Old', settings: { text: source } }] });
+        expect(ctrl.toolDefaults().hray?.text).not.toHaveProperty('owner');
+        expect(ctrl.toolTemplates().hray?.[0]?.settings.text).toEqual(text);
+    });
+
     it('a style saved from the settings panel is listed for its tool and shown in the panel', () => {
         const { port, ctrl, announced } = setup();
         port.fire({ kind: 'template-save', type: 'trendline', name: 'Weekly', settings: RED });

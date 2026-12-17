@@ -21,13 +21,22 @@ export interface DrawingToolDefaults {
     props?: Record<string, unknown>;
 }
 
+// Hosts can attach a label or an owner to one drawing's text. Only presentation
+// travels to another drawing, including through settings saved by older versions.
+const TEXT_STYLE_KEYS = ['color', 'size', 'hAlign', 'vAlign', 'bold', 'italic', 'place', 'side'] as const satisfies readonly (keyof Omit<DrawingText, 'value'>)[];
+
+function textStyle(text: Partial<DrawingText>): Partial<DrawingText> {
+    const style: Record<string, unknown> = {};
+    for (const key of TEXT_STYLE_KEYS) {
+        if (text[key] !== undefined) style[key] = text[key];
+    }
+    return style;
+}
+
 /** The settings a drawing would hand to the next one of its type. */
 export function captureToolDefaults(d: Drawing): DrawingToolDefaults {
     const out: DrawingToolDefaults = { style: { ...d.style } };
-    if (d.text) {
-        const { value: _value, ...styling } = d.text;
-        out.text = styling;
-    }
+    if (d.text) out.text = textStyle(d.text);
     const props = d.serialize().props;
     if (props !== undefined) out.props = clonePlain(props);
     return out;
@@ -54,7 +63,7 @@ export function applyToolDefaults(d: Drawing, defaults: DrawingToolDefaults | un
     if (defaults.style) d.style = { ...d.style, ...defaults.style };
     if (defaults.text) {
         const value = hasWords(defaults.text.value) ? defaults.text.value : (d.text?.value ?? '');
-        d.text = { ...(d.text ?? defaultText()), ...defaults.text, value };
+        d.text = { ...(d.text ?? defaultText()), ...textStyle(defaults.text), value };
     }
     if (defaults.props) d.applyProps(clonePlain(defaults.props));
 }
@@ -77,8 +86,8 @@ export function sanitizeToolDefaults(raw: unknown, keepWords = false): DrawingTo
     if (style) out.style = style as Partial<DrawingStyle>;
     const text = obj(r.text);
     if (text) {
-        const { value, ...styling } = text;
-        out.text = (keepWords && hasWords(value) ? { ...styling, value } : styling) as DrawingToolDefaults['text'];
+        out.text = textStyle(text);
+        if (keepWords && hasWords(text.value)) out.text.value = text.value;
     }
     const props = obj(r.props);
     if (props) out.props = props;
