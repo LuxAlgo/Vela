@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Favorite timeframes respond to quick clicks.** If the previous chart finishes loading while you press another favorite, the chart switches to your latest choice.
+
 ## [0.11.3]
 
 ### Added

@@ -563,6 +563,9 @@ export class Topbar {
     }
 
     setTimeframe(tf: string): void {
+        // The market commit repeats the optimistic choice. Replacing a button
+        // between pointerdown and pointerup cancels the next favorite's click.
+        if (tf === this.timeframe) return;
         this.timeframe = tf;
         this.tfMenu.setItems(this.tfItems());
         this.renderTfChips();
@@ -570,7 +573,9 @@ export class Topbar {
 
     /** Grey out unavailable choices in the menu and omit them from the favorite chips. */
     setUnavailableTimeframes(unavailable: readonly string[] = []): void {
-        this.unavailableTimeframes = new Set(unavailable);
+        const next = new Set(unavailable);
+        if (next.size === this.unavailableTimeframes.size && unavailable.every((tf) => this.unavailableTimeframes.has(tf))) return;
+        this.unavailableTimeframes = next;
         this.tfMenu.setItems(this.tfItems());
         this.renderTfChips();
     }
