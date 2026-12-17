@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Restored charts show the correct symbol.** If a history reload interrupted a symbol switch, the picker and legend could keep the previous symbol after the new candles appeared.
+
 ## [0.11.3]
 
 ### Added
