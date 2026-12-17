@@ -919,6 +919,61 @@ describe('EngineOrchestrator', () => {
         expect(seen[seen.length - 1]).toBe(lastT + 3 * HOUR);
     });
 
+    it('shows live prices during a slow gap fill and inserts missing history without rolling the price back', async () => {
+        const feed = new GapFeed(10);
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { live: true }, { renderer, engines: [], dataFeed: feed });
+        await chart.ready();
+        await flush();
+        const seen: number[] = [];
+        chart.on('bar', (bar) => seen.push(bar.close));
+        const hour = 3_600_000;
+        const last = renderer.bars[9]!.time;
+        let finish!: (bars: OHLCV[]) => void;
+        feed.loadRange = () => new Promise((resolve) => { finish = resolve; });
+        vi.useFakeTimers();
+        try {
+            feed.push!(mkBar(last + 3 * hour, 103));
+            feed.push!(mkBar(last + 3 * hour, 104));
+            await vi.advanceTimersByTimeAsync(1_500);
+            expect(seen).toEqual([103, 104]);
+            feed.push!(mkBar(last + 4 * hour, 105));
+            expect(seen).toEqual([103, 104, 105]);
+            finish([mkBar(last, 100), mkBar(last + hour, 101), mkBar(last + 2 * hour, 102), mkBar(last + 3 * hour, 90), mkBar(last + 4 * hour, 91)]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(renderer.bars.slice(9).map((bar) => bar.close)).toEqual([100, 101, 102, 104, 105]);
+            expect(renderer.setBarsCalls.slice(-1)).toEqual([{ n: 14, preserveView: true }]);
+            expect(seen).toEqual([103, 104, 105]);
+        } finally {
+            chart.destroy();
+            vi.useRealTimers();
+        }
+    });
+
+    it('cancels the live hold and ignores the late range after switching markets', async () => {
+        const feed = new GapFeed(10);
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as unknown as HTMLElement, { live: true }, { renderer, engines: [], dataFeed: feed });
+        await chart.ready();
+        await flush();
+        const last = renderer.bars[9]!.time;
+        let finish!: (bars: OHLCV[]) => void;
+        feed.loadRange = () => new Promise((resolve) => { finish = resolve; });
+        vi.useFakeTimers();
+        try {
+            feed.push!(mkBar(last + 3 * 3_600_000, 999));
+            await chart.setMarket({ symbol: 'OTHER' });
+            await vi.advanceTimersByTimeAsync(2_000);
+            finish([mkBar(last, 999)]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(renderer.bars).toEqual(makeBars(10));
+            expect(renderer.updatedBars).toEqual([]);
+        } finally {
+            chart.destroy();
+            vi.useRealTimers();
+        }
+    });
+
     it('accepts a legitimate market gap after an empty heal (cooldown — no refetch loop)', async () => {
         const HOUR = 3_600_000;
         const feed = new GapFeed(10);
