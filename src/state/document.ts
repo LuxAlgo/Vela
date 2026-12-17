@@ -10,6 +10,7 @@
 // the storage seam. Nothing here touches the URL — hosts wanting shareable links
 // compose them from `getState()` themselves.
 
+import { sanitizeToolDefaults, sanitizeToolTemplates } from '../core/drawings/defaults';
 import { sanitizeIndicatorPresets, type IndicatorPresetsState } from '../core/indicator-presets';
 
 /** The linkable dimensions. `crosshair` mirrors the pointer time onto same-group
@@ -256,8 +257,7 @@ function sanitizeExt(raw: unknown): Record<string, unknown> | null {
     return Object.keys(out).length > 0 ? out : null;
 }
 
-/** Shapes only: each remembered-settings entry must be an object (its contents are the
- *  restoring chart's to validate); the magnet must be a known mode. */
+/** The workspace also saves these settings before a chart has edited them. */
 function sanitizeDrawingTools(raw: unknown): DrawingToolsState | null {
     if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const r = raw as Record<string, unknown>;
@@ -265,14 +265,16 @@ function sanitizeDrawingTools(raw: unknown): DrawingToolsState | null {
     if (r.defaults != null && typeof r.defaults === 'object' && !Array.isArray(r.defaults)) {
         const defaults: Record<string, unknown> = {};
         for (const [type, value] of Object.entries(r.defaults as Record<string, unknown>)) {
-            if (type.length > 0 && value != null && typeof value === 'object' && !Array.isArray(value)) defaults[type] = value;
+            const settings = sanitizeToolDefaults(value);
+            if (type.length > 0 && settings) defaults[type] = settings;
         }
         if (Object.keys(defaults).length > 0) out.defaults = defaults;
     }
     if (r.templates != null && typeof r.templates === 'object' && !Array.isArray(r.templates)) {
         const templates: Record<string, unknown[]> = {};
         for (const [type, list] of Object.entries(r.templates as Record<string, unknown>)) {
-            if (type.length > 0 && Array.isArray(list) && list.length > 0) templates[type] = list;
+            const styles = sanitizeToolTemplates(list);
+            if (type.length > 0 && styles.length > 0) templates[type] = styles;
         }
         if (Object.keys(templates).length > 0) out.templates = templates;
     }

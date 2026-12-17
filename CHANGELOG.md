@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Drawing styles keep custom labels on the original drawing.** Editing a drawing or applying a saved style no longer passes along a host app’s hidden labels to the next drawing. Saved styles still keep the words you typed.
+
 ## [0.11.3]
 
 ### Added
