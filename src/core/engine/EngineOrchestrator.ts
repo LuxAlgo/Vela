@@ -109,6 +109,8 @@ const GAP_FACTOR = 1.5;
  * the cooldown a discontinuous bar is accepted as a real market gap.
  */
 const HEAL_COOLDOWN_MS = 5_000;
+/** Give a quick backfill a chance to land in order, but never wait on a slow archive for live prices. */
+const HEAL_HOLD_MS = 1_000;
 /**
  * Spacing between attempts to fetch a history that came back EMPTY while live bars arrive
  * (a first load that failed on a transient error reads as empty). The first live bar
@@ -191,9 +193,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private viewportUnsub: Unsubscribe | null = null;
     private viewportTimer: ReturnType<typeof setTimeout> | null = null;
     // ── live gap-heal state (missed bars while a tab was backgrounded/frozen) ──
-    /** A backfill fetch is in flight; live ticks arriving meanwhile buffer + replay after it. */
-    private healing = false;
-    private healBuffer: OHLCV[] = [];
+    /** A null buffer means the hold expired and ticks are flowing while the range is still pending. */
+    private healing: { buffer: OHLCV[] | null; timer: ReturnType<typeof setTimeout> } | null = null;
     private lastHealAt = 0;
     // ── history refill (a load that came back empty while the source streams bars) ──
     /** The load ended with no bars from a provider-backed source; live bars re-request it. */
@@ -724,8 +725,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.live = null;
         if (this.onVisible && typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisible);
         this.onVisible = null;
-        this.healing = false;
-        this.healBuffer = [];
+        if (this.healing) clearTimeout(this.healing.timer);
+        this.healing = null;
         this.lastHealAt = 0;
         this.historyMissing = false;
         this.refilling = false;
@@ -1882,7 +1883,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             void this.refillHistory();
         }
         if (this.healing) {
-            this.healBuffer.push(bar); // replayed once the backfill lands (ordering preserved)
+            if (this.healing.buffer) this.healing.buffer.push(bar);
+            else this.applyBar(bar);
             return;
         }
         // Continuity check: a bar far ahead of the last one means live updates were MISSED —
@@ -1893,8 +1895,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // as a real market gap (an empty interval on an illiquid symbol) — no refetch loop.
         const last = this.rawBars[this.rawBars.length - 1];
         if (last && this.canHeal() && bar.time > last.time + this.barIntervalMs() * GAP_FACTOR && Date.now() - this.lastHealAt > HEAL_COOLDOWN_MS) {
-            this.healBuffer.push(bar);
-            void this.healGap(last.time);
+            void this.healGap(last.time, bar);
             return;
         }
         this.applyBar(bar);
@@ -2055,32 +2056,65 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      * ticks that arrived during the fetch — through the normal reconciler. Heals every miss cause
      * the same way: background-tab throttling, socket reconnects, system sleep, network blips.
      */
-    private async healGap(fromMs: number): Promise<void> {
+    private async healGap(fromMs: number, first?: OHLCV): Promise<void> {
         const gen = this.generation;
-        this.healing = true;
+        const original = this.rawBars[this.rawBars.length - 1];
+        const buffer = first ? [first] : [];
+        const timer = setTimeout(() => {
+            if (this.healing !== heal) return;
+            heal.buffer = null;
+            for (const bar of buffer) this.applyBar(bar, false);
+            if (buffer.length) this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : undefined);
+            buffer.length = 0;
+        }, HEAL_HOLD_MS);
+        const heal: NonNullable<typeof this.healing> = { buffer, timer };
+        this.healing = heal;
         this.lastHealAt = Date.now();
         try {
             const bars = await this.feed.loadRange!(this.config.market, { from: fromMs });
-            if (this.generation !== gen) return; // market switched / chart destroyed mid-heal — drop the stale bars
-            if (this.replayQueue) return; // replay began mid-heal — these bars lie past its cursor
-            for (const b of bars) this.applyBar(b, false);
+            if (this.healing !== heal || this.generation !== gen || this.replayQueue) return;
+            if (!heal.buffer && original && original !== this.rawBars[this.rawBars.length - 1]) {
+                this.mergeLateRange(original, bars);
+            } else {
+                for (const b of bars) this.applyBar(b, false);
+            }
         } catch (e) {
             // Transient — the buffered ticks still apply; a later discontinuity re-triggers the
             // heal. A permanent refusal ends the market's updates instead.
-            if (isDataUnavailableError(e)) this.marketUnavailable(gen, e);
+            if (this.healing === heal && isDataUnavailableError(e)) this.marketUnavailable(gen, e);
         } finally {
-            // A superseded heal leaves the state alone: setMarket/destroy already reset it,
-            // and replaying its buffer would push the OLD market's bars into the new array.
-            if (this.generation === gen && !this.replayQueue) {
-                this.healing = false;
-                const pending = this.healBuffer;
-                this.healBuffer = [];
-                for (const b of pending) this.applyBar(b, false);
+            clearTimeout(timer);
+            if (this.healing === heal && this.generation === gen && !this.replayQueue) {
+                this.healing = null;
+                for (const b of buffer) this.applyBar(b, false);
                 // ONE session notification for the whole heal: bars applied per-bar above (renderer +
                 // 'bar' events keep their per-bar granularity), but the engines re-execute just once.
                 this.notifySessionsBars(this.historyState === 'backfill' ? 'backfill' : undefined);
             }
         }
+    }
+
+    /** Insert missing bars behind a live price without emitting stale prices as ticks. Only
+     *  the untouched candle at the start of the request can still need its closing values. */
+    private mergeLateRange(original: OHLCV, bars: OHLCV[]): void {
+        const last = this.rawBars[this.rawBars.length - 1];
+        if (!last || !bars.length) return;
+        const start = this.rawBars.findIndex((bar) => bar.time >= original.time);
+        if (start < 0) return;
+        const tail = new Map(this.rawBars.slice(start).map((bar) => [bar.time, bar]));
+        let changed = false;
+        for (const bar of bars) {
+            if (bar.time < original.time || bar.time > last.time) continue;
+            const held = tail.get(bar.time);
+            if (held && (held !== original || sameBarValues(held, bar))) continue;
+            tail.set(bar.time, bar);
+            changed = true;
+        }
+        if (changed) {
+            const merged = [...tail.values()].sort((a, b) => a.time - b.time);
+            this.setBarSeries([...this.rawBars.slice(0, start), ...merged], { preserveView: true });
+        }
+        for (const bar of bars) if (bar.time > last.time) this.applyBar(bar, false);
     }
 
     /**
