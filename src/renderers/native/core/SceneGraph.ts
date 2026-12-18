@@ -135,7 +135,7 @@ export interface IndicatorScale {
  */
 export class SceneGraph {
     readonly panes = new Map<string, PaneNode>();
-    readonly indicators = new Map<string, IndicatorModel>();
+    readonly indicators: Map<string, IndicatorModel> = new ObservedIndicatorMap(() => this.orderedIndicatorsCache.clear());
     bars: OHLCV[] = [];
     /** Volume-layer config pushed by the volume native indicator (null ⇒ layer off). Ephemeral. */
     volumeLayer: VolumeLayerData | null = null;
@@ -269,6 +269,9 @@ export class SceneGraph {
     readonly indicatorScales = new Map<string, IndicatorScale>();
     /** Cached sort of `panes` by order; invalidated on add/remove/reorder. */
     private orderedCache: PaneNode[] | null = null;
+    /** Per-pane cached z-sorted indicator lists (see `orderedIndicatorsForPane`); cleared by
+     *  every SceneGraph method that mutates `indicators`, `seriesZ` or a model's pane. */
+    private orderedIndicatorsCache = new Map<string, IndicatorModel[]>();
 
     /** Panes sorted top-to-bottom by `order`. Cached — callers must NOT mutate the array. */
     orderedPanes(): PaneNode[] {
@@ -346,10 +349,22 @@ export class SceneGraph {
         this.orderedCache = null;
     }
 
+    /** Clears every cached per-pane indicator ordering. The cached sort's only inputs are
+     *  which models sit on which pane and their `seriesZ` — so every SceneGraph method that
+     *  mutates `indicators`, `seriesZ` or a model's pane calls this to keep the cache sound. */
+    invalidateIndicatorsOrder(): void {
+        this.orderedIndicatorsCache.clear();
+    }
+
     /** Indicators on a pane sorted by foreground z (ascending). Array#sort is stable,
-     *  so equal-z models keep their insertion order (the default). */
+     *  so equal-z models keep their insertion order (the default). Cached per pane —
+     *  callers must NOT mutate the array. */
     orderedIndicatorsForPane(paneId: string): IndicatorModel[] {
-        return this.indicatorsForPane(paneId).sort((a, b) => this.zOf(a.id) - this.zOf(b.id));
+        const cached = this.orderedIndicatorsCache.get(paneId);
+        if (cached) return cached;
+        const sorted = this.indicatorsForPane(paneId).sort((a, b) => this.zOf(a.id) - this.zOf(b.id));
+        this.orderedIndicatorsCache.set(paneId, sorted);
+        return sorted;
     }
 
     /** The foreground draw-order key of an indicator (0 when never assigned). */
@@ -396,6 +411,7 @@ export class SceneGraph {
      *  the top of the pile until the user restacks it. No-op if the indicator already has one. */
     assignIndicatorZ(id: string): void {
         if (!this.seriesZ.has(id)) this.seriesZ.set(id, this.bottomZ() - 1);
+        this.invalidateIndicatorsOrder();
     }
 
     /** Mount-time default for a LAYER-BACKED native (it paints on a canvas stacked above the
@@ -403,14 +419,17 @@ export class SceneGraph {
      *  the first frame. Keeps an existing key, so a restored stack survives the remount. */
     assignIndicatorZTop(id: string): void {
         if (!this.seriesZ.has(id)) this.seriesZ.set(id, this.topZ() + 1);
+        this.invalidateIndicatorsOrder();
     }
 
     forgetIndicatorZ(id: string): void {
         this.seriesZ.delete(id);
+        this.invalidateIndicatorsOrder();
     }
 
     setIndicatorZ(id: string, z: number): void {
         this.seriesZ.set(id, z);
+        this.invalidateIndicatorsOrder();
     }
 
     /** Snapshot of the current ordering for a UI/read API: `{ id, z }` back to front, in the
@@ -433,11 +452,13 @@ export class SceneGraph {
     /** Raise an indicator above every other layer (other indicators AND the candles). */
     bringIndicatorToFront(id: string): void {
         this.seriesZ.set(id, this.topZ() + 1);
+        this.invalidateIndicatorsOrder();
     }
 
     /** Drop an indicator below every other layer (other indicators AND the candles). */
     sendIndicatorToBack(id: string): void {
         this.seriesZ.set(id, this.bottomZ() - 1);
+        this.invalidateIndicatorsOrder();
     }
 
     private topZ(): number {
@@ -472,6 +493,34 @@ export class SceneGraph {
     removePane(id: string): void {
         this.panes.delete(id);
         this.orderedCache = null;
+        this.invalidateIndicatorsOrder();
+    }
+}
+
+/** Internal Map that invalidates the per-pane indicator ordering cache whenever the
+ *  indicator collection is mutated directly (`set`, `delete`, `clear`). The public
+ *  `SceneGraph.indicators` field is typed as the plain `Map` interface so callers see
+ *  no API change. */
+class ObservedIndicatorMap extends Map<string, IndicatorModel> {
+    constructor(private readonly onMutate: () => void) {
+        super();
+    }
+
+    override set(key: string, value: IndicatorModel): this {
+        super.set(key, value);
+        this.onMutate();
+        return this;
+    }
+
+    override delete(key: string): boolean {
+        const result = super.delete(key);
+        this.onMutate();
+        return result;
+    }
+
+    override clear(): void {
+        super.clear();
+        this.onMutate();
     }
 }
 
