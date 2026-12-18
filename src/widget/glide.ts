@@ -51,6 +51,9 @@ export class Glider {
     private cur: Range | null = null;
     private target: Range | null = null;
     private raf = 0;
+    /** Timestamp of the previous eased frame (ms), 0 until the first one — converts
+     *  the per-frame FOLLOW factor into a frame-rate-independent equivalent. */
+    private lastFrameMs = 0;
 
     constructor(private readonly chart: () => Vela | null) {}
 
@@ -61,6 +64,7 @@ export class Glider {
     stop(): void {
         if (this.raf) cancelAnimationFrame(this.raf);
         this.raf = 0;
+        this.lastFrameMs = 0;
         this.cur = null;
         this.target = null;
     }
@@ -83,13 +87,20 @@ export class Glider {
     }
 
     private tick(): void {
-        this.raf = requestAnimationFrame(() => {
+        this.raf = requestAnimationFrame((now) => {
             const chart = this.chart();
             if (!chart || !this.cur || !this.target) {
                 this.stop();
                 return;
             }
-            const { cur: next, done } = followStep(this.cur, this.target);
+            // FOLLOW eases per 16.667ms frame; convert the real frame gap into an
+            // equivalent factor so the glide runs at the same wall-clock speed on a
+            // 60Hz and a 144Hz display (clamped so a throttled/background tab can't
+            // leap straight to the target on one long-delayed frame).
+            const dtMs = this.lastFrameMs > 0 ? Math.min(64, Math.max(1, now - this.lastFrameMs)) : 16.667;
+            this.lastFrameMs = now;
+            const alpha = 1 - Math.pow(1 - FOLLOW, dtMs / 16.667);
+            const { cur: next, done } = followStep(this.cur, this.target, alpha);
             this.cur = next;
             chart.setVisibleRange(next);
             if (done) this.stop();
