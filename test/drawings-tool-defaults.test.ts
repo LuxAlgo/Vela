@@ -59,6 +59,26 @@ function placed(type: SerializedDrawing['type'], extra: Partial<SerializedDrawin
 }
 
 describe('a tool remembers its settings for the next drawing', () => {
+    it('keeps host labels on the original and its linked copy, never on the next hand-drawn ray', () => {
+        const { ctrl, port } = setup();
+        const text = { value: '', size: 'small', hAlign: 'left', vAlign: 'top', owner: { label: 'Resistance' } } as const;
+        const original = ctrl.add('hray', { anchors: [ANCHORS[0]!], text })!;
+        const linked = setup();
+        const copy = linked.ctrl.add('hray', ctrl.all()[0]!)!;
+        ctrl.resetToolDefaults();
+        ctrl.update(original.id, { style: { ...original.style, lineWidth: 3 } });
+        expect(original.text).toMatchObject(text);
+        expect(copy.text).toMatchObject(text);
+        ctrl.remove(original.id);
+        for (const chart of [{ ctrl, port }, linked]) {
+            chart.port.fire({ kind: 'create', doc: placed('hray', { anchors: [ANCHORS[0]!] }) });
+            const drawings = chart.ctrl.all();
+            expect(drawings[drawings.length - 1]!.text).not.toHaveProperty('owner');
+            expect(chart.ctrl.toolDefaults().hray?.text).not.toHaveProperty('owner');
+        }
+        expect(ctrl.all()[0]!.style.lineWidth).toBe(3);
+    });
+
     it('a trend line drawn after a styled one keeps its color, width and label styling, but not its words', () => {
         const { port, ctrl } = setup();
         port.fire({ kind: 'create', doc: placed('trendline') });

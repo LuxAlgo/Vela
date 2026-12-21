@@ -270,6 +270,16 @@ describe('sanitizeState (the applyState gate)', () => {
         expect(sanitizeState({ version: 1, layout: '1', charts: [], drawingTools: 'junk' })!.drawingTools).toBeUndefined();
     });
 
+    it('drops per-drawing labels from old workspace tool settings before the next save', () => {
+        const settings = { text: { value: 'Weekly', bold: true, owner: { label: 'High' } } };
+        const drawingTools = { defaults: { hray: settings }, templates: { hray: [{ name: 'Line', settings }] } };
+        const doc = sanitizeState({ version: 1, layout: '1', charts: [], drawingTools });
+        expect(doc?.drawingTools).toEqual({
+            defaults: { hray: { text: { bold: true } } },
+            templates: { hray: [{ name: 'Line', settings: { text: { value: 'Weekly', bold: true } } }] },
+        });
+    });
+
     it('keeps the status line parts a chart was saved with, dropping unknown parts and non-boolean values', () => {
         const doc = sanitizeState({
             version: 1,
