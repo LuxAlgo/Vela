@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Price action drawings preserve their placed candle levels across timeframe changes.** Order Block, Fair Value Gap, and Liquidity drawings now snapshot the source candle formation when placed (and refresh on drag) so switching to a finer or coarser timeframe — or one with shorter loaded history — keeps the original zone or level anchored in place while still tracking subsequent tests, fills, breaks, and sweeps on the active chart.
+
 ## [0.11.3]
 
 ### Added

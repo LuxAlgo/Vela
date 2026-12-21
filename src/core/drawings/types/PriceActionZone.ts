@@ -38,6 +38,26 @@ export interface ZoneSettings {
     fade: boolean;
 }
 
+/** Positive bar cadence in ms from `proj.barMs`, or median step across `bars`. */
+export function resolveBarMs(proj: Projector, bars: readonly PriceActionBar[]): number | undefined {
+    if (proj.barMs && proj.barMs > 0) return proj.barMs;
+    if (bars.length < 2) return undefined;
+    const limit = Math.min(bars.length - 1, 32);
+    const diffs: number[] = [];
+    for (let i = 1; i <= limit; i += 1) {
+        const d = bars[i]!.time - bars[i - 1]!.time;
+        if (d > 0) diffs.push(d);
+    }
+    if (diffs.length === 0) return undefined;
+    diffs.sort((a, b) => a - b);
+    return diffs[Math.floor(diffs.length / 2)];
+}
+
+/** First timestamp strictly after the source candle closes. */
+export function afterCandleTime(time: number, barMs?: number): number {
+    return time + (barMs && barMs > 0 ? barMs : 1);
+}
+
 /** A zone as a tool reads it off the candles: its span, and the bars it starts, stops and flips at. */
 export interface ZoneFormation {
     /** The candle the zone is placed on (its handle). */
@@ -47,6 +67,12 @@ export interface ZoneFormation {
     bottom: number;
     mid: number;
     start: number;
+    /** Exact left-edge candle time when snapshotted across timeframes. */
+    startTime?: number;
+    /** Exact handle candle time when snapshotted across timeframes. */
+    handleTime?: number;
+    /** Source candle duration in ms when snapshotted. */
+    sourceBarMs?: number;
     /** Null runs the zone on to the latest candle. */
     end: number | null;
     /** The box it continues as the other way, until bar `to` (null runs on). */
@@ -84,6 +110,14 @@ export abstract class PriceActionTool extends Drawing {
         const b = bars[Math.min(bars.length - 1, Math.max(1, i))];
         if (!a || !b || a === b) return 3;
         return Math.max(1, Math.abs(proj.xOf(b.time) - proj.xOf(a.time)) / 2);
+    }
+
+    /** Half-bar width for a snapshotted source candle (clamped to current chart half-bar on finer TFs). */
+    protected sourceHalfBar(proj: Projector, bars: readonly PriceActionBar[], time: number, sourceBarMs?: number): number {
+        const chartHalf = this.halfBar(proj, bars, nearestBarIndex(bars, time));
+        const chartBarMs = resolveBarMs(proj, bars);
+        const ratio = sourceBarMs && chartBarMs ? Math.min(1, sourceBarMs / chartBarMs) : 1;
+        return chartHalf * ratio;
     }
 
     /** Pixel x for the right edge of a zone that stops at bar `end`, or runs on to the chart's edge. */
@@ -132,8 +166,13 @@ export abstract class PriceActionZone extends PriceActionTool {
         // The dot sits on the edge price reached: the near side, the halfway line or the far side.
         const edge = s.extend === 'tested' ? (f.bull ? f.top : f.bottom) : s.extend === 'half' ? f.mid : f.bull ? f.bottom : f.top;
         const edgeY = proj.yOf(edge, this.paneId);
+        const x1 =
+            f.startTime !== undefined
+                ? proj.xOf(f.startTime) - this.sourceHalfBar(proj, bars, f.startTime, f.sourceBarMs)
+                : left(f.start);
+        const handleX = f.handleTime !== undefined ? proj.xOf(f.handleTime) : proj.xOf(bars[f.index]!.time);
         return {
-            x1: left(f.start),
+            x1,
             x2: this.rightEdge(proj, bars, f.end),
             yTop,
             yBottom,
@@ -143,7 +182,7 @@ export abstract class PriceActionZone extends PriceActionTool {
             faded: f.end !== null && s.fade && !flip,
             marker: f.end !== null && !flip && edgeY != null ? { x: proj.xOf(bars[f.end]!.time), y: edgeY } : null,
             flip,
-            handle: [proj.xOf(bars[f.index]!.time), midY],
+            handle: [handleX, midY],
         };
     }
 
