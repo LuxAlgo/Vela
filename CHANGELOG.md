@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Live candles keep moving while history catches up.** When you return to a chart, a slow history request can hold live updates for at most one second. Missing candles fill in without rolling the live price back.
+
 ## [0.11.3]
 
 ### Added
