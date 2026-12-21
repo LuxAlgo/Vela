@@ -149,6 +149,14 @@ describe('CellControls — button set and gating', () => {
         expect(cluster(host).style.transform).toBe('translateX(-50%)');
     });
 
+    it('uses theme surface and border tokens for the pill rather than a hardcoded dark scrim', () => {
+        const host = makeHost();
+        new CellControls(host as never, makeDeps());
+        expect(cluster(host).style.background).toContain('--vela-surface-elev');
+        expect(cluster(host).style.background).not.toContain('rgba(0,0,0');
+        expect(cluster(host).style.boxShadow).toContain('--vela-border');
+    });
+
     it('builds drag / zoom out / zoom in / maximize / reset on a multi-cell grid', () => {
         const host = makeHost();
         new CellControls(host as never, makeDeps());
