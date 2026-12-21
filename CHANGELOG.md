@@ -7,6 +7,7 @@ All notable changes to Vela, newest first.
 ### Fixed
 
 - **Live candles on Binance perpetual charts.** USDⓈ-M perpetual charts now receive real-time candle updates on Binance's native intervals.
+- **A workspace that fails to start no longer erases your saved charts.** With `persist` on, a workspace whose setup stopped with an error still saved itself when the page closed, and it had no charts yet, so the stored layout and charts were replaced by an empty document. A workspace now saves only after it has finished starting.
 
 ## [0.11.3]
 
