@@ -12,6 +12,7 @@ All notable changes to Vela, newest first.
 - **Favorite timeframes respond to quick clicks.** If the previous chart finishes loading while you press another favorite, the chart switches to your latest choice.
 - **Restored charts show the correct symbol.** If a history reload interrupted a symbol switch, the picker and legend could keep the previous symbol after the new candles appeared.
 - **Drawings at the plot edge no longer cover the axes.** A drawing that reaches the right or bottom edge of the plot no longer takes a press or the hover cursor on the price or time scale, so you can drag the scale there.
+- **The `height` option sizes the chart.** `new Vela(container, { height })` used to accept a height and ignore it, so a container with no height of its own showed a blank chart. A number now sets the container's height in pixels, and a string sets any CSS length, such as `'60vh'`. Without the option, the container keeps the height your CSS gives it.
 
 ## [0.11.3]
 
