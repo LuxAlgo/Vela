@@ -9,6 +9,7 @@ All notable changes to Vela, newest first.
 - **Live candles on Binance perpetual charts.** USDⓈ-M perpetual charts now receive real-time candle updates on Binance's native intervals.
 - **A workspace that fails to start no longer erases your saved charts.** With `persist` on, a workspace whose setup stopped with an error still saved itself when the page closed, and it had no charts yet, so the stored layout and charts were replaced by an empty document. A workspace now saves only after it has finished starting.
 - **Binance TradFi perpetuals are listed.** The built-in Binance provider now offers the perpetuals on stocks, commodities and other traditional markets, such as gold (`XAUUSDT.P`), in the symbol search like every other perpetual. Before, they only opened when typed in full as `BINANCE:XAUUSDT.P`.
+- **Favorite timeframes respond to quick clicks.** If the previous chart finishes loading while you press another favorite, the chart switches to your latest choice.
 
 ## [0.11.3]
 
