@@ -1221,7 +1221,6 @@ export class NativeRenderer implements IChartRenderer {
             this.applyBackground();
         }
         this.inputsUI?.setTheme(this.theme);
-        this.paneControls?.setTheme(this.theme);
         this.axisScaleButtons?.setTheme(this.theme);
         // Re-theme the docked drawing toolbar on the STABLE chrome surface, so editing the
         // plot background (layout.background) never bleeds into the toolbar.
@@ -2009,7 +2008,7 @@ export class NativeRenderer implements IChartRenderer {
             lower: (id) => this.restackOverlay(id, loweredZ),
         });
 
-        this.paneControls = new PaneControls(this.plot, theme, {
+        this.paneControls = new PaneControls(this.plot, {
             i18n: () => this.i18n ?? englishTranslator(),
             panes: () => this.paneControlViews(),
             rightAxis: () => this.rightAxisW,
@@ -2192,7 +2191,6 @@ export class NativeRenderer implements IChartRenderer {
         if (this.wrapper) applyChromeTokens(this.wrapper, this.chromeTheme());
         this.applyBackground();
         this.inputsUI.setTheme(theme);
-        this.paneControls?.setTheme(this.theme);
         this.axisScaleButtons?.setTheme(this.theme);
         // An open dialog rebuilds on setTheme — hand it the re-based config + the new
         // current of its Theme row first, so the rebuilt controls show live values.

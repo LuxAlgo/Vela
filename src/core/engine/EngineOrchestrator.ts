@@ -278,6 +278,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     /** A setMarket switch is in flight: bar/viewport pokes to the OLD sessions are held
      *  (they must not re-run over the incoming market's bars — re-execution follows the load). */
     private switchingMarket = false;
+    /** A history reload can supersede or retry a symbol switch. Until it succeeds or a
+     *  different switch replaces it, listeners are still waiting for the market change. */
+    private pendingPreviousMarket: VelaEventMap['market:changed']['prev'] | null = null;
     /** A load is in flight with nothing painted — the state behind the renderer's loading
      *  affordance and the `load:start`/`load:end` event pair (transition-guarded). */
     private loadingUp = false;
@@ -869,7 +872,6 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             else if (next.visibleRange) this.renderer.setVisibleRange(next.visibleRange);
             return;
         }
-        const prev = { symbol: m.symbol ?? 'TEST', timeframe: m.timeframe ?? '60' };
         // Drawings that belong to the symbol go as the switch STARTS, not once the new bars
         // are in: until then they would sit on another instrument's prices. Synchronous, so
         // a caller that loads the new symbol's document right after this call keeps it.
@@ -900,6 +902,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
 
         const gen = this.bumpGeneration();
         this.switchingMarket = true;
+        if (identityChanged) this.pendingPreviousMarket = { symbol: m.symbol ?? 'TEST', timeframe: m.timeframe ?? '60' };
         try {
             // Quiesce the OLD market's inbound flow before touching the config.
             this.stopLive();
@@ -1027,7 +1030,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         }
         if (depthOnly) this.releaseHeldNatives();
         if (!replayBack) this.startLive(); // stopped above on every path, depth-only included
-        if (identityChanged) {
+        if (this.generation === gen && this.pendingPreviousMarket) {
+            const prev = this.pendingPreviousMarket;
+            this.pendingPreviousMarket = null; // a listener can synchronously request another reload
             this.events.emit('market:changed', { symbol: m.symbol ?? 'TEST', timeframe: m.timeframe ?? '60', prev });
         }
         if (carry && !carryNow) this.resumeCarriedReplay(this.replayStart(carryOpts), carry);

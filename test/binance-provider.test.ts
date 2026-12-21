@@ -182,6 +182,7 @@ describe('BinanceProvider — pagination, fallback, enumeration (stubbed fetch)'
             { symbol: 'BTCUSDT', status: 'TRADING', contractType: 'PERPETUAL', baseAsset: 'BTC', quoteAsset: 'USDT' },
             { symbol: 'ETHUSDT', status: 'TRADING', contractType: 'PERPETUAL', baseAsset: 'ETH', quoteAsset: 'USDT' },
             { symbol: 'BTCUSDT_240927', status: 'TRADING', contractType: 'CURRENT_QUARTER', baseAsset: 'BTC', quoteAsset: 'USDT' },
+            { symbol: 'XAUUSDT', status: 'TRADING', contractType: 'TRADIFI_PERPETUAL', baseAsset: 'XAU', quoteAsset: 'USDT' },
         ] };
         vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
             const url = input.toString();
@@ -195,6 +196,7 @@ describe('BinanceProvider — pagination, fallback, enumeration (stubbed fetch)'
         expect(tickers).toContain('BTCUSDT'); // spot
         expect(tickers).toContain('BTCUSDT.P'); // perpetual
         expect(tickers).toContain('ETHUSDT.P');
+        expect(tickers).toContain('XAUUSDT.P'); // TradFi perpetual
         expect(tickers).not.toContain('OLDX'); // not TRADING
         expect(tickers).not.toContain('BTCUSDT_240927.P'); // not PERPETUAL
     });
@@ -292,9 +294,7 @@ describe('BinanceProvider.subscribe', () => {
         const unsub = new BinanceProvider().subscribe('BTCUSDT.P', '1h', (b) => bars.push(b));
         await vi.waitFor(() => expect(FakeWS.instances.length).toBe(1));
         const ws = FakeWS.instances[0]!;
-        expect(ws.url).toContain('fstream.binance.com');
-        expect(ws.url).toContain('btcusdt@kline_1h');
-        expect(ws.url).not.toContain('btcusdt.p'); // .P stripped for the stream name
+        expect(ws.url).toBe('wss://fstream.binance.com/market/ws/btcusdt@kline_1h');
         ws._msg({ e: 'kline', s: 'BTCUSDT', k: { t: 1000, o: '10', h: '12', l: '9', c: '11', v: '3', x: false } });
         expect(bars).toEqual([{ time: 1000, open: 10, high: 12, low: 9, close: 11, volume: 3 }]);
         unsub();
@@ -312,8 +312,7 @@ describe('BinanceProvider.subscribe', () => {
         }));
         const unsub = new BinanceProvider().subscribe('BTCUSDT', '1h', () => {});
         await vi.waitFor(() => expect(FakeWS.instances.length).toBe(1));
-        expect(FakeWS.instances[0]!.url).toContain('stream.binance.com:9443');
-        expect(FakeWS.instances[0]!.url).toContain('btcusdt@kline_1h');
+        expect(FakeWS.instances[0]!.url).toBe('wss://stream.binance.com:9443/ws/btcusdt@kline_1h');
         unsub();
     });
 

@@ -53,6 +53,7 @@ chart.data.registerProvider('binance', new BinanceProvider());
 
 | Option | Type | Default | Notes |
 |---|---|---|---|
+| `height` | number or CSS length string | none | Sets the container's height once, at creation: a number is pixels (`360`), a string any CSS length (`'60vh'`). Omit it to size the container from your own CSS. Either way the container needs a height, or the chart has none to draw in. Not taken by the [workspace](./workspace.md), which sizes its cells itself. |
 | `live` | boolean | `false` | `true` adds a forming candle + live ticks on top of history. |
 | `theme` | `'dark' \| 'light'`, a registered theme's id, a theme object, or a `createTheme` result | `dark` | Pass an object to fully customize colors/fonts; see *Themes from a few choices*. |
 | `renderer` | renderer **class** | native | A renderer class to instantiate; omit for the built-in native renderer (default). The multi-renderer port (`IChartRenderer`) stays open — pass any class implementing it. |
@@ -499,6 +500,18 @@ The theme is written once per page in the `vela.theme` cascade layer, keyed by a
 
 ```css
 [data-vela-theme] { --vela-accent: #7c3aed; }
+```
+
+The floating chart and pane controls follow the theme's `surface-elev`, `fg`, `border`
+and `radius-md` tokens. To change just the tint and blur in one chart, scope your CSS
+to its container. Excluding `.vela-control-solo` keeps the standalone expand and restore
+buttons clear.
+
+```css
+#chart .vela-control-cluster:not(.vela-control-solo) {
+  background: color-mix(in srgb, var(--vela-surface-elev) 80%, transparent);
+  backdrop-filter: blur(4px);
+}
 ```
 
 ### Capability-gated options

@@ -3,6 +3,11 @@ import type { Drawing, Projector } from '../../../core/drawings';
 /** Pixel tolerance for grabbing a drawing body / handle. */
 export const HIT_TOLERANCE = 6;
 
+/** Is (x,y) on the plot? Drawings paint clipped to it, so a point on an axis strip never hits one. */
+export function inPlot(x: number, y: number, proj: Projector): boolean {
+    return x >= 0 && y >= 0 && x <= proj.width && y <= proj.height;
+}
+
 /**
  * The topmost drawing whose body is within `tol` px of (x,y), searching front→back
  * (highest z first). Hidden drawings are skipped. `drawings` is expected in ascending
@@ -15,6 +20,7 @@ export function topDrawingAt(
     proj: Projector,
     tol = HIT_TOLERANCE,
 ): Drawing | null {
+    if (!inPlot(x, y, proj)) return null;
     for (let i = drawings.length - 1; i >= 0; i -= 1) {
         const d = drawings[i]!;
         if (!d.visible) continue;
