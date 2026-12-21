@@ -14,6 +14,7 @@ All notable changes to Vela, newest first.
 - **Drawings at the plot edge no longer cover the axes.** A drawing that reaches the right or bottom edge of the plot no longer takes a press or the hover cursor on the price or time scale, so you can drag the scale there.
 - **The `height` option sizes the chart.** `new Vela(container, { height })` used to accept a height and ignore it, so a container with no height of its own showed a blank chart. A number now sets the container's height in pixels, and a string sets any CSS length, such as `'60vh'`. Without the option, the container keeps the height your CSS gives it.
 - **A drawing's quick toolbar fits a narrow chart.** The toolbar was one row however wide it grew, so on a narrow chart, such as a phone in portrait, a long toolbar ran past the chart's edge and its last buttons (settings, lock, delete and more) were cut off out of reach. It now stays inside the chart and wraps onto a second row when it has to, with those four buttons kept together. On a chart wide enough for one row nothing changes.
+- **Drawing settings have even side margins on mobile.** The panel opens 12 px from each side of the chart, wherever the drawing sits.
 
 ## [0.11.3]
 
