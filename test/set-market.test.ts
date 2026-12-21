@@ -949,6 +949,50 @@ describe('setMarket — in-place market switch', () => {
         expect(events).toEqual([]);
     });
 
+    it('a history reload during a symbol switch publishes the new market once its candles arrive', async () => {
+        const feed = new SwitchFeed();
+        feed.gatedLoads.add('AAA');
+        feed.gatedLoads.add('BBB');
+        const renderer = new FakeRenderer();
+        const chart = make({ symbol: 'AAA', timeframe: '1', bars: 50, volume: false }, { renderer, engines: [], dataFeed: feed });
+        const events: unknown[] = [];
+        chart.on('market:changed', (e) => events.push({ ...e, close: renderer.bars[0]?.close }));
+
+        // A saved workspace replaces the cached market while it loads. Account access then
+        // arrives, so the host reloads the same market at the member's history depth.
+        const restored = chart.setMarket({ symbol: 'BBB' });
+        const deeper = chart.setMarket({ bars: 51 });
+        const reloaded = chart.setMarket({ bars: 50 });
+        expect(events).toEqual([]);
+        feed.release();
+        await Promise.all([restored, deeper, reloaded]);
+
+        expect(renderer.loading).toBe(false);
+        expect(renderer.bars[0]?.close).toBe(PRICE.BBB);
+        await chart.setMarket({ bars: 40 });
+        expect(events).toEqual([{ symbol: 'BBB', timeframe: '1', prev: { symbol: 'AAA', timeframe: '1' }, close: PRICE.BBB }]);
+    });
+
+    it('a newer symbol selected as history arrives replaces the pending market change', async () => {
+        const feed = new SwitchFeed();
+        const renderer = new FakeRenderer();
+        const chart = make({ symbol: 'AAA', timeframe: '1', volume: false }, { renderer, engines: [], dataFeed: feed });
+        await chart.ready();
+        const events: string[] = [];
+        chart.on('market:changed', ({ symbol }) => events.push(symbol));
+        let latest: Promise<void> | undefined;
+        chart.on('load:end', ({ symbol }) => {
+            if (symbol === 'BBB') latest = chart.setMarket({ symbol: 'CCC' });
+        });
+
+        const restored = chart.setMarket({ symbol: 'BBB' });
+        await chart.setMarket({ bars: 100 });
+        await restored;
+        await latest;
+        expect(renderer.bars[0]?.close).toBe(PRICE.CCC);
+        expect(events).toEqual(['CCC']);
+    });
+
     it('rapid double switch: the last call wins, the superseded one resolves silently', async () => {
         const feed = new SwitchFeed();
         feed.gatedLoads.add('SLOW');
@@ -1175,16 +1219,24 @@ describe('load states — the cleared chart + the loading affordance', () => {
         expect(renderer.loading).toBe(false);
     });
 
-    it('a failed load still ends the affordance (empty chart, no eternal dots)', async () => {
+    it('a failed switch ends loading and only announces the new symbol when its retry succeeds', async () => {
         const feed = new SwitchFeed();
         feed.failLoads.add('DOWN');
         const renderer = new FakeRenderer();
         const chart = make({ symbol: 'AAA', timeframe: '60', volume: false }, { renderer, engines: [], dataFeed: feed });
         await chart.ready();
 
+        const events: unknown[] = [];
+        chart.on('market:changed', (e) => events.push(e));
         await expect(chart.setMarket({ symbol: 'DOWN' })).rejects.toThrow();
         expect(renderer.bars).toEqual([]); // blanked at the switch; nothing came back
         expect(renderer.loading).toBe(false);
+        expect(events).toEqual([]);
+
+        feed.failLoads.clear();
+        await chart.setMarket({ bars: 60 });
+        await chart.setMarket({ bars: 40 });
+        expect(events).toEqual([{ symbol: 'DOWN', timeframe: '60', prev: { symbol: 'AAA', timeframe: '60' } }]);
     });
 
     it('a parked load (no venue serves the symbol) drops the affordance instead of promising bars', async () => {
