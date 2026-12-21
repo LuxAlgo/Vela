@@ -11,6 +11,7 @@ All notable changes to Vela, newest first.
 - **Binance TradFi perpetuals are listed.** The built-in Binance provider now offers the perpetuals on stocks, commodities and other traditional markets, such as gold (`XAUUSDT.P`), in the symbol search like every other perpetual. Before, they only opened when typed in full as `BINANCE:XAUUSDT.P`.
 - **Favorite timeframes respond to quick clicks.** If the previous chart finishes loading while you press another favorite, the chart switches to your latest choice.
 - **Restored charts show the correct symbol.** If a history reload interrupted a symbol switch, the picker and legend could keep the previous symbol after the new candles appeared.
+- **Drawings at the plot edge no longer cover the axes.** A drawing that reaches the right or bottom edge of the plot no longer takes a press or the hover cursor on the price or time scale, so you can drag the scale there.
 
 ## [0.11.3]
 
