@@ -502,6 +502,18 @@ The theme is written once per page in the `vela.theme` cascade layer, keyed by a
 [data-vela-theme] { --vela-accent: #7c3aed; }
 ```
 
+The floating chart and pane controls follow the theme's `surface-elev`, `fg`, `border`
+and `radius-md` tokens. To change just the tint and blur in one chart, scope your CSS
+to its container. Excluding `.vela-control-solo` keeps the standalone expand and restore
+buttons clear.
+
+```css
+#chart .vela-control-cluster:not(.vela-control-solo) {
+  background: color-mix(in srgb, var(--vela-surface-elev) 80%, transparent);
+  backdrop-filter: blur(4px);
+}
+```
+
 ### Capability-gated options
 
 Some options only take effect when the active backend supports them. **`glow` is WebGL2-only** — it is silently ignored on the canvas2d backend. If you force `nativeBackend: 'canvas2d'`, glow has no effect.
