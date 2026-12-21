@@ -626,6 +626,12 @@ export class UserDrawingController implements IDrawingsRendererPort {
         return this.interaction.claim(x, y);
     }
 
+    /** Is a press at (x,y) on a locked drawing (and in no mode that captures the press)? */
+    lockedAt(x: number, y: number): boolean {
+        if (this.measureMode || this.eraserMode || this.magnifierChipAt(x, y)) return false;
+        return this.interaction.lockedAt(x, y);
+    }
+
     /** The topmost visible (unlocked) magnifier whose timeframe chip contains (x, y) —
      *  the chip's rect is what the painter measured last frame. */
     private magnifierChipAt(x: number, y: number): Magnifier | null {

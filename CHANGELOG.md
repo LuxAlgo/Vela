@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Changed
+
+- **Dragging on a locked drawing pans the chart.** A locked drawing no longer blocks the pan when you press on it and drag. A click without a drag still selects it and opens its toolbar.
+
 ## [0.11.3]
 
 ### Added
