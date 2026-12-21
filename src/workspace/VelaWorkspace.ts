@@ -9,7 +9,7 @@
 // undo-history are per-cell; everything else is shared.
 import type { DataProvider } from '../core/ports/DataProvider';
 import type { ScriptingEngine } from '../core/ports/ScriptingEngine';
-import type { VelaTheme, NativeBackend, VelaOptions } from '../core/options';
+import { normalizeMaxDevicePixelRatio, type VelaTheme, type NativeBackend, type VelaOptions } from '../core/options';
 import type { VelaShellOptions } from '../widget/shell-options';
 import { resolveTheme } from '../core/theme';
 import { TypedEventBus } from '../core/events/EventBus';
@@ -578,6 +578,8 @@ export class VelaWorkspace {
     private extState: Record<string, unknown> = {};
     /** The single grid-wide attribution mark — re-inked on a live theme swap. */
     private attributionMark: HTMLElement | null = null;
+    /** Explicit workspace-level suspend state (`ws.suspend()` / `ws.resume()`). */
+    private suspendedFlag = false;
     private readonly onRootKeydown = (ev: KeyboardEvent): void => this.routeTyping(ev);
     /** Follows the shell's surfaces as they open and close. Side panels are left out: Esc
      *  does not close them. */
@@ -1120,7 +1122,9 @@ export class VelaWorkspace {
         const gridEl = this.gridEl;
         const grid = gridEl.getBoundingClientRect();
         const win = gridEl.ownerDocument.defaultView;
-        const dpr = win?.devicePixelRatio ?? 1;
+        const rawDpr = win?.devicePixelRatio ?? 1;
+        const cap = normalizeMaxDevicePixelRatio(this.opts.maxDevicePixelRatio);
+        const dpr = cap !== null ? Math.min(rawDpr, cap) : rawDpr;
         const gapColor = win ? win.getComputedStyle(gridEl).backgroundColor : '';
         const tiles: LayoutShotTile[] = [];
         for (const cell of cells) {
@@ -1798,6 +1802,36 @@ export class VelaWorkspace {
         this.splitters.layout(); // each cell's renderer follows its own ResizeObserver
     }
 
+    /** Whether the workspace is currently suspended via {@link suspend}. */
+    get suspended(): boolean {
+        return this.suspendedFlag;
+    }
+
+    /**
+     * Suspend every live cell's chart (stops live sessions and shrinks canvas backing stores)
+     * until {@link resume}. Safe to call repeatedly.
+     */
+    suspend(): this {
+        if (this.suspendedFlag || this.destroyed) return this;
+        this.suspendedFlag = true;
+        for (const cell of this.cellsById.values()) cell.chart.suspend();
+        return this;
+    }
+
+    /**
+     * Resume the workspace: restarts live sessions, heals missed bars, and restores canvases
+     * on visible cells while keeping cells hidden behind a maximized cell renderer-suspended.
+     */
+    resume(): this {
+        if (!this.suspendedFlag || this.destroyed) return this;
+        this.suspendedFlag = false;
+        for (const [id, cell] of this.cellsById) {
+            cell.chart.resume();
+            if (this.hiddenByMaximize(id)) cell.chart.renderer.setSuspended(true);
+        }
+        return this;
+    }
+
     /** Show a toast over the grid — the same surface the shell's own notices use
      *  (alerts, script errors) and the one contributions reach via `ctx.toast`. */
     toast(message: string, kind: 'info' | 'success' | 'error' = 'info', durationMs = 3000): void {
@@ -2087,13 +2121,12 @@ export class VelaWorkspace {
     }
 
     /** Overlay the maximize presentation on the freshly applied grid: the maximized cell
-     *  spans the full track grid and its siblings leave the layout (`display: none`).
-     *  Their charts stay alive and keep the canvases they had (the renderer skips a
-     *  0×0 resize), so restoring is instant. They must not span the grid beneath the
-     *  maximized cell: every one of them would resize its canvases to the full grid,
-     *  multiplying the canvas memory by the cell count (a 2×2 phone layout goes past
-     *  iOS Safari's limit and the tab is killed). Out of the layout, they also leave no
-     *  implicit rows behind to steal height from the maximized cell.
+     *  spans the full track grid and its siblings leave the layout (`display: none`) with
+     *  their renderers suspended (canvases shrunk and scheduler paused to reclaim memory).
+     *  Restoring un-suspends them and repaints synchronously. They must not span the grid
+     *  beneath the maximized cell: every one of them would resize its canvases to the full
+     *  grid, multiplying the canvas memory by the cell count. Out of the layout, they also
+     *  leave no implicit rows behind to steal height from the maximized cell.
      *  The splitter strips and the active ring hide via the `data-maximized` rules. */
     private applyMaximizePresentation(): void {
         const maxId = this.maximizedId;
@@ -2101,10 +2134,12 @@ export class VelaWorkspace {
         else delete this.gridEl.dataset.maximized;
         for (const [id, cell] of this.cellsById) {
             const style = cell.host.style;
+            const hidden = this.hiddenByMaximize(id);
             // applyGrid just re-derived each slot's own gridArea — only override while maximized.
             if (maxId === id) style.gridArea = '1 / 1 / -1 / -1';
             style.zIndex = maxId === id ? '5' : '';
-            style.display = this.hiddenByMaximize(id) ? 'none' : '';
+            style.display = hidden ? 'none' : '';
+            if (!this.suspendedFlag) cell.chart.renderer.setSuspended(hidden);
         }
     }
 
@@ -2247,6 +2282,7 @@ export class VelaWorkspace {
             // place, so a handler's restore (e.g. re-adding external indicators) lands
             // on a cell the workspace fully knows. Runs muted (no undo entries).
             cell.restorePersistedExt();
+            if (this.suspendedFlag) cell.chart.suspend();
             this.events.emit('cell:created', { id });
         }
         // DOM order = slot order (auto-flow layouts place row-major by child order).
