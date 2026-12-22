@@ -1521,7 +1521,7 @@ export class NativeRenderer implements IChartRenderer {
             if (canvas && canvas.width > 0 && canvas.height > 0) ctx.drawImage(canvas, 0, 0);
         }
         if (frame) {
-            for (const lg of this.plot?.querySelectorAll('[data-vela-pane]') ?? []) rasterizeOverlay(ctx, lg, frame);
+            this.inputsUI.rasterizeLegends(ctx, frame);
             for (const el of hostMarked) {
                 if (el.getAttribute('data-vela-screenshot') !== 'under') rasterizeOverlay(ctx, el, frame);
             }

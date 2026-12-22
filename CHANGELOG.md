@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Chart screenshots omit hidden indicators.** Their names and crossed-out eye icons stay on the chart so you can show them again, but no longer appear in the image.
+
 ## [0.11.5]
 
 ### Fixed
