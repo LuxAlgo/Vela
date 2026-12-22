@@ -18,6 +18,7 @@ import {
 } from './IndicatorInputsDialog';
 import { css } from '@luxalgo/vela-ui/css';
 import { stopAnimations } from './stop-animations';
+import { rasterizeOverlay, type OverlayRasterFrame } from './dom-raster';
 import type { IndicatorPresetsUi } from '../../core/indicator-presets';
 
 export type { InputsUIChange } from './IndicatorInputsDialog';
@@ -1137,6 +1138,31 @@ export class InputsUI {
         style.id = 'vela-ind-status-kf';
         style.textContent = STATUS_KEYFRAMES;
         document.head.appendChild(style);
+    }
+
+    /** Keep dimmed rows available on the chart, but close their gaps in the export.
+     *  Walk each legend in display order without moving or hiding live controls. */
+    rasterizeLegends(ctx: CanvasRenderingContext2D, frame: OverlayRasterFrame): void {
+        const hidden = new Set<Element>();
+        for (const row of this.rows.values()) {
+            if (row.hidden) hidden.add(row.el);
+        }
+        for (const legend of this.legends.values()) {
+            if (!hidden.size) {
+                rasterizeOverlay(ctx, legend, frame);
+                continue;
+            }
+            let skipped = 0;
+            for (const el of legend.children) {
+                if (hidden.has(el)) {
+                    skipped += el.getBoundingClientRect().height;
+                    continue;
+                }
+                // The folded chip counts hidden indicators too.
+                if (el === this.foldToggle && (this.legendFolded || this.rows.size - hidden.size < 2)) continue;
+                rasterizeOverlay(ctx, el, { ...frame, top: frame.top + skipped });
+            }
+        }
     }
 
     /** Mark a row hidden/shown — swaps the eye glyph and dims the row; does NOT remove it. */
