@@ -161,6 +161,7 @@ export class CellControls {
         b.type = 'button';
         b.title = title;
         b.setAttribute('aria-label', title);
+        b.setAttribute('data-icon', iconId);
         b.className = opts.selected === true ? 'vela-cc-btn vela-cc-on' : 'vela-cc-btn';
         b.innerHTML = icon(iconId);
         b.addEventListener('click', (e) => {
