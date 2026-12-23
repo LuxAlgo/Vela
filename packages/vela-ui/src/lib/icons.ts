@@ -182,7 +182,7 @@ registerIcon('burger', S('<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>'));
 registerIcon('info', S('<path d="M8 7.4v4.4"/><circle cx="8" cy="4.6" r="0.9" fill="currentColor" stroke="none"/>'));
 // The help mark's glyph, a question mark drawn the same way: the badge draws the circle.
 registerIcon('help', S('<path d="M6.1 6a1.9 1.9 0 1 1 2.85 1.65c-.6.3-.95.7-.95 1.25v.45"/><circle cx="8" cy="11.5" r="0.9" fill="currentColor" stroke="none"/>'));
-registerIcon('reset', S('<path d="M2 8a6 6 0 1 0 6-6 6.5 6.5 0 0 0-4.5 1.83L2 5.33"/><path d="M2 2v3.33h3.33"/>'));
+registerIcon('reset', S('<path d="M2.5 8A5.5 5.5 0 1 0 8 2.5 6 6 0 0 0 3.875 4.175L2.5 5.55M2.5 2.5v3.05h3.05"/>'));
 
 // ── status glyphs (toasts, notices) ──
 registerIcon('circle-check', S('<circle cx="8" cy="8" r="6.2"/><path d="m5.4 8.2 1.8 1.8 3.4-3.7"/>'));

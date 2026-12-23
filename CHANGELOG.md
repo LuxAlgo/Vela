@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Sharper chart and pane controls.** Icons stay clear at fractional display scales while the chart behind the buttons remains softly blurred. The reset arrow matches the size and stroke of the expand icon and looks smoother at normal and reduced browser zoom.
+
 ## [0.11.5]
 
 ### Fixed
