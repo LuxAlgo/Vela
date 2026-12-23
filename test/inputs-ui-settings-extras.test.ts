@@ -14,7 +14,7 @@ const EXECUTION: InputSchema = {
     defval: 'On bar close',
     options: ['On bar close', 'On order fill', 'On realtime bar tick'],
     multiple: { separator: ', ', locked: ['On bar close'] },
-    group: 'Detalization and execution',
+    group: 'Execution timing',
 };
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -232,13 +232,13 @@ describe('IndicatorInputsDialog — help mark on a section heading', () => {
 
     it('shows no mark without groupHelp', () => {
         openDialog({ props: [EXECUTION] });
-        expect(markOf(heading('Detalization and execution'))).toBeNull();
+        expect(markOf(heading('Execution timing'))).toBeNull();
     });
 
     it('shows the text as the tooltip and the accessible name', async () => {
         vi.useFakeTimers();
         openDialog({ props: [{ ...EXECUTION, groupHelp: { text: 'How orders fill.' } }] });
-        const mark = markOf(heading('Detalization and execution'))!;
+        const mark = markOf(heading('Execution timing'))!;
         expect(mark.tagName).toBe('SPAN');
         expect(mark.getAttribute('aria-label')).toBe('How orders fill.');
         expect(mark.innerHTML).toContain('<svg');
@@ -252,7 +252,7 @@ describe('IndicatorInputsDialog — help mark on a section heading', () => {
 
     it('links an https URL into a new tab that cannot reach back', () => {
         openDialog({ props: [{ ...EXECUTION, groupHelp: { text: 'Broker emulator', url: 'https://example.com/help' } }] });
-        const mark = markOf(heading('Detalization and execution'))! as HTMLAnchorElement;
+        const mark = markOf(heading('Execution timing'))! as HTMLAnchorElement;
         expect(mark.tagName).toBe('A');
         expect(mark.href).toBe('https://example.com/help');
         expect(mark.target).toBe('_blank');
@@ -261,7 +261,7 @@ describe('IndicatorInputsDialog — help mark on a section heading', () => {
 
     it('names a link that has no text', () => {
         openDialog({ props: [{ ...EXECUTION, groupHelp: { url: 'http://example.com/' } }] });
-        const mark = markOf(heading('Detalization and execution'))!;
+        const mark = markOf(heading('Execution timing'))!;
         expect(mark.tagName).toBe('A');
         expect(mark.getAttribute('aria-label')).toBe('Help');
     });
