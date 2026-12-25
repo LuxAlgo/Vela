@@ -154,6 +154,12 @@ export class TimeframeDrawer {
 
     open(): void {
         this.relabel();
+        this.refresh();
+        this.drawer.show();
+    }
+
+    /** Reproject the current choices, including when metadata arrives while open. */
+    refresh(): void {
         const tf = this.opts.currentTimeframe();
         const range = this.opts.activeRange();
         const unavailable = new Set(this.opts.unavailableTimeframes?.() ?? []);
@@ -166,7 +172,6 @@ export class TimeframeDrawer {
             else delete chip.dataset.active;
             chip.disabled = unavailable.has(id);
         }
-        this.drawer.show();
     }
 
     close(): void {
