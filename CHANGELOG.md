@@ -8,6 +8,12 @@ All notable changes to Vela, newest first.
 
 - **Timeframe controls refresh when provider capabilities change.** An open mobile drawer reflects newly available metadata, and registering, replacing, or removing a data provider refreshes the active chart’s timeframe choices.
 
+## [0.11.7]
+
+### Changed
+
+- **Dense heatmaps pan and zoom without stutter.** On a large chart zoomed far out, a heatmap held the chart up for a moment about every half screen of a drag, because it prepared its whole picture again. It now prepares only the candles and prices that come into view, so moving the chart stays smooth however much the heatmap shows. Zooming to another level of detail, and new data landing on several candles at once, cost less too. The picture is the same, except that the `surface` mark no longer shows a line of slightly wrong pixels that a drag could leave.
+
 ## [0.11.6]
 
 ### Fixed

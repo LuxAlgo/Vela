@@ -49,12 +49,113 @@ function isEmpty(v: number): boolean {
     return v < HEAT_EMPTY_BELOW;
 }
 
-function poolPair(a: number, b: number, how: HeatmapAggregate): number {
-    if (isEmpty(a)) return b;
-    if (isEmpty(b)) return a;
-    if (how === 'last') return b;
-    if (how === 'mean') return (a + b) / 2;
-    return Math.abs(b) > Math.abs(a) ? b : a;
+/** The bits of the empty marker. */
+const EMPTY_CELL = new Int32Array(new Float32Array([HEAT_EMPTY]).buffer)[0]!;
+/** One more than the bits of the least value that is not an empty cell, negated. */
+const EMPTY_BITS = -1 - new Int32Array(new Float32Array([HEAT_EMPTY_BELOW]).buffer)[0]!;
+
+// Pooling keeps, of two values, the one farthest from zero (the first when they are as far),
+// and a value over an empty cell. It works on the bits of the values. In a book of orders
+// the larger of two neighbours is anyone's guess, a processor guesses a condition on it wrong
+// half of the time, and that was most of the cost of drawing a dense heatmap at a new zoom.
+// Without its sign, a float's bits order as the float does, so the choice can be a mask:
+//   size(v)  = the bits without the sign, plus one; 0 for an empty cell
+//   farther  = all ones where size(first) < size(second)
+// (Written out in each loop: they run for every cell in view.)
+
+/** Pool `b` into `a`, cell by cell, from the place `at` of `a` on. */
+function poolFarthest(a: Int32Array, at: number, b: Int32Array): void {
+    const n = b.length;
+    for (let i = 0; i < n; i += 1) {
+        const x = a[at + i]!;
+        const y = b[i]!;
+        const sx = ((x & 0x7fffffff) + 1) & ~((x >> 31) & ~((x + EMPTY_BITS) >> 31));
+        const sy = ((y & 0x7fffffff) + 1) & ~((y >> 31) & ~((y + EMPTY_BITS) >> 31));
+        const farther = (sx - sy) >> 31;
+        a[at + i] = (y & farther) | (x & ~farther);
+    }
+}
+
+/** Pool `count` pairs of `src`, from `from` on, into `out`, from `at` on. The two may be the same array when `at <= from`. */
+function poolPairs(out: Int32Array, at: number, count: number, src: Int32Array, from: number): void {
+    for (let o = 0; o < count; o += 1) {
+        const x = src[from + 2 * o]!;
+        const y = src[from + 2 * o + 1]!;
+        const sx = ((x & 0x7fffffff) + 1) & ~((x >> 31) & ~((x + EMPTY_BITS) >> 31));
+        const sy = ((y & 0x7fffffff) + 1) & ~((y >> 31) & ~((y + EMPTY_BITS) >> 31));
+        const farther = (sx - sy) >> 31;
+        out[at + o] = (y & farther) | (x & ~farther);
+    }
+}
+
+let scratch = new Int32Array(0);
+
+/**
+ * Write `count` rows to `out`, from `at` on, each pooling `each` rows (a power of two) of
+ * `src`. The first row pools the rows of `src` from `from` on: `src` may start after it, or
+ * end before the last one, and what it does not have counts as empty.
+ */
+export function poolRows(out: Int32Array, at: number, count: number, src: Int32Array, from: number, each: number): void {
+    let rows = src;
+    let first = from;
+    let n = count * each;
+    // Many rows to a pixel and few of them in the column (a fine step seen from far): what
+    // the column has is less work than halving mostly nothing.
+    if (n > 2 * src.length) {
+        for (let o = 0; o < count; o += 1) {
+            const to = Math.min(src.length, from + (o + 1) * each);
+            let best = EMPTY_CELL;
+            let size = 0;
+            for (let i = Math.max(0, from + o * each); i < to; i += 1) {
+                const v = src[i]!;
+                const sv = ((v & 0x7fffffff) + 1) & ~((v >> 31) & ~((v + EMPTY_BITS) >> 31));
+                if (sv <= size) continue;
+                best = v;
+                size = sv;
+            }
+            out[at + o] = best;
+        }
+        return;
+    }
+    if (from < 0 || from + n > src.length) {
+        if (scratch.length < n) scratch = new Int32Array(n);
+        scratch.fill(EMPTY_CELL, 0, n);
+        const lo = Math.max(0, from);
+        const hi = Math.min(src.length, from + n);
+        if (hi > lo) scratch.set(src.subarray(lo, hi), lo - from);
+        rows = scratch;
+        first = 0;
+    } else if (each > 2 && scratch.length < n / 2) scratch = new Int32Array(n / 2);
+    while (n > count * 2) {
+        n /= 2;
+        poolPairs(scratch, 0, n, rows, first);
+        rows = scratch;
+        first = 0;
+    }
+    poolPairs(out, at, count, rows, first);
+}
+
+/** The bits of a column's values. */
+export function bitsOf(values: Float32Array): Int32Array {
+    return new Int32Array(values.buffer, values.byteOffset, values.length);
+}
+
+/** Combine the values `b` into `values`, from its place `at` on. */
+function poolInto(values: Float32Array, at: number, b: Float32Array, how: HeatmapAggregate): void {
+    const n = b.length;
+    if (how === 'last') {
+        for (let i = 0; i < n; i += 1) {
+            const y = b[i]!;
+            if (y >= HEAT_EMPTY_BELOW) values[at + i] = y;
+        }
+    } else if (how === 'mean') {
+        for (let i = 0; i < n; i += 1) {
+            const y = b[i]!;
+            if (y < HEAT_EMPTY_BELOW) continue;
+            const x = values[at + i]!;
+            values[at + i] = x < HEAT_EMPTY_BELOW ? y : (x + y) / 2;
+        }
+    } else poolFarthest(bitsOf(values), at, bitsOf(b));
 }
 
 export class HeatmapGrid {
@@ -71,7 +172,10 @@ export class HeatmapGrid {
      *  dropping the oldest columns raises it, without renumbering the columns kept. */
     private base = 0;
     private pooled: Array<Map<number, HeatmapColumnData | null>> = [];
-    private journal: Array<{ version: number; lo: number; hi: number }> = [];
+    /** The latest changes: columns `lo` to `hi` changed in the versions `from` to `version`. */
+    private journal: Array<{ from: number; version: number; lo: number; hi: number }> = [];
+    /** The version at which someone last asked what changed. */
+    private readAt = 0;
     private listeners = new Set<() => void>();
     private ver = 0;
     private struct = 0;
@@ -353,9 +457,10 @@ export class HeatmapGrid {
      * too old for the journal).
      */
     changedSince(version: number): HeatmapChange[] | 'all' | null {
+        this.readAt = this.ver;
         if (version === this.ver) return null;
         const j = this.journal;
-        if (j.length === 0 || j[0]!.version > version + 1) return 'all';
+        if (j.length === 0 || j[0]!.from > version + 1) return 'all';
         const out: HeatmapChange[] = [];
         for (const e of j) {
             if (e.version <= version) continue;
@@ -509,10 +614,7 @@ export class HeatmapGrid {
         const rowEnd = Math.max(a.row0 + a.values.length, b.row0 + b.values.length);
         const values = new Float32Array(rowEnd - row0).fill(HEAT_EMPTY);
         values.set(a.values, a.row0 - row0);
-        const off = b.row0 - row0;
-        const how = this.aggregate;
-        const bv = b.values;
-        for (let i = 0; i < bv.length; i += 1) values[off + i] = poolPair(values[off + i]!, bv[i]!, how);
+        poolInto(values, b.row0 - row0, b.values, this.aggregate);
         return { row0, values };
     }
 
@@ -555,8 +657,31 @@ export class HeatmapGrid {
 
     private log(lo: number, hi: number): void {
         this.ver += 1;
-        this.journal.push({ version: this.ver, lo, hi });
-        if (this.journal.length > JOURNAL_SIZE) this.journal.shift();
+        this.journal.push({ from: this.ver, version: this.ver, lo, hi });
+        if (this.journal.length > JOURNAL_SIZE) this.shorten();
+    }
+
+    /**
+     * Make room in the journal. Changes to neighbouring columns that nobody has asked about
+     * yet become one entry: a source that writes a long history column by column between two
+     * frames leaves one span, not more entries than the journal holds. (Never across a
+     * version someone has read up to: they would be told again of what they have.) Only when
+     * nothing can be joined is the oldest entry given up.
+     */
+    private shorten(): void {
+        const out: typeof this.journal = [];
+        for (const e of this.journal) {
+            const l = out[out.length - 1];
+            // (A change of everything, `-Infinity`, stays by itself: whoever read it must not be
+            // told of everything again.)
+            if (l && l.from > this.readAt && l.lo !== -Infinity && e.lo !== -Infinity && e.lo <= l.hi + 1 && e.hi >= l.lo - 1) {
+                l.version = e.version;
+                l.lo = Math.min(l.lo, e.lo);
+                l.hi = Math.max(l.hi, e.hi);
+            } else out.push(e);
+        }
+        if (out.length > JOURNAL_SIZE) out.shift();
+        this.journal = out;
     }
 
     private touchAll(): void {
