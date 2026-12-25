@@ -633,19 +633,23 @@ export class CanvasHeatPainter implements HeatPainter {
         const half = stride >> 1;
 
         // The surface blends each pixel between two columns' values at its row. Those are
-        // the same for every pixel of a pixel row: worked out once per row, per column.
-        let first = cols;
-        let last = -1;
-        for (let i = 0; i < xRunCount; i += 1) {
-            const c = xRuns[i * 3]!;
-            if (c < first) first = c;
-            if (c > last) last = c;
-        }
-        first = Math.max(0, first - 1);
-        last = Math.min(cols - 1, last + 1);
-        if (surface && this.rowValues.length < cols) this.rowValues = new Float32Array(cols);
-        const rowValues = this.rowValues;
+        // the same for every pixel of a pixel row: worked out once per row, per column in
+        // view and the one on each side of it. (The window wraps around: past its last
+        // column comes its first.)
         const top = cols - 1;
+        const blended: number[] = [];
+        if (surface) {
+            if (this.rowValues.length < cols) this.rowValues = new Float32Array(cols);
+            const near = new Set<number>();
+            for (let i = 0; i < xRunCount; i += 1) {
+                const c = xRuns[i * 3]!;
+                near.add(c === 0 ? top : c - 1);
+                near.add(c);
+                near.add(c === top ? 0 : c + 1);
+            }
+            blended.push(...near);
+        }
+        const rowValues = this.rowValues;
 
         for (let j = 0; j < height; j += 1) {
             const off = j * width;
@@ -658,7 +662,7 @@ export class CanvasHeatPainter implements HeatPainter {
             }
             const lutOff = split && ymap[py * 2 + 1]! < 0 ? LUT_SIZE : 0;
             const r = wc | 0;
-            if (surface) for (let c = first; c <= last; c += 1) rowValues[c] = blendRows(data, c * rows, rows, wc);
+            for (let k = 0; k < blended.length; k += 1) rowValues[blended[k]!] = blendRows(data, blended[k]! * rows, rows, wc);
             for (let i = 0; i < width; i += 1) {
                 const at = off + i;
                 buf[at] = 0;
@@ -675,8 +679,8 @@ export class CanvasHeatPainter implements HeatPainter {
                         // Blend toward the neighbouring column, from this column's center to the next one's.
                         const cx = xc - 0.5;
                         const cf = Math.floor(cx);
-                        const a = rowValues[cf < 0 ? 0 : cf]!;
-                        const b = rowValues[cf >= top ? top : cf + 1]!;
+                        const a = rowValues[cf < 0 ? top : cf]!;
+                        const b = rowValues[cf === top ? 0 : cf + 1]!;
                         v = a < HEAT_EMPTY_BELOW ? b : b < HEAT_EMPTY_BELOW ? a : a + (b - a) * (cx - cf);
                     }
                 }
@@ -740,14 +744,14 @@ export class CanvasHeatPainter implements HeatPainter {
 
 /**
  * A column's value at a row coordinate, blended from the row's center toward the next
- * row's. `base` is the column's offset in the window. A missing neighbour leaves the
- * other value as it is; the empty marker when both are missing.
+ * row's. `base` is the column's offset in the window, whose rows wrap around. A missing
+ * neighbour leaves the other value as it is; the empty marker when both are missing.
  */
 function blendRows(data: Float32Array, base: number, rows: number, wc: number): number {
     const rc = wc - 0.5;
     const fl = Math.floor(rc);
-    const va = data[base + (fl < 0 ? 0 : fl)]!;
-    const vb = data[base + (fl + 1 >= rows ? rows - 1 : fl + 1)]!;
+    const va = data[base + (fl < 0 ? rows - 1 : fl)]!;
+    const vb = data[base + (fl + 1 === rows ? 0 : fl + 1)]!;
     if (va < HEAT_EMPTY_BELOW) return vb;
     if (vb < HEAT_EMPTY_BELOW) return va;
     return va + (vb - va) * (rc - fl);
