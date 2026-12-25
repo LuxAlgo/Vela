@@ -20,8 +20,9 @@ export function shaderPixel(frame: HeatFrame, scale: ResolvedScale, look: HeatLo
     const blendRows = (c: number, wc: number): number => {
         const rc = f(wc - 0.5);
         const fl = Math.floor(rc);
-        const va = cell(c, clamp(fl, 0, win.rows - 1));
-        const vb = cell(c, clamp(fl + 1, 0, win.rows - 1));
+        const below = fl < 0 ? win.rows - 1 : fl;
+        const va = cell(c, below);
+        const vb = cell(c, below + 1 === win.rows ? 0 : below + 1);
         if (va < EMPTY_BELOW) return vb;
         if (vb < EMPTY_BELOW) return va;
         return f(va + f(f(vb - va) * f(rc - fl)));
@@ -39,8 +40,9 @@ export function shaderPixel(frame: HeatFrame, scale: ResolvedScale, look: HeatLo
             if (mark === 4 && out.v >= EMPTY_BELOW) {
                 const cx = f(out.xs[0] - 0.5);
                 const cf = Math.floor(cx);
-                const a = blendRows(clamp(cf, 0, win.cols - 1), out.ys[0]);
-                const b = blendRows(clamp(cf + 1, 0, win.cols - 1), out.ys[0]);
+                const left = cf < 0 ? win.cols - 1 : cf;
+                const a = blendRows(left, out.ys[0]);
+                const b = blendRows(left + 1 === win.cols ? 0 : left + 1, out.ys[0]);
                 out.v = a < EMPTY_BELOW ? b : b < EMPTY_BELOW ? a : f(a + f(f(b - a) * f(cx - cf)));
             }
         }
