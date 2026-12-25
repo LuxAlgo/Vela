@@ -4,7 +4,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { getNativeIndicator, unregisterNativeIndicator, type NativeIndicatorContext } from '../src/core/native-indicators/NativeIndicator';
 import { defineHeatmap, HeatmapGrid, type HeatmapColumn, type HeatmapSourceContext } from '../src/heatmap';
-import { frameCellAt, HeatFramer, windowValue } from '../src/heatmap/frame';
+import { frameCellAt, HeatFramer, slotOf, windowValue, type HeatWindow } from '../src/heatmap/frame';
+import { HEAT_EMPTY } from '../src/heatmap/grid';
 import { gapOf, type HeatmapPayload } from '../src/heatmap/layer';
 import { HEATMAP_OVERLAY_ID } from '../src/heatmap/overlay';
 import { buildLut, LUT_SIZE } from '../src/heatmap/palettes';
@@ -125,6 +126,44 @@ describe('HeatmapGrid columns', () => {
         g.set([]);
         expect(g.changedSince(v)).toBe('all');
         expect(g.structure).toBe(structure + 1);
+    });
+
+    it('keeps telling a slow reader the columns that changed, however many writes it missed', () => {
+        const g = new HeatmapGrid({ rows: { step: 1 } });
+        g.set(Array.from({ length: 1000 }, (_, i) => ({ time: T0 + i * MIN, values: [i] })));
+        // (A reader that took all of it at once, and has not asked what changed yet.)
+        const v = g.version;
+        // Two hundred columns written one by one, and a live one among them.
+        for (let i = 0; i < 200; i += 1) g.add({ time: T0 + (500 - i) * MIN, values: [1] });
+        g.add({ time: T0 + 999 * MIN, values: [2] });
+        const changed = g.changedSince(v);
+        expect(changed).not.toBe('all');
+        const held = new Set<number>();
+        for (const [a, b] of changed as Array<[number, number]>) for (let i = a; i <= b; i += 1) held.add(i);
+        expect(held.size).toBe(201);
+        expect(held.has(999) && held.has(301) && held.has(500)).toBe(true);
+        // Once read, what follows is told apart from it.
+        const now = g.version;
+        for (let i = 0; i < 100; i += 1) g.add({ time: T0 + 300 * MIN, values: [i] });
+        expect(g.changedSince(now)).toEqual([[300, 300], ...Array.from({ length: (g.changedSince(now) as unknown[]).length - 1 }, () => [300, 300])]);
+        // Changes that touch nowhere cannot be joined: past what the journal holds, all of it.
+        const last = g.version;
+        for (let i = 0; i < 100; i += 1) g.add({ time: T0 + i * 3 * MIN, values: [i] });
+        expect(g.changedSince(last)).toBe('all');
+    });
+
+    it.each(['max', 'last', 'mean'] as const)('pools two columns by the rule, whatever the signs, ties and empty cells (%s)', (aggregate) => {
+        const values = [0, -0, 1, -1, 5, -5, 1e-30, -1e-30, 1e38, -9e37, 3e38, NaN];
+        const pairs = values.flatMap((a) => values.map((b) => [a, b] as const));
+        const g = new HeatmapGrid({ rows: { step: 1 }, aggregate });
+        g.set([{ time: T0, values: pairs.map(([a]) => a) }, { time: T0 + MIN, values: pairs.map(([, b]) => b) }]);
+        const pooled = g.column(1, 0)!.values;
+        pairs.forEach(([a, b], i) => {
+            const x = Math.fround(a);
+            const y = Math.fround(b);
+            const want = x !== x ? y : y !== y ? x : aggregate === 'last' ? y : aggregate === 'mean' ? (x + y) / 2 : Math.abs(y) > Math.abs(x) ? y : x;
+            expect(pooled[i], `${a} and ${b}`).toBe(want !== want ? HEAT_EMPTY : Math.fround(want));
+        });
     });
 
     it('tells its listeners once per write', () => {
@@ -369,13 +408,13 @@ describe('heatmap frame', () => {
         const f = new HeatFramer().compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!;
         // Bar 12's column covers ten pixels starting half a bar left of its center.
         const left = Math.round(coords.logicalToX(11.5));
-        const c = 12 - f.win.b0;
+        const c = slotOf(12, f.win.cols);
         expect(f.xmap[left * 2]).toBeCloseTo(c + 0.05);
         expect(f.xmap[(left + 9) * 2]).toBeCloseTo(c + 0.95);
         expect(f.xmap[left * 2 + 1]).toBeCloseTo(10);
         // Rows are 40 pixels tall; the fraction grows upward, toward higher prices.
         const y = Math.round(coords.priceToY(150, PRICES, PANE)); // the bottom edge of row [150, 160)
-        const r = 15 - f.win.r0;
+        const r = slotOf(15, f.win.rows);
         expect(f.ymap[(y - 1) * 2]).toBeCloseTo(r + 0.5 / 40);
         expect(f.ymap[(y - 40) * 2]).toBeCloseTo(r + 39.5 / 40);
         expect(f.ymap[(y - 1) * 2 + 1]).toBeCloseTo(40);
@@ -511,6 +550,25 @@ describe('heatmap frame', () => {
         expect(frameCellAt(f, coords.logicalToX(5), coords.priceToY(152.2225, PRICES, PANE))!.value).toBe(999);
     });
 
+    it('gives a pixel right on the edge of two rows to the upper one, whatever the arithmetic says', () => {
+        // A pane 60 pixels tall over 24 rows of 5: at 1.25 device pixels to one, some pixels
+        // sit right on an edge, and their prices come out a rounding step under it.
+        const { coords, times } = chart(20, 10, 600, 100, 1.25);
+        const grid = new HeatmapGrid({ rows: { step: 5, origin: 2.5 } });
+        grid.set(times.map((time) => ({ time, from: 5, values: Array.from({ length: 24 }, (_, r) => r) })));
+        const pane = { top: 20, height: 60 };
+        const scale = { min: 2.5, max: 122.5 };
+        const f = new HeatFramer().compute({ ...base, grid, coords, scale, bounds: pane })!;
+        let onEdge = 0;
+        for (let py = 0; py < f.hPx; py += 1) {
+            const at = (coords.yToPrice(pane.top + (py + 0.5) / 1.25, scale, pane) - 2.5) / 5;
+            if (Math.abs(at - Math.round(at)) > 1e-9) continue;
+            onEdge += 1;
+            expect(frameCellAt(f, coords.logicalToX(10), pane.top + (py + 0.5) / 1.25)?.value ?? null, `pixel ${py}`).toBe(at > 23.5 ? null : Math.round(at));
+        }
+        expect(onEdge).toBeGreaterThanOrEqual(3);
+    });
+
     it('gives every pixel of a row the same height, the one between its two edges', () => {
         const { coords, times } = chart(10, 20, 600, 120);
         const pane = { top: 0, height: 120 };
@@ -522,7 +580,7 @@ describe('heatmap frame', () => {
         for (let py = 0; py < f.hPx; py += 1) {
             const wc = f.ymap[py * 2]!;
             if (wc < 0) continue;
-            const row = Math.floor(wc) + f.win.r0;
+            const row = Math.floor(wc);
             if (!heights.has(row)) heights.set(row, new Set());
             heights.get(row)!.add(f.ymap[py * 2 + 1]!);
         }
@@ -544,27 +602,232 @@ describe('heatmap frame', () => {
         expect(grid.size).toBe(400);
         const b = framer.compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!.win;
         expect(b.id).toBe(a.id);
-        expect(b.patch).toEqual([400 - b.b0, 400 - b.b0]);
+        // The chart has no bar for the new column yet: it sits past the view, held or not.
+        expect(b.writes.every((w) => w.c1 - w.c0 === 1)).toBe(true);
+        expect(windowValue(b, 400, 10)).toBe(888);
     });
 
-    it('keeps a margin around a view too dense for a full one, so a pan step does not rebuild the window', () => {
-        // One cell per device pixel on a 2x display: the view alone is over a third of the budget.
-        const { coords, times } = chart(5000, 0.5, 1920, 1080, 2);
+    /** How many cells the latest frame wrote. */
+    const written = (w: HeatWindow): number => w.writes.reduce((n, b) => n + (b.c1 - b.c0) * (b.s1 - b.s0), 0);
+
+    it('writes only what came into view on a pan, however many cells the view holds', () => {
+        // About a cell per device pixel on a 2x display: over two million cells in view.
+        const { coords, times } = chart(9000, 0.5, 1920, 1080, 2);
         const pane = { top: 0, height: 1080 };
-        const grid = new HeatmapGrid({ rows: { step: 100 / 1500 } });
-        const values = new Float32Array(3000).fill(1);
+        const grid = new HeatmapGrid({ rows: { step: 100 / 2160 } });
+        const values = new Float32Array(4400).fill(1);
         grid.set(times.map((time) => ({ time, from: 50, values })));
         const framer = new HeatFramer();
-        coords.setViewport({ barSpacing: 0.5, rightOffset: -500 });
-        let id = framer.compute({ ...base, maxSide: 8192, grid, coords, scale: PRICES, bounds: pane })!.win.id;
-        let rebuilds = 0;
+        const at = (rightOffset: number, scale = PRICES): HeatWindow => {
+            coords.setViewport({ barSpacing: 0.5, rightOffset });
+            return framer.compute({ ...base, maxSide: 8192, grid, coords, scale, bounds: pane })!.win;
+        };
+        const first = at(-500);
+        const id = first.id;
+        const inView = written(first);
+        expect(inView).toBeGreaterThan(2_000_000);
         for (let k = 1; k <= 30; k += 1) {
-            coords.setViewport({ barSpacing: 0.5, rightOffset: -500 - k * 4 });
-            const w = framer.compute({ ...base, maxSide: 8192, grid, coords, scale: PRICES, bounds: pane })!.win;
-            if (w.id !== id) rebuilds += 1;
-            id = w.id;
+            // Forty bars a step, back through time: twenty columns, two bars to each.
+            const w = at(-500 - k * 40);
+            expect(w.id).toBe(id);
+            expect(w.level).toBe(1);
+            expect(written(w)).toBeLessThanOrEqual(21 * w.rows);
         }
-        expect(rebuilds).toBeLessThanOrEqual(2);
+        // Forward again over columns still held: nothing to write.
+        const { rev } = at(-1700);
+        expect(at(-1690).rev).toBe(rev);
+        // The price scale moves by a tenth of the pane: the rows that came into view and
+        // some more for the next step, on the columns held, and none of the others.
+        const w = at(-1690, { min: 110, max: 210 });
+        expect(w.id).toBe(id);
+        expect(written(w)).toBeLessThan(inView / 2);
+    });
+
+    it('makes a store the painter can take when the painter changes', () => {
+        // Built for a painter without a limit to speak of, then painted by one with a lower
+        // limit than the store is wide, on a pane that has become narrower.
+        const times = Array.from({ length: 6000 }, (_, i) => T0 + i * MIN);
+        const grid = new HeatmapGrid({ rows: { step: 10 } });
+        grid.set(perBar(times, (i) => [i]));
+        const framer = new HeatFramer();
+        const at = (width: number, maxSide: number): [cols: number, newest: number | null] => {
+            const coords = new CoordinateSystem();
+            coords.setSize(width, 400, 1);
+            coords.setBars(times);
+            coords.setViewport({ barSpacing: 1.1, rightOffset: 0.5 });
+            const f = framer.compute({ ...base, maxSide, grid, coords, scale: PRICES, bounds: PANE })!;
+            return [f.win.cols, frameCellAt(f, coords.logicalToX(5999), coords.priceToY(105, PRICES, PANE))!.value];
+        };
+        expect(at(4400, 8192)).toEqual([expect.any(Number), 5999]);
+        expect(at(4400, 8192)[0]).toBeGreaterThan(4096);
+        const [cols, newest] = at(3200, 4096);
+        expect(cols).toBeLessThanOrEqual(4096);
+        expect(newest).toBe(5999);
+    });
+
+    it('keeps a store of the size of what a heatmap shows, on a pane of any size', () => {
+        const { coords, times } = chart(20, 150, 3400, 1800);
+        const grid = new HeatmapGrid({ rows: { step: 10 } });
+        grid.set(perBar(times, () => Array.from({ length: 10 }, () => 1)));
+        const w = new HeatFramer().compute({ ...base, maxSide: 8192, grid, coords, scale: PRICES, bounds: { top: 0, height: 1800 } })!.win;
+        expect(w.data.length).toBeLessThan(100_000);
+    });
+
+    it('goes through every zoom with a few stores, on a pane with more pixels than a store has cells', () => {
+        const { coords, times } = chart(12_000, 1, 2560, 1440, 2);
+        const grid = new HeatmapGrid({ rows: { step: 0.1 } });
+        const values = new Float32Array(1000).fill(1);
+        grid.set(times.map((time) => ({ time, from: 100, values })));
+        const framer = new HeatFramer();
+        const stores = new Set<number>();
+        for (let turn = 0; turn < 3; turn += 1) {
+            for (let k = 0; k <= 80; k += 1) {
+                coords.setViewport({ barSpacing: 40 * 0.9 ** (k <= 40 ? k : 80 - k), rightOffset: 0.5 });
+                stores.add(framer.compute({ ...base, maxSide: 8192, grid, coords, scale: PRICES, bounds: { top: 0, height: 1440 } })!.win.id);
+            }
+        }
+        expect(stores.size).toBeLessThanOrEqual(5);
+    });
+
+    it('shows books of a step far finer than a pixel, at prices far apart', () => {
+        // Levels of a billionth, a thousand apart from bar to bar: a pixel holds a hundred
+        // billion rows, and a column has something in 400 of them.
+        const { coords, times } = chart(20, 10);
+        const grid = new HeatmapGrid({ rows: { step: 1e-9 } });
+        const values = new Float32Array(400).fill(1);
+        values[222] = 999;
+        grid.set(times.map((time, i) => ({ time, from: 60_000 + i * 1000, values })));
+        const scale = { min: 50_000, max: 90_000 };
+        const f = new HeatFramer().compute({ ...base, grid, coords, scale, bounds: PANE })!;
+        const seen: Array<number | null> = [];
+        const x = coords.logicalToX(5);
+        for (let y = 0; y < 400; y += 1) seen.push(frameCellAt(f, x, y + 0.5)?.value ?? null);
+        expect(seen.filter((v) => v !== null).every((v) => v === 999)).toBe(true);
+        expect(seen.indexOf(999)).toBeCloseTo(coords.priceToY(65_000, scale, PANE), -1);
+    });
+
+    it('writes two changed columns, not the ones between them', () => {
+        const { coords, times } = chart(200, 6);
+        const grid = new HeatmapGrid({ rows: { step: 10 } });
+        grid.set(perBar(times, (i) => [i]));
+        const framer = new HeatFramer();
+        const compute = (): HeatWindow => framer.compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!.win;
+        compute();
+        grid.add([{ time: times[120]!, from: 100, values: [1] }, { time: times[199]!, from: 100, values: [2] }]);
+        const w = compute();
+        expect(w.writes.map((b) => [b.c0, b.c1])).toEqual([[slotOf(120, w.cols), slotOf(120, w.cols) + 1], [slotOf(199, w.cols), slotOf(199, w.cols) + 1]]);
+        expect([windowValue(w, 120, 10), windowValue(w, 199, 10)]).toEqual([1, 2]);
+    });
+
+    describe('kept through a journey', () => {
+        /** Numbers that look random and are the same on every run. */
+        function rng(seed: number): () => number {
+            let x = Math.floor(seed * 2654435761) >>> 0;
+            return () => {
+                x = (x + 0x6d2b79f5) >>> 0;
+                let t = Math.imul(x ^ (x >>> 15), 1 | x);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+        }
+
+        // The framer keeps its cells from one frame to the next, and says which it wrote so
+        // that the GPU's copy follows. Both must be what a framer that starts here would have,
+        // whatever the chart and the data did on the way.
+        it.each([1, 2, 3, 4, 5, 6, 7, 8])('shows what a new window shows, and tells the GPU painter every cell it wrote (journey %i)', (seed) => {
+            const r = rng(seed);
+            const bars = 3000;
+            const times = Array.from({ length: bars }, (_, i) => T0 + i * MIN);
+            const coords = new CoordinateSystem();
+            coords.setSize(300, 200, seed % 2 ? 1 : 1.5);
+            coords.setBars(times);
+            const edges = seed % 4 === 0 ? Array.from({ length: 160 }, (_, i) => 60 + i + (i % 3) * 0.2) : null;
+            const step = [0.25, 1, 0.05][seed % 3]!;
+            const grid = new HeatmapGrid({ rows: edges ? { edges } : { step }, aggregate: (['max', 'last', 'mean'] as const)[seed % 3], maxColumns: seed === 5 ? 1500 : 0 });
+            const column = (i: number): HeatmapColumn => {
+                const n = edges ? 159 : 20 + Math.floor(r() * 300);
+                return { time: times[i]!, from: 100 + Math.round((r() - 0.5) * 80), values: Array.from({ length: n }, () => (r() < 0.2 ? NaN : Math.round(r() * 200 - 60))) };
+            };
+            // The recent half first: the older one arrives on the way.
+            let oldest = 1500;
+            let newest = 2900;
+            grid.set(Array.from({ length: newest - oldest }, (_, i) => column(oldest + i)));
+            const framer = new HeatFramer();
+            let gpu = new Float32Array(0);
+            let gpuId = 0;
+            let gpuRev = 0;
+            let barSpacing = 1.3;
+            let rightOffset = -200;
+            let mid = 130;
+            let half = 30;
+            const seen = { wraps: 0, stores: 0 };
+            for (let k = 0; k < 160; k += 1) {
+                const what = r();
+                if (what < 0.45) rightOffset += (r() - 0.5) * (200 / barSpacing);
+                else if (what < 0.55) rightOffset = -r() * 2600;
+                else if (what < 0.65) barSpacing = Math.min(40, Math.max(0.08, barSpacing * 2 ** ((r() - 0.5) * 3)));
+                else if (what < 0.8) mid += (r() - 0.5) * half;
+                else if (what < 0.85) half = 2 + r() * 60;
+                else if (what < 0.9 && oldest > 0) {
+                    const n = Math.min(oldest, 1 + Math.floor(r() * 300));
+                    grid.add(Array.from({ length: n }, (_, i) => column(oldest - n + i)));
+                    oldest -= n;
+                } else if (what < 0.95 && newest < bars) {
+                    grid.add(column(newest));
+                    newest += 1;
+                } else for (let i = Math.floor(r() * 90); i >= 0; i -= 1) grid.add(column(oldest + Math.floor(r() * (newest - oldest))));
+                rightOffset = Math.min(20, Math.max(-2800, rightOffset));
+                mid = Math.min(200, Math.max(70, mid));
+                coords.setViewport({ barSpacing, rightOffset });
+                const input = { ...base, maxSide: 8192, grid, coords, scale: { min: mid - half, max: mid + half }, bounds: { top: 0, height: 200 } };
+                const f = framer.compute(input);
+                const fresh = new HeatFramer().compute(input);
+                expect(f === null, `step ${k}`).toBe(fresh === null);
+                if (!f || !fresh) continue;
+                const { win } = f;
+                // Follow the store the way the GPU painter does.
+                if (win.id !== gpuId) {
+                    gpu = win.data.slice();
+                    seen.stores += 1;
+                } else if (win.rev === gpuRev + 1) {
+                    for (const b of win.writes) for (let c = b.c0; c < b.c1; c += 1) gpu.set(win.data.subarray(c * win.rows + b.s0, c * win.rows + b.s1), c * win.rows + b.s0);
+                } else expect(win.rev, `step ${k}`).toBe(gpuRev);
+                gpuId = win.id;
+                gpuRev = win.rev;
+                if (slotOf(win.b0, win.cols) > slotOf(win.b1 - 1, win.cols)) seen.wraps += 1;
+
+                expect([win.level, win.rowFactor], `step ${k}`).toEqual([fresh.win.level, fresh.win.rowFactor]);
+                let wrong = 0;
+                for (let b = win.b0; b < win.b1; b += 1) {
+                    for (let row = win.r0; row < win.r1; row += 1) {
+                        const at = slotOf(b, win.cols) * win.rows + slotOf(row, win.rows);
+                        if (gpu[at] !== win.data[at]) wrong += 1;
+                    }
+                }
+                expect(wrong, `step ${k}: cells the GPU painter was not told of`).toBe(0);
+                // Every cell in view, and the ones around it that marks blend with.
+                for (let b = fresh.win.b0; b < fresh.win.b1; b += 1) {
+                    for (let row = fresh.win.r0; row < fresh.win.r1; row += 1) {
+                        const at = slotOf(b, win.cols) * win.rows + slotOf(row, win.rows);
+                        const want = slotOf(b, fresh.win.cols) * fresh.win.rows + slotOf(row, fresh.win.rows);
+                        if (win.data[at] !== fresh.win.data[want]) wrong += 1;
+                    }
+                }
+                expect(wrong, `step ${k}: cells that differ from a new window's`).toBe(0);
+                // And the pixels point at them.
+                for (let x = 0; x < f.wPx; x += 7) {
+                    for (let y = 0; y < f.hPx; y += 11) {
+                        const a = frameCellAt(f, (x + 0.5) / f.dpr, (y + 0.5) / f.dpr);
+                        const b = frameCellAt(fresh, (x + 0.5) / f.dpr, (y + 0.5) / f.dpr);
+                        if (a?.b !== b?.b || a?.r !== b?.r || a?.value !== b?.value) wrong += 1;
+                    }
+                }
+                expect(wrong, `step ${k}: pixels that show another cell`).toBe(0);
+            }
+            // The journey went through what it is meant to: a store that wrapped, and only one.
+            expect(seen.wraps).toBeGreaterThan(20);
+            expect(seen.stores).toBe(1);
+        });
     });
 
     it('keeps its window through a pan and rewrites one column on a live tick', () => {
@@ -583,14 +846,14 @@ describe('heatmap frame', () => {
         const c = framer.compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!.win;
         expect(c.id).toBe(a.id);
         expect(c.rev).toBe(rev + 1);
-        expect(c.patch).toEqual([199 - c.b0, 199 - c.b0]);
-        expect(windowValue(c, 199 - c.b0, 10 - c.r0)).toBe(777);
+        expect(c.writes.map((b) => [b.c0, b.c1])).toEqual([[slotOf(199, c.cols), slotOf(199, c.cols) + 1]]);
+        expect(windowValue(c, 199, 10)).toBe(777);
 
-        // A new column lands in the room the window left on its right.
+        // A new column takes the place kept on the right of the view.
         grid.add({ time: times[199]! + MIN, from: 100, values: [888] });
         const d = framer.compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!.win;
         expect(d.id).toBe(a.id);
-        expect(windowValue(d, 200 - d.b0, 10 - d.r0)).toBe(888);
+        expect(d.data[slotOf(200, d.cols) * d.rows + slotOf(10, d.rows)]).toBe(888);
     });
 
     it('leaves a gap between cells, runs the last column to the edge, and marks the pixels below a split price', () => {
@@ -605,7 +868,7 @@ describe('heatmap frame', () => {
         expect(gapped.xmap[(edge - 1) * 2]).toBe(-1);
         expect(gapped.xmap[edge * 2]).toBe(-1);
         expect(plain.xmap[(plain.wPx - 1) * 2]).toBe(-1); // past the last column
-        expect(Math.floor(gapped.xmap[(gapped.wPx - 1) * 2]!)).toBe(19 - gapped.win.b0);
+        expect(Math.floor(gapped.xmap[(gapped.wPx - 1) * 2]!)).toBe(slotOf(19, gapped.win.cols));
         const rowEdge = Math.round(coords.priceToY(150, PRICES, PANE));
         expect(gapped.ymap[rowEdge * 2]).toBe(-1);
         expect(gapped.ymap[(rowEdge - 20) * 2 + 1]).toBeGreaterThan(0); // above 150
