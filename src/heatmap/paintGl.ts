@@ -1,6 +1,7 @@
 // The GPU painter. The window's values sit in a float texture and the color is worked out
 // per pixel in the fragment shader, so a pan, a zoom or a change of the color scale
-// uploads no cell: only the two small pixel maps, and a live tick's one column.
+// uploads no cell it already sent: only the two small pixel maps, the columns and rows that
+// came into view, and a live tick's one column.
 //
 // Every heatmap on the page paints through ONE WebGL2 context, on a canvas that is never
 // in the document, and copies the result onto its own layer canvas. Browsers keep only a
@@ -8,7 +9,7 @@
 // heatmap would use that budget up in a multi-chart layout. It also leaves each layer
 // canvas a plain 2D canvas, which is what the renderer's own handling of layer canvases
 // expects.
-import type { HeatFrame } from './frame';
+import type { HeatFrame, HeatWindow, HeatWrite } from './frame';
 import { LUT_SIZE } from './palettes';
 import type { HeatImage, HeatPainter } from './paint2d';
 import { ELLIPSE_EDGE, ELLIPSE_FEATHER, ELLIPSE_MIN_RADIUS, MAX_CONTOUR_LEVELS, MAX_CONTOUR_PX, type HeatLook, type ResolvedScale } from './scale';
@@ -68,8 +69,10 @@ float cell(int c, int r) {
 float blendRows(int c, float wc) {
     float rc = wc - 0.5;
     float fl = floor(rc);
-    float va = cell(c, clamp(int(fl), 0, uRows - 1));
-    float vb = cell(c, clamp(int(fl) + 1, 0, uRows - 1));
+    // The window wraps around: the row under slot 0 is in the last one.
+    int below = int(fl) < 0 ? uRows - 1 : int(fl);
+    float va = cell(c, below);
+    float vb = cell(c, below + 1 == uRows ? 0 : below + 1);
     if (va < EMPTY_BELOW) return vb;
     if (vb < EMPTY_BELOW) return va;
     return va + (vb - va) * (rc - fl);
@@ -89,8 +92,9 @@ float valueAt(ivec2 p, out vec2 xs, out vec2 ys) {
     if (uMark != 4 || v < EMPTY_BELOW) return v;
     float cx = xs.x - 0.5;
     float cf = floor(cx);
-    float a = blendRows(clamp(int(cf), 0, uCols - 1), ys.x);
-    float b = blendRows(clamp(int(cf) + 1, 0, uCols - 1), ys.x);
+    int left = int(cf) < 0 ? uCols - 1 : int(cf);
+    float a = blendRows(left, ys.x);
+    float b = blendRows(left + 1 == uCols ? 0 : left + 1, ys.x);
     if (a < EMPTY_BELOW) return b;
     if (b < EMPTY_BELOW) return a;
     return a + (b - a) * (cx - cf);
@@ -423,7 +427,7 @@ export class GlHeatPainter implements HeatPainter {
     private texX: WebGLTexture | null = null;
     private texY: WebGLTexture | null = null;
     private texLut: WebGLTexture | null = null;
-    private dataKey = '';
+    private winId = 0;
     private winRev = 0;
     private xSize = 0;
     private ySize = 0;
@@ -445,7 +449,7 @@ export class GlHeatPainter implements HeatPainter {
         if (this.generation !== s.generation) {
             this.generation = s.generation;
             this.texData = this.texX = this.texY = this.texLut = null;
-            this.dataKey = '';
+            this.winId = 0;
             this.xSize = this.ySize = 0;
             this.lutId = -1;
         }
@@ -466,17 +470,15 @@ export class GlHeatPainter implements HeatPainter {
         gl.activeTexture(gl.TEXTURE0);
         this.texData ??= this.texture(gl);
         gl.bindTexture(gl.TEXTURE_2D, this.texData);
-        const key = `${win.id}:${win.rows}:${win.cols}`;
-        if (key !== this.dataKey || win.rev !== this.winRev) {
-            const patch = key === this.dataKey && win.rev === this.winRev + 1 ? win.patch : null;
-            if (patch) {
-                gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, patch[0], win.rows, patch[1] - patch[0] + 1, gl.RED, gl.FLOAT, win.data.subarray(patch[0] * win.rows, (patch[1] + 1) * win.rows));
-            } else {
-                gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, win.rows, win.cols, 0, gl.RED, gl.FLOAT, win.data.subarray(0, win.rows * win.cols));
-            }
-            this.dataKey = key;
-            this.winRev = win.rev;
+        if (win.id !== this.winId) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, win.rows, win.cols, 0, gl.RED, gl.FLOAT, win.data);
+        } else if (win.rev === this.winRev + 1) {
+            for (const write of win.writes) this.upload(gl, win, write);
+        } else if (win.rev !== this.winRev) {
+            this.upload(gl, win, { c0: 0, c1: win.cols, s0: 0, s1: win.rows });
         }
+        this.winId = win.id;
+        this.winRev = win.rev;
 
         gl.activeTexture(gl.TEXTURE1);
         this.texX ??= this.texture(gl);
@@ -543,6 +545,18 @@ export class GlHeatPainter implements HeatPainter {
             for (const t of [this.texData, this.texX, this.texY, this.texLut]) if (t) s.gl.deleteTexture(t);
         }
         this.texData = this.texX = this.texY = this.texLut = null;
+    }
+
+    /** Send a block of the window's store to its place in the bound texture. */
+    private upload(gl: WebGL2RenderingContext, win: HeatWindow, { c0, c1, s0, s1 }: HeatWrite): void {
+        const { rows, data } = win;
+        if (s0 === 0 && s1 === rows) {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, c0, rows, c1 - c0, gl.RED, gl.FLOAT, data.subarray(c0 * rows, c1 * rows));
+            return;
+        }
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, rows);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, s0, c0, s1 - s0, c1 - c0, gl.RED, gl.FLOAT, data.subarray(c0 * rows + s0, (c1 - 1) * rows + s1));
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
     }
 
     private texture(gl: WebGL2RenderingContext): WebGLTexture | null {

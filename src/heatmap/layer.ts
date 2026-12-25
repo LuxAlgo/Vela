@@ -279,7 +279,7 @@ export class HeatmapLayer implements RendererLayerInstance {
         // One bar per window row, so rows thinner than a pixel combine the way the cells do.
         const group = frame.win.rowFactor;
         const from = Math.max(col.row0, frame.win.r0 * group);
-        const to = Math.min(col.row0 + col.values.length, (frame.win.r0 + frame.win.rows) * group);
+        const to = Math.min(col.row0 + col.values.length, frame.win.r1 * group);
         ctx.globalAlpha = 0.85 * Math.min(1, Math.max(0, view.opacity ?? 1));
         for (let row = Math.floor(from / group) * group; row < to; row += group) {
             let v = -Infinity;

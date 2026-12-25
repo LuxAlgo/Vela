@@ -99,6 +99,28 @@ The addon publishes browser globals next to Vela™'s. **Load order is the contr
 </script>
 ```
 
+### Running Pine on your own data
+
+Data that reaches the chart through a [data provider](./data-providers.md) is converted for
+the engine automatically. To run the Pine runtime on your own bars outside the chart, import
+the same conversion from `@luxalgo/vela-pinets/klines` (0.3.8 and later):
+
+```ts
+import { PineTS } from 'pinets';
+import { toKlines } from '@luxalgo/vela-pinets/klines';
+
+const klines = toKlines(bars, '60', symbolInfo); // bars: OHLCV[], oldest first
+const context = await new PineTS(klines, 'AAPL', '60').run(source);
+```
+
+Pass the timeframe and the symbol info: on a market with trading sessions they set when each
+bar closes. Holidays and early closes are not accounted for. The entry also exports
+`seriesEnd`, `syminfoForSymbol`, `chartTickerOf` and `isChartSeries`, for writing a data
+provider for the runtime; the
+[addon's README](https://github.com/LuxAlgo/Vela-pinets#your-own-data-luxalgovela-pinetsklines)
+describes each. It loads neither `pinets` nor the worker, and the browser builds do not
+include it.
+
 ### Licensing
 
 `pinets` is **AGPL-3.0**, so `@luxalgo/vela-pinets` is AGPL-3.0 too. That is precisely
