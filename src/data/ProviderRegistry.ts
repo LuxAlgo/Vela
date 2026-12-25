@@ -74,7 +74,7 @@ export class ProviderRegistry {
     /** Insertion order = registration order (relied on by bare resolution). */
     private readonly entries = new Map<string, Entry>();
     /** Listeners fired on any registry change; `settled` = an index build just finished. */
-    private readonly changeListeners = new Set<(settled: boolean) => void>();
+    private readonly changeListeners = new Set<(settled: boolean, provider?: string) => void>();
     /** Cancellers for the currently parked `whenResolvable` waits. */
     private readonly waits = new Set<() => void>();
     /** Listeners told when a parked symbol stays unresolvable after an index settles. */
@@ -89,7 +89,9 @@ export class ProviderRegistry {
         // Re-check parked loads on the next microtask — batches a synchronous burst of
         // registrations so a multi-provider bare symbol isn't resolved against the first
         // one before the rest are in. Explicit `name:SYMBOL` resolves here (no index wait).
-        queueMicrotask(() => this.notify(false));
+        queueMicrotask(() => {
+            if (this.entries.get(name) === entry) this.notify(false, name);
+        });
         return entry.settle;
     }
 
@@ -112,25 +114,26 @@ export class ProviderRegistry {
             entry.index = null;
         } finally {
             entry.settled = true;
-            this.notify(true);
+            if (this.entries.get(entry.name) === entry) this.notify(true, entry.name);
         }
     }
 
-    private notify(settled: boolean): void {
-        for (const cb of [...this.changeListeners]) cb(settled);
+    private notify(settled: boolean, provider?: string): void {
+        for (const cb of [...this.changeListeners]) cb(settled, provider);
     }
 
     /** Fires on each registry change (`settled` true after an index build finishes). */
-    onChange(cb: (settled: boolean) => void): Unsubscribe {
+    onChange(cb: (settled: boolean, provider?: string) => void): Unsubscribe {
         this.changeListeners.add(cb);
         return () => this.changeListeners.delete(cb);
     }
 
     unregister(rawName: string): void {
-        this.entries.delete(normName(rawName));
+        const name = normName(rawName);
+        this.entries.delete(name);
         // Notify so any parked whenResolvable() listener re-evaluates against the new set
         // (and so resolution never depends on a stale, removed provider).
-        this.notify(false);
+        this.notify(false, name);
     }
 
     has(rawName: string): boolean {

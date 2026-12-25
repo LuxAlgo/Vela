@@ -1032,9 +1032,9 @@ export class VelaWorkspace {
         this.relinkIdenticalDrawings(); // a persisted document's copies link again
         this.syncCellPresentation();
         this.setActiveCell(bootActive != null && this.cellsById.has(bootActive) ? bootActive : (this.order[0] ?? null));
-        this.offRegistryChange = this.feed.onRegistryChange(() => {
+        this.offRegistryChange = this.feed.onRegistryChange((provider) => {
             if (this.destroyed) return;
-            for (const cell of this.cellsById.values()) cell.refreshTimeframeMetadata();
+            for (const cell of this.cellsById.values()) cell.refreshTimeframeMetadata(provider);
         });
         // Shortcuts only fire while focus is INSIDE the workspace (the keymap listens
         // on the root) — autofocus makes them work before the first click.
@@ -1924,6 +1924,7 @@ export class VelaWorkspace {
         this.topbar.setSymbol(cell.symbol);
         this.topbar.setTimeframe(cell.timeframe);
         this.topbar.setUnavailableTimeframes(cell.unavailableTimeframes());
+        this.tfDrawer?.refresh();
         this.topbar.setPriceStyle(cell.priceStyle, cell.unavailablePriceStyles());
         this.topbar.setIndicatorCount(cell.indicatorCount);
         this.topbar.renderActions(); // contributed `when()` gates may depend on the active cell
@@ -3128,6 +3129,7 @@ export class VelaWorkspace {
         this.topbar.setSymbol(cell.symbol);
         this.topbar.setTimeframe(cell.timeframe);
         this.topbar.setUnavailableTimeframes(cell.unavailableTimeframes());
+        this.tfDrawer?.refresh();
         this.topbar.renderActions(); // contributed `when()` gates may depend on the active timeframe/symbol
         this.mobileBar?.renderActions();
         this.mobileBar?.setSymbol(cell.symbol);

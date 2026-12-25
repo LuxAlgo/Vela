@@ -12,6 +12,7 @@ import type { OHLCV } from '../core/model/ohlcv';
 import type { VisibleRangePreset } from '../core/visible-range';
 import type { VisibleRange } from '../core/ports/IChartRenderer';
 import type { DrawingsOption } from '../core/drawings';
+import type { DataProvider } from '../core/ports/DataProvider';
 import type { MarketDataFeed, SymbolInfo } from '../core/ports/MarketDataFeed';
 import { isTickTimeframe } from '../data/timeframe';
 import { matchSeriesAdapter } from '../data/series-adapters';
@@ -324,6 +325,8 @@ export class ChartCell {
     private exchangeZone: string | undefined;
     /** The current symbol's metadata, shared by the pickers and quick entry. */
     private timeframeMetadata: { symbol: string; info: SymbolInfo | undefined } | null = null;
+    /** Last resolved provider snapshot for this cell's current symbol. */
+    private resolvedProvider: { symbol: string; provider: string; ticker: string; instance: DataProvider | undefined } | null = null;
     private timeframeChoicesRevision = 0;
     private providerRevision = 0;
     /** Timeframe choices the active symbol's source cannot serve. */
@@ -447,6 +450,7 @@ export class ChartCell {
             },
             { dataFeed: deps.feed },
         );
+        this.resolvedProvider = this.snapshotResolvedProvider(this.inner, symbol ?? '');
         for (const [language, make] of Object.entries(resolveEngines(deps.engines))) this.inner.registerEngine(language, make());
         // ONE attribution mark per WORKSPACE, not per cell: each cell disables its own
         // in-chart mark; the workspace mounts the single grid-level mark that satisfies
@@ -717,6 +721,7 @@ export class ChartCell {
         if (this.fallback && (this.fallback.symbol !== symbol || this.fallback.timeframe !== timeframe)) this.fallback = null;
         this.state.symbol = symbol;
         this.state.provider = parseSymbol(symbol).provider ?? undefined;
+        this.resolvedProvider = this.inner ? this.snapshotResolvedProvider(this.inner, symbol) : null;
         if (!this.fallback) this.state.timeframe = timeframe;
         this.state.session = normalizeSession(this.inner?.market.session);
         this.watermark?.update(symbol, timeframe);
@@ -791,16 +796,27 @@ export class ChartCell {
         chart.renderer.set('timezone', zone);
     }
 
+    private snapshotResolvedProvider(
+        chart: Vela,
+        symbol: string,
+    ): { symbol: string; provider: string; ticker: string; instance: DataProvider | undefined } | null {
+        if (!symbol) return null;
+        const resolved = chart.data.resolve(symbol);
+        if (!resolved) return null;
+        return { symbol, provider: resolved.provider, ticker: resolved.ticker, instance: chart.data.providerInstance(resolved.provider) };
+    }
+
     /** Re-read the symbol's metadata: session posture (RTH/ETH toggle, shading) and its
      *  trading zone (the exchange rule). Async — the workspace re-projects when a verdict lands. */
     private refreshSymbolMetadata(symbol = this.state.symbol, retry = true): void {
         const chart = this.inner;
         if (!chart || !symbol) return;
+        if (symbol === this.state.symbol) this.resolvedProvider = this.snapshotResolvedProvider(chart, symbol);
         this.metadataProbeSymbol = symbol; // last ask wins — a slow probe must not overwrite a newer verdict
         const providerRevision = this.providerRevision;
-        void chart.data.symbolInfo(symbol).then((si) => {
+        void chart.data.symbolInfo(symbol).catch(() => undefined).then((si) => {
             if (this.inner !== chart || this.metadataProbeSymbol !== symbol || this.providerRevision !== providerRevision) return;
-            if (si === undefined && retry) {
+            if (si === undefined && retry && !chart.data.resolve(symbol)) {
                 // Nothing resolved the symbol yet: the EARLY pass can precede the provider
                 // indexes (the bar load itself awaits them, which is why the committed pass
                 // never saw this). Ask again once they settle, then give up — the
@@ -840,10 +856,23 @@ export class ChartCell {
     }
 
     /** @internal Recheck timeframe capabilities after the provider registry changes. */
-    refreshTimeframeMetadata(): void {
+    refreshTimeframeMetadata(changedProvider?: string): void {
+        const chart = this.inner;
+        const symbol = this.state.symbol;
+        if (!chart || !symbol) return;
+        const prev = this.resolvedProvider?.symbol === symbol ? this.resolvedProvider : null;
+        const next = this.snapshotResolvedProvider(chart, symbol);
+        const sameResolution =
+            prev?.provider === next?.provider
+            && prev?.ticker === next?.ticker
+            && prev?.instance === next?.instance;
+        const changed = changedProvider?.trim().toLowerCase();
+        const sameProviderChanged = next !== null && (changed === undefined || changed === next.provider);
+        if (sameResolution && !sameProviderChanged) return;
+        this.resolvedProvider = next;
         ++this.providerRevision;
         ++this.timeframeChoicesRevision;
-        this.refreshSymbolMetadata();
+        this.refreshSymbolMetadata(symbol, false);
     }
 
     /** Registered series adapters take precedence over the provider's symbol metadata. */

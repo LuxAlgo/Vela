@@ -57,8 +57,8 @@ export class MultiProviderFeed implements MarketDataFeed {
     }
 
     /** @internal Watch registrations, index settlement and removals. */
-    onRegistryChange(cb: () => void): Unsubscribe {
-        return this.registry.onChange(cb);
+    onRegistryChange(cb: (provider?: string) => void): Unsubscribe {
+        return this.registry.onChange((_settled, provider) => cb(provider));
     }
 
     providers(): ProviderInfo[] {
@@ -153,7 +153,8 @@ export class MultiProviderFeed implements MarketDataFeed {
         if (inflight) return inflight;
         const provider = this.registry.get(resolved.provider);
         if (!provider?.getSymbolInfo) return Promise.resolve(undefined);
-        const p = Promise.resolve(provider.getSymbolInfo(resolved.ticker))
+        const p = Promise.resolve()
+            .then(() => provider.getSymbolInfo!(resolved.ticker))
             .then((info) => {
                 if (this.symInfoInflight.get(key) !== p) return undefined;
                 if (info) this.symInfoCache.set(key, { info, at: Date.now() });
