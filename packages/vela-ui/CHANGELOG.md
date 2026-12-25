@@ -3,6 +3,14 @@
 All notable changes to `@luxalgo/vela-ui`, newest first. Vela's own changes, including how it
 uses the kit, are in [Vela's changelog](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Fixed
+
+- **A new toast never replaces one that has a number as its `id`.** `toast('Second')` after
+  `toast('Mine', { id: 1 })` could take the same number and overwrite the first toast. It now
+  gets an id that no toast on the page uses.
+
 ## [0.4.7]
 
 ### Added

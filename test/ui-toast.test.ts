@@ -41,6 +41,15 @@ describe('toast', () => {
         expect(titles(toaster)).toEqual(['Saved']);
     });
 
+    it('gives a new toast an id no toast on the page already uses', () => {
+        const auto = toast('First') as number;
+        toast('Mine', { id: auto + 1 });
+        toast('Also mine', { id: auto + 2 });
+        const next = toast('Last');
+        expect(titles(toaster)).toEqual(['Last', 'Also mine', 'Mine', 'First']);
+        expect([auto, auto + 1, auto + 2]).not.toContain(next);
+    });
+
     it('closes after its duration, and a loading toast stays', () => {
         const onAutoClose = vi.fn();
         toast('Brief', { duration: 1000, onAutoClose });
