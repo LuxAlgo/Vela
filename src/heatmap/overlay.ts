@@ -132,7 +132,7 @@ export class HeatmapOverlay implements RendererLayerInstance {
     /** The price span of a window row. */
     private rowPrices(shown: ShownHeatmap, r: number): [number, number] {
         const { win } = shown.frame;
-        const row = (win.r0 + r) * win.rowFactor;
+        const row = r * win.rowFactor;
         return [shown.grid.rowLow(row), shown.grid.rowLow(row + win.rowFactor)];
     }
 
@@ -187,6 +187,7 @@ export class HeatmapOverlay implements RendererLayerInstance {
         const font = args.theme.fontFamily;
         const halfC = MAG_COLS >> 1;
         const halfR = MAG_ROWS >> 1;
+        const extent = shown.grid.rowExtent();
         // Prices rise up the card unless the pane's scale is flipped, like the cells they enlarge.
         const up = args.scale.invert ? -1 : 1;
         ctx.textBaseline = 'middle';
@@ -195,7 +196,7 @@ export class HeatmapOverlay implements RendererLayerInstance {
             const cy = y + PAD + j * MAG_CELL_H;
             // Each row takes the ramp of its own side of the split price.
             let lutRow = 0;
-            if (r >= 0 && r < win.rows) {
+            if (extent && r * win.rowFactor <= extent[1] && (r + 1) * win.rowFactor > extent[0]) {
                 const [low, high] = this.rowPrices(shown, r);
                 if (shown.scale.lutRows === 2 && shown.splitPrice !== null && (low + high) / 2 < shown.splitPrice) lutRow = 1;
                 ctx.font = `10px ${font}`;
@@ -206,9 +207,9 @@ export class HeatmapOverlay implements RendererLayerInstance {
                 ctx.globalAlpha = 1;
             }
             for (let i = 0; i < MAG_COLS; i += 1) {
-                const c = cell.c + i - halfC;
+                const b = cell.b + i - halfC;
                 const cx = x + MAG_GUTTER + i * MAG_CELL_W;
-                const v = windowValue(win, c, r);
+                const v = windowValue(win, b, r);
                 const idx = v === null ? -1 : colorIndex(shown.scale, v);
                 if (idx >= 0) {
                     ctx.fillStyle = lutCss(shown.scale, idx, lutRow);

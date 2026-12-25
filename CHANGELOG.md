@@ -9,6 +9,12 @@ All notable changes to Vela, newest first.
 - **Native indicators can read the visible range at startup.** Call `ctx.getVisibleRange?.()`
   in `start()` to plan the first data load for the chart's current view.
 
+## [0.11.7]
+
+### Changed
+
+- **Dense heatmaps pan and zoom without stutter.** On a large chart zoomed far out, a heatmap held the chart up for a moment about every half screen of a drag, because it prepared its whole picture again. It now prepares only the candles and prices that come into view, so moving the chart stays smooth however much the heatmap shows. Zooming to another level of detail, and new data landing on several candles at once, cost less too. The picture is the same, except that the `surface` mark no longer shows a line of slightly wrong pixels that a drag could leave.
+
 ## [0.11.6]
 
 ### Fixed
