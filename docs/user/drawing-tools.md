@@ -82,6 +82,14 @@ settings panel, laid out the same way for every tool:
 
 - **The look** — line color, width and dash, fill, arrowheads and, on a trend line, whether it
   extends past either point to the chart's edge.
+- **Price labels** — keeps the drawing's prices on the price scale, as chips in its line color:
+  a horizontal line's or ray's one price, or the highest and the lowest point of any other
+  drawing (a trend line's two ends, a rectangle's top and bottom). It is on for a new horizontal
+  line or ray and off for every other tool, and each drawing keeps its own choice. The chips
+  read like the scale (its precision, percent or indexed values) and move aside for the
+  last-price chip, the indicator values and each other. A drawing with no price of its own
+  (a vertical line) or whose text is the drawing (a note, a callout) does not offer it. From
+  code: `chart.drawings.update(id, { style: { priceLabels: true } })`.
 - **The tool's own options** — a Fib's levels, a position's sizing, a volume profile's rows, a
   regression channel's lines, and so on. Levelled tools list every level in a two-column grid
   (on/off, ratio, color), including the ones that are off.
@@ -95,14 +103,23 @@ settings panel, laid out the same way for every tool:
 
 Sections fold to a one-line summary and reopen as you left them. Edits are live; **Cancel** (or
 Escape) puts the drawing back as it was when the panel opened, points and timeframes included.
-The panel leaves the chart usable: you can still drag the drawing's points while it is open.
+The panel leaves the chart usable: you can still drag the drawing's points while it is open. A resize does
+not close it either: when the chart changes size (the window is resized, a phone's on-screen
+keyboard opens, or your code calls `chart.resize()`), the panel, the popup and an inline text edit
+stay open, and the panel and popup move back inside the chart if they no longer fit.
 
 **Styles.** The bookmark button at the start of a selected drawing's toolbar, and the style
 menu in the panel's header, list the styles you saved for the tool, by name. **Save as style…**
-saves the drawing's current look under a name, and the × beside a style (or **Delete** on a
-focused one) deletes it. Hover a style
-to preview it on the drawing and click it to apply it. **Reset to default** returns the drawing to
-the tool's factory look. The button is hidden while several drawings are selected.
+saves the drawing's current look under a name, with its text when it has some, and the × beside
+a style (or **Delete** on a focused one) deletes it. Under the name field, **Save as style…** lists
+the styles already saved for the tool, and typing narrows the list to the names that contain what
+you typed. Pick one (click it, or the arrow keys then **Enter**) to save over it: the button then
+reads **Replace** and says which style it replaces. Pressing it asks before saving over the
+style, with **Cancel** focused; **Cancel** or **Escape** goes back to the name. A name already saved, in any case, replaces that
+style and keeps its place in the list. Hover a style to preview it on the drawing and click it to
+apply it. A style saved with text puts that text on the drawing; a style saved without text keeps
+the drawing's own. **Reset to default** returns the drawing to the tool's factory look. The button
+is hidden while several drawings are selected.
 
 **Text is typed on the chart.** Placing a text annotation opens a blinking caret at the click point
 next to an `Enter Text` placeholder, framed by a thin gray box that marks the text as being edited,
@@ -505,6 +522,25 @@ chart.on('drawing:click', ({ id, part, time, price }) => { /* a press and releas
 - **`part`** names the part of the drawing under the pointer, for a tool that names its parts
   (a level, a label); it is `null` over a plain body and for every built-in tool.
 
+### Following a drag on another chart
+
+`drawing:dragging` reports a drag while it lasts, so another chart can follow it live instead
+of jumping on the release:
+
+```js
+// `source` and `mirror` hold the same drawings, with the same ids (map them if they differ).
+source.on('drawing:dragging', ({ docs }) => mirror.drawings.setExternalDrag(docs));
+```
+
+- **`docs`** holds the shapes of the drawings being moved or reshaped, at most once per frame
+  and only when one changed. It is `null` once the drag ends: after the `drawing:edited` that
+  saves it on release, or alone when Escape cancels it. A click and a drag that copies report
+  nothing.
+- **`setExternalDrag`** only changes what the chart shows: no undo step, no event, nothing
+  saved. `null` puts the drawings back, and the next change to the chart's drawings (the
+  released edit reaching it) takes over. `VelaWorkspace` does this for you between charts
+  whose drawings are linked.
+
 ## Favorite tools
 
 ```js
@@ -538,9 +574,10 @@ is: a [custom tool](#custom-tools) registered after the restore still comes back
   back to its factory look. `setToolDefaults()` keeps the settings of a tool that is not
   registered, for when it is.
 - **Saved styles.** `chart.drawings.toolTemplates()` returns every tool's saved styles and
-  `setToolTemplates()` replaces them, and `drawing:templates` follows changes. The workspace and
-  widget keep them with the other tool settings. The styles of a tool that is not registered are
-  kept too.
+  `setToolTemplates()` replaces them, and `drawing:templates` follows changes. A style keeps the
+  same settings as a tool's remembered ones, plus the words of the drawing it was saved from
+  (`settings.text.value`) when it had any. The workspace and widget keep them with the other tool
+  settings. The styles of a tool that is not registered are kept too.
 - **Timeframes.** A drawing's `showOn` lists the timeframe bands it shows on (`'s'`, `'1'`, `'5'`,
   `'15'`, `'60'`, `'240'`, `'D'`, `'W'`, `'M'`); a chart on any other timeframe — a custom one
   counts as the band below it — hides it. Leave it unset to show the drawing everywhere.

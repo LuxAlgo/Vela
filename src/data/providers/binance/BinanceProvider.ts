@@ -9,7 +9,7 @@ const SPOT_BASE_US = 'https://api.binance.us/api/v3';
 const FUTURES_BASE = 'https://fapi.binance.com/fapi/v1';
 const SPOT_WS = 'wss://stream.binance.com:9443';
 const SPOT_WS_US = 'wss://stream.binance.us:9443';
-const FUTURES_WS = 'wss://fstream.binance.com';
+const FUTURES_WS = 'wss://fstream.binance.com/market';
 /**
  * If a kline socket opens but delivers no candle within this window, treat it as
  * non-delivering and fall back to polling. Covers a socket that connects but stays
@@ -342,7 +342,7 @@ export class BinanceProvider implements DataProvider {
     private async listFutures(): Promise<SymbolDescriptor[]> {
         const data = await this.futuresExchangeInfo();
         return (data.symbols ?? [])
-            .filter((s) => s.contractType === 'PERPETUAL' && s.status === 'TRADING')
+            .filter((s) => (s.contractType === 'PERPETUAL' || s.contractType === 'TRADIFI_PERPETUAL') && s.status === 'TRADING')
             .map((s) => ({ ticker: `${s.symbol}.P`, description: `${s.baseAsset} / ${s.quoteAsset} Perpetual`, type: 'futures' }));
     }
 

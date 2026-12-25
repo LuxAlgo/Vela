@@ -2,17 +2,14 @@
 // workspace cell's PRICE PLOT (the candles, not the price-scale gutter): a drag
 // handle to move the chart within the grid, zoom out / zoom in, maximize-or-
 // restore, and reset view. Revealed by cursor proximity, the same affordance as
-// the renderer's scroll-to-realtime button, and styled like the pane clusters
-// (a neutral scrim pill over chart content).
+// the renderer's scroll-to-realtime button, and styled like the pane clusters.
 import { icon } from '../core/icons';
 import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MessageLike } from '../core/i18n/types';
-import { injectChromeStyles } from '../ui/chromeStyles';
+import { createControlCluster } from '../ui/controlSurface';
 import { Glider, ZOOM_IN, ZOOM_OUT } from './glide';
 import type { Vela } from '../Vela';
-import { css } from '@luxalgo/vela-ui/css';
-import { t } from '@luxalgo/vela-ui/t';
 
 /** Cursor distance (px, from the cluster center) that reveals the cluster —
  *  mirrors the scroll-to-realtime button's proximity radius. */
@@ -24,10 +21,6 @@ const TIME_AXIS_H = 22;
 const CONTROLS_BOTTOM_PX = TIME_AXIS_H + 12;
 /** Cluster height incl. padding (20px buttons + 2px padding each side). */
 const CLUSTER_H = 24;
-
-/** The cluster's scrim pill — floats over chart content, so a neutral darkening
- *  rather than a themed surface (same value as the pane clusters). */
-const CLUSTER_PILL = 'rgba(0,0,0,0.65)';
 
 /**
  * CSS `left` that centers the cluster on the plot (candles), not the full cell.
@@ -45,18 +38,6 @@ const TEXT = {
     resetChart: msg('widget.cellControls.resetChart', 'Reset chart'),
     dragToMove: msg('widget.cellControls.dragToMove', 'Drag to move chart'),
 };
-
-const STYLE_ID = 'vela-cell-controls';
-const CSS = css`@layer vela.chrome {
-
-.vela-cc-btn{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:none;border-radius:${t.radius.sm};background:transparent;line-height:0;font-size:12px;color:${t.fg.muted};cursor:pointer;}
-.vela-cc-btn svg{display:block;}
-.vela-cc-btn:hover{background:${t.active};color:${t.fg.bright};}
-.vela-cc-on,.vela-cc-on:hover{background:${t.selected.bg};color:${t.selected.fg};}
-.vela-cc-grip{cursor:grab;touch-action:none;}
-.vela-cc-grip:active{cursor:grabbing;}
-
-}`;
 
 /** Horizontal center of the plot (candles) in cell-local x — the scale gutter
  *  is the price axis, the toolbar gutter is the drawings dock. PURE. */
@@ -125,21 +106,14 @@ export class CellControls {
         private readonly host: HTMLElement,
         private readonly deps: CellControlsDeps,
     ) {
-        injectChromeStyles(STYLE_ID, CSS, host.ownerDocument);
         this.glider = new Glider(deps.chart);
-        this.root = host.ownerDocument.createElement('div');
+        this.root = createControlCluster(host.ownerDocument);
         Object.assign(this.root.style, {
-            position: 'absolute',
             left: CLUSTER_LEFT_CSS,
             bottom: `${CONTROLS_BOTTOM_PX}px`,
             transform: 'translateX(-50%)',
             zIndex: '6',
             display: 'none', // revealed by cursor proximity (onHostMove)
-            gap: '2px',
-            padding: '2px',
-            borderRadius: 'var(--vela-radius-md)',
-            background: CLUSTER_PILL,
-            pointerEvents: 'auto',
         });
         // Hover on the HOST (not a canvas child) so moving the cursor onto the cluster —
         // a host child above the canvases — keeps it revealed instead of hiding it.
@@ -187,6 +161,7 @@ export class CellControls {
         b.type = 'button';
         b.title = title;
         b.setAttribute('aria-label', title);
+        b.setAttribute('data-icon', iconId);
         b.className = opts.selected === true ? 'vela-cc-btn vela-cc-on' : 'vela-cc-btn';
         b.innerHTML = icon(iconId);
         b.addEventListener('click', (e) => {

@@ -312,6 +312,9 @@ export class Topbar {
     private hairlineRaf = 0;
     /** Re-apply each fixed label in the current language (see {@link relocalize}). */
     private readonly relabels: Array<() => void> = [];
+    /** The side-panel toggles' relabels, replaced with the toggles on every `setPanelButtons`
+     *  (kept apart from `relabels` so a rebuilt toggle group doesn't keep the old buttons alive). */
+    private panelRelabels: Array<() => void> = [];
 
     private get i18n(): Translator | null {
         return this.opts.i18n ?? null;
@@ -560,6 +563,9 @@ export class Topbar {
     }
 
     setTimeframe(tf: string): void {
+        // The market commit repeats the optimistic choice. Replacing a button
+        // between pointerdown and pointerup cancels the next favorite's click.
+        if (tf === this.timeframe) return;
         this.timeframe = tf;
         this.tfMenu.setItems(this.tfItems());
         this.renderTfChips();
@@ -567,7 +573,9 @@ export class Topbar {
 
     /** Grey out unavailable choices in the menu and omit them from the favorite chips. */
     setUnavailableTimeframes(unavailable: readonly string[] = []): void {
-        this.unavailableTimeframes = new Set(unavailable);
+        const next = new Set(unavailable);
+        if (next.size === this.unavailableTimeframes.size && unavailable.every((tf) => this.unavailableTimeframes.has(tf))) return;
+        this.unavailableTimeframes = next;
         this.tfMenu.setItems(this.tfItems());
         this.renderTfChips();
     }
@@ -746,10 +754,11 @@ export class Topbar {
     setPanelButtons(buttons: readonly SidePanelButton[], onClick: (id: string) => void): void {
         for (const t of this.panelTooltips) t.destroy();
         this.panelTooltips = [];
+        this.panelRelabels = [];
         this.panelBtns.clear();
         this.panelsHost.replaceChildren();
         for (const b of buttons) {
-            const el = this.toolButton(`vela-widget-panel-${b.id}`, b.icon, b.title, () => onClick(b.id), this.panelTooltips);
+            const el = this.toolButton(`vela-widget-panel-${b.id}`, b.icon, b.title, () => onClick(b.id), this.panelTooltips, this.panelRelabels);
             this.panelBtns.set(b.id, el);
             this.panelsHost.appendChild(el);
         }
@@ -775,7 +784,14 @@ export class Topbar {
     }
 
     /** One icon-only tool button with its kit tooltip, parked in `sink` for disposal. */
-    private toolButton(cls: string, icon: string, tip: MessageLike, onClick: (() => void) | undefined, sink: Tooltip[]): HTMLButtonElement {
+    private toolButton(
+        cls: string,
+        icon: string,
+        tip: MessageLike,
+        onClick: (() => void) | undefined,
+        sink: Tooltip[],
+        relabels: Array<() => void> = this.relabels,
+    ): HTMLButtonElement {
         const doc = this.el.ownerDocument;
         const b = doc.createElement('button');
         b.className = `vela-widget-tool ${cls}`;
@@ -786,7 +802,7 @@ export class Topbar {
         // would portal to <body> — outside the theme vars.
         const tooltip = new Tooltip(b, { content: this.t(tip), triggerId: `vela-tool-${cls}`, host: this.host });
         sink.push(tooltip);
-        this.relabels.push(() => {
+        relabels.push(() => {
             b.setAttribute('aria-label', this.t(tip));
             tooltip.setContent(this.t(tip));
         });
@@ -803,7 +819,7 @@ export class Topbar {
 
     /** Re-read every label, tooltip and menu in the current language. */
     relocalize(): void {
-        for (const relabel of this.relabels) relabel();
+        for (const relabel of [...this.relabels, ...this.panelRelabels]) relabel();
         this.renderTfChips();
         this.renderStyleButton(this.styleButton.ownerDocument);
         if (this.layoutButton) this.renderLayoutButton(this.layoutButton.ownerDocument);

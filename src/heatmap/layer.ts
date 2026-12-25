@@ -91,13 +91,12 @@ export class HeatmapLayer implements RendererLayerInstance {
 
     mount(canvas: HTMLCanvasElement): void {
         this.canvas = canvas;
-        this.ctx = canvas.getContext('2d');
+        this.ctx = null;
     }
 
     render(args: RendererLayerArgs): void {
-        const ctx = this.ctx;
         const canvas = this.canvas;
-        if (!ctx || !canvas) return;
+        if (!canvas) return;
         if (!this.home) {
             this.home = args.coords;
             let set = layersByRenderer.get(args.coords);
@@ -110,8 +109,11 @@ export class HeatmapLayer implements RendererLayerInstance {
         // A layer with nothing on it (the idle base layer of a type, a hidden heatmap) has
         // nothing to clear either.
         if (this.inked) {
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const clearCtx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
+            if (clearCtx) {
+                clearCtx.setTransform(1, 0, 0, 1, 0, 0);
+                clearCtx.clearRect(0, 0, canvas.width, canvas.height);
+            }
             this.inked = false;
         }
         this.shown = null;
@@ -148,6 +150,8 @@ export class HeatmapLayer implements RendererLayerInstance {
             painter = 'canvas2d';
         }
         if (!image) return;
+        const ctx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
+        if (!ctx) return;
         this.inked = true;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.globalAlpha = Math.min(1, Math.max(0, view.opacity ?? 1));

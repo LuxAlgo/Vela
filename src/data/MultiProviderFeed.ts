@@ -204,6 +204,32 @@ export class MultiProviderFeed implements MarketDataFeed {
     }
 
     /**
+     * Warm the cache with `cfg`'s head chunk (and its symbol metadata) without switching
+     * `primaryProvider` or parking on unresolvable symbols. Matches the head size the
+     * orchestrator requests on initial paint so a follow-up `setMarket` hits the cache.
+     */
+    async prefetch(cfg: MarketConfig): Promise<void> {
+        if (cfg.data && cfg.data.length > 0) return;
+        const sym = rawSymbol(cfg);
+        if (!sym) return;
+        let resolved = this.registry.resolve(sym, { default: this.primaryProvider });
+        if (!resolved) {
+            await this.registry.indexReady();
+            resolved = this.registry.resolve(sym, { default: this.primaryProvider });
+        }
+        if (!resolved) return;
+        this.prefetchSymbolInfo(resolved);
+        const cap = cfg.bars ?? 500;
+        const headBars =
+            cfg.history?.mode === 'paged'
+                ? Math.min(cap, Math.max(1, Math.floor(cfg.history.pageBars ?? 2000)))
+                : Math.min(cap, 10_000);
+        const headCfg = headBars !== cap ? { ...cfg, bars: headBars } : cfg;
+        const served = headCfg.session === 'all' ? await this.onServedSession(headCfg, resolved) : headCfg;
+        await this.cache.prefetch(canonical(served, resolved));
+    }
+
+    /**
      * The config with the session its symbol actually serves (see `effectiveSession`): an
      * `all` request on a symbol that declares no `session_all` runs — and caches — as
      * `extended`. Only an `all` request waits on the symbol's metadata, and only when none

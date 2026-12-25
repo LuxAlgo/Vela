@@ -84,8 +84,11 @@ export class WorkspaceReplay {
     /**
      * Enter replay on every cell (or seek, when already replaying) — paused. Resolves once
      * every chart shows its rewound history (a chart whose history does not reach that far
-     * loads older bars first). A chart with nothing to replay after the shared time stays
-     * as it is.
+     * loads older bars first). `from` out of the reference chart's reach starts it a screen
+     * of bars into its history, as `chart.replay.start` does (`replay:start` reports
+     * `clamped`); any other chart that cannot reach the shared time shows no bars and waits
+     * for the clock to reach its first one. A chart with nothing to replay after the shared
+     * time stays as it is.
      */
     async start(opts: WorkspaceReplayStartOptions): Promise<void> {
         const cells = this.host.cells();
@@ -93,7 +96,15 @@ export class WorkspaceReplay {
         if (!ref) return;
         if (this.playing) this.pause();
         this.rejoining.clear();
-        await ref.chart.replay.start({ from: opts.from });
+        // The reference chart's own start says whether `from` was out of its reach (clamped):
+        // the workspace's event passes that on.
+        const seen: { start?: VelaEventMap['replay:start'] } = {};
+        const off = ref.chart.on('replay:start', (e) => (seen.start = e));
+        try {
+            await ref.chart.replay.start({ from: opts.from });
+        } finally {
+            off();
+        }
         const cursor = ref.chart.replay.state.cursorTime;
         if (cursor == null) return; // nothing to replay there — the chart warned
         const session = { clock: barClose(cursor, ref.chart.market.timeframe) };
@@ -102,7 +113,8 @@ export class WorkspaceReplay {
         if (this.session !== session) return; // stopped or superseded meanwhile
         this.syncPlayback();
         const s = this.activeChart()?.replay.state;
-        this.bus.emit('replay:start', { cursorTime: s?.cursorTime ?? cursor, remaining: s?.remaining ?? 0 });
+        const out = seen.start?.clamped ? { clamped: true, requestedFrom: seen.start.requestedFrom, oldest: seen.start.oldest } : {};
+        this.bus.emit('replay:start', { cursorTime: s?.cursorTime ?? cursor, remaining: s?.remaining ?? 0, ...out });
     }
 
     /** Reveal the next bar(s): the clock moves to the next bar close on any chart. Returns false when nothing is left. */
@@ -193,13 +205,15 @@ export class WorkspaceReplay {
         return (cells.find((c) => c.id === this.host.activeId()) ?? cells[0])?.chart ?? null;
     }
 
-    /** Rewind one chart to the shared time: every bar that closed by `clock`, none after. */
+    /** Rewind one chart to the shared time: every bar that closed by `clock`, none after. A
+     *  chart whose history starts after the shared time shows none of it and waits: its
+     *  first bar appears once the clock reaches that bar's close. */
     private async startCell(cell: Cell, clock: number): Promise<void> {
         const replay = cell.chart.replay;
         const from = lastOpenClosedBy(clock, cell.chart.market.timeframe);
         const bounds = replay.bounds;
         if (!bounds || bounds.last <= from) return; // no bar after the shared time (a market paused, or not loaded)
-        await replay.start({ from });
+        await replay.start({ from, beforeHistory: 'wait' });
     }
 
     /** Move the clock to the next bar close on any chart; each chart reveals what closed by then. */
@@ -294,8 +308,28 @@ export class WorkspaceReplay {
     private watch(cell: Cell): void {
         const { id, chart } = cell;
         const isActive = (): boolean => (this.host.activeId() ?? this.host.cells()[0]?.id) === id;
+        let carrying = false;
         const offs = [
+            // The clock can advance while a chart waits, or a switch to shorter history
+            // can clamp the reference chart ahead of it. Rejoin only for a missed cut.
+            chart.on('load:start', () => {
+                carrying = this.session != null && !this.solo() && chart.replay.state.active;
+            }),
+            chart.on('replay:start', () => {
+                if (!carrying) return;
+                carrying = false;
+                // Let listeners see this start before a correction emits the next one.
+                queueMicrotask(() => {
+                    if (!this.session) return;
+                    const { cursorTime, nextTime } = chart.replay.state;
+                    const from = lastOpenClosedBy(this.session.clock, chart.market.timeframe);
+                    if ((cursorTime != null && cursorTime > from) || (nextTime != null && nextTime <= from)) {
+                        void this.startCell(cell, this.session.clock);
+                    }
+                });
+            }),
             chart.on('replay:end', ({ reason }) => {
+                carrying = false;
                 if (!this.session || this.stopping) return;
                 if (reason === 'market') this.rejoining.add(id);
                 else if (this.stepping) this.finishedDuringStep ||= reason === 'finished';

@@ -60,7 +60,7 @@ A strategy's execution modes, published as a declaration prop:
     "defval": "On bar close",
     "options": ["On bar close", "On order fill", "On realtime bar tick"],
     "multiple": { "separator": ", ", "locked": ["On bar close"] },
-    "group": "Detalization and execution",
+    "group": "Execution timing",
     "groupHelp": { "text": "When the strategy runs.", "url": "https://example.com/docs/execution" }
 }
 ```

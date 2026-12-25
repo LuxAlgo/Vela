@@ -95,6 +95,8 @@ export interface CellSeed {
     bars?: number;
     /** Trading session to show (markets that have one; `regular` is the default). */
     session?: string;
+    /** History loading policy (`eager` or `paged`). */
+    history?: VelaOptions['history'];
     /** Offline bars for this cell — replaces the provider (boot-only). */
     data?: OHLCV[];
     /** Initial visible window (boot-only). */
@@ -107,17 +109,18 @@ export type PooledCellState = CellState;
 
 /** What a cell BOOTS from: a pooled state (restored slot) or an options seed — plus
  *  the boot-only extras a pooled state never carries (offline bars, initial window). */
-export type CellBoot = PooledCellState & Pick<CellSeed, 'data' | 'visibleRange'>;
+export type CellBoot = PooledCellState & Pick<CellSeed, 'data' | 'visibleRange' | 'history'>;
 
 /** The per-cell SEED the workspace's top-level chart options provide — same words as
  *  the widget; `cells[id]` spreads over this. */
-export function seedDefaults(opts: Pick<VelaOptions, 'symbol' | 'timeframe' | 'bars' | 'priceStyle' | 'session' | 'data' | 'visibleRange'>): CellSeed {
+export function seedDefaults(opts: Pick<VelaOptions, 'symbol' | 'timeframe' | 'bars' | 'priceStyle' | 'session' | 'history' | 'data' | 'visibleRange'>): CellSeed {
     return {
         symbol: opts.symbol,
         timeframe: opts.timeframe,
         bars: opts.bars,
         priceStyle: opts.priceStyle,
         session: opts.session,
+        history: opts.history,
         data: opts.data,
         visibleRange: opts.visibleRange,
     };
@@ -130,13 +133,13 @@ export function seedDefaults(opts: Pick<VelaOptions, 'symbol' | 'timeframe' | 'b
  *  sub-key (see {@link cellDrawings}). */
 export type CellChartDefaults = Pick<
     VelaOptions,
-    'renderer' | 'defaultLanguage' | 'currentPriceLine' | 'logScale' | 'animations' | 'glow' | 'upColor' | 'downColor' | 'drawings' | 'settings' | 'priceAxis' | 'freePan'
+    'renderer' | 'defaultLanguage' | 'currentPriceLine' | 'logScale' | 'animations' | 'glow' | 'upColor' | 'downColor' | 'drawings' | 'settings' | 'priceAxis' | 'freePan' | 'maxDevicePixelRatio' | 'webglAntialias'
 >;
 
 /** The {@link CellChartDefaults} pick of a workspace's options (pure, for the build). */
 export function cellChartDefaults(opts: CellChartDefaults): CellChartDefaults {
-    const { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan } = opts;
-    return { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan };
+    const { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan, maxDevicePixelRatio, webglAntialias } = opts;
+    return { renderer, defaultLanguage, currentPriceLine, logScale, animations, glow, upColor, downColor, drawings, settings, priceAxis, freePan, maxDevicePixelRatio, webglAntialias };
 }
 
 /** The cell form of the shell's `drawings` option: everything passes through EXCEPT the
@@ -424,6 +427,7 @@ export class ChartCell {
                 bars: seed.bars,
                 priceStyle: seed.priceStyle,
                 session: normalizeSession(seed.session),
+                history: seed.history,
                 data: seed.data,
                 visibleRange: seed.visibleRange,
                 theme: deps.theme,
@@ -1566,9 +1570,9 @@ export class ChartCell {
      *  settings dialog), so the caller can close the library picker cleanly. */
     addFromLibrary(index: number): boolean {
         const natives = this.supportedNatives();
-        if (index < natives.length) return this.addNative(natives[index]!.type, { confirmInputs: true });
+        if (index < natives.length) return this.addNative(natives[index]!.type, { confirmInputs: true, presetDefault: true });
         const entry = this.manifest[index - natives.length];
-        if (entry) this.addManifestInstance(entry);
+        if (entry) this.addManifestInstance(entry, { presetDefault: true });
         return false;
     }
 
@@ -1587,21 +1591,37 @@ export class ChartCell {
      * a persistence handler's `restore` runs silently, a user-driven call records.
      */
     addExternalIndicator(entry: ExternalIndicatorEntry): void {
-        const { id, inputs, props, hidden, ...script } = entry;
+        const { id, inputs, props, hidden, presetDefault, ...script } = entry;
         this.addManifestInstance(
             { ...script, enabled: true },
-            { external: true, ...(id !== undefined ? { id } : {}), ...(inputs ? { inputs } : {}), ...(props ? { props } : {}), ...(hidden ? { hidden: true } : {}) },
+            {
+                external: true,
+                ...(id !== undefined ? { id } : {}),
+                ...(inputs ? { inputs } : {}),
+                ...(props ? { props } : {}),
+                ...(hidden ? { hidden: true } : {}),
+                ...(presetDefault ? { presetDefault: true } : {}),
+            },
         );
     }
 
     /** Add ONE instance of a manifest entry (repeatable — duplicates are legitimate). */
     addManifestInstance(
         entry: ResolvedIndicator,
-        opts: { record?: boolean; external?: boolean; id?: string; inputs?: Record<string, InputValue>; props?: Record<string, InputValue>; hidden?: boolean } = {},
+        opts: {
+            record?: boolean;
+            external?: boolean;
+            id?: string;
+            inputs?: Record<string, InputValue>;
+            props?: Record<string, InputValue>;
+            hidden?: boolean;
+            /** A NEW copy the user adds: it starts from their saved default. */
+            presetDefault?: boolean;
+        } = {},
     ): void {
         if (this.destroyed) return;
         const values = opts.inputs || opts.props ? { inputs: opts.inputs, props: opts.props } : undefined;
-        const handle = this.addToChart(entry, values, opts.id);
+        const handle = this.addToChart(entry, values, opts.id, opts.presetDefault);
         // The chart refused the add (a host id already live on it): no instance, no
         // history entry — a ghost row with nothing behind it would be worse than nothing.
         if (!handle) return;
@@ -1684,13 +1704,15 @@ export class ChartCell {
         if (handle.visible !== visible) handle.setVisible(visible);
     }
 
-    addNative(type: string, opts?: { confirmInputs?: boolean; inputs?: Record<string, InputValue> }): boolean {
+    addNative(type: string, opts?: { confirmInputs?: boolean; inputs?: Record<string, InputValue>; presetDefault?: boolean }): boolean {
         const chart = this.inner;
         if (!chart) return false;
         const before = new Set(chart.indicators().map((h) => h.id));
         const inputs = opts?.inputs;
+        // A NEW copy the user adds starts from their saved default (redo adds it the same way).
+        const addOpts = inputs || opts?.presetDefault ? { ...(inputs ? { inputs } : {}), ...(opts?.presetDefault ? { presetDefault: true } : {}) } : undefined;
         if (type === 'compare' && (inputs?.scale ?? 'same') === 'same') this.ensurePercentForCompare();
-        let added: IndicatorHandle | null = chart.addNativeIndicator(type, inputs ? { inputs } : undefined);
+        let added: IndicatorHandle | null = chart.addNativeIndicator(type, addOpts);
         this.syncPresentNatives();
         this.refreshNativeCatalog();
         if (before.has(added.id)) return false;
@@ -1701,7 +1723,7 @@ export class ChartCell {
                 this.refreshNativeCatalog();
             },
             redo: () => {
-                added = this.inner?.addNativeIndicator(type, inputs ? { inputs } : undefined) ?? null;
+                added = this.inner?.addNativeIndicator(type, addOpts) ?? null;
                 if (type === 'compare' && (inputs?.scale ?? 'same') === 'same') this.ensurePercentForCompare();
                 this.syncPresentNatives();
                 this.refreshNativeCatalog();
@@ -1829,11 +1851,17 @@ export class ChartCell {
         });
     }
 
-    private addToChart(entry: ResolvedIndicator, values?: { inputs?: Record<string, InputValue>; props?: Record<string, InputValue> }, id?: string): IndicatorHandle | null {
+    private addToChart(
+        entry: ResolvedIndicator,
+        values?: { inputs?: Record<string, InputValue>; props?: Record<string, InputValue> },
+        id?: string,
+        presetDefault?: boolean,
+    ): IndicatorHandle | null {
         try {
             return (
                 this.inner?.addIndicator(entry.script, {
                     ...(id !== undefined ? { id } : {}),
+                    ...(presetDefault ? { presetDefault: true } : {}),
                     ...(entry.language !== undefined ? { language: entry.language } : {}),
                     ...(values?.inputs ? { inputs: values.inputs } : {}),
                     ...(values?.props ? { props: values.props } : {}),

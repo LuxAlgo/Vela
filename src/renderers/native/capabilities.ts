@@ -30,7 +30,9 @@ export function supportsWebGL2(): boolean {
     if (webgl2Probe !== null) return webgl2Probe;
     try {
         const c = document.createElement('canvas');
-        webgl2Probe = !!c.getContext('webgl2');
+        const gl = c.getContext('webgl2');
+        webgl2Probe = !!gl;
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
     } catch {
         webgl2Probe = false;
     }

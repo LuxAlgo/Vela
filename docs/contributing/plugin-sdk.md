@@ -155,19 +155,27 @@ normal object model instead of sitting outside it:
   owner sits on the price pane.
 
 - **Multi-instance owners:** when the owning type allows several instances
-  (`multiInstance: true` on its descriptor), each instance owns a layer of its own — the
-  definition's `create()` runs once per mounted renderer for the base layer AND once per
-  such instance, each on its own canvas, fed by that instance's channel, stacked and
-  paned by that instance. The base layer of such a type receives no data (every instance
-  has its own channel) and paints nothing.
+  (`multiInstance: true` on its descriptor), each mounted instance owns a layer of its own
+  — the definition's `create()` runs once per mounted indicator instance, each on its own
+  canvas, fed by that instance's channel, stacked and paned by that instance. Pure
+  multi-instance types (not also registered as a chart type) skip creating an idle base
+  layer on renderer mount, and a removed instance releases its canvas backing store and
+  removes the element immediately.
 
 Chart-type channels (no owning indicator) keep the declared `placement` and the price
 pane, exactly as before. Among them, `'above-data'` sits directly over the candles, under
 any owned layer raised above them, and `'top'` sits over every layer, owned ones included:
 use it for a readout or a legend that must stay readable whatever the user stacks under it.
 
-Two per-frame levers beyond the basic contract:
+Three per-frame levers beyond the basic contract:
 
+- **`hasContent`** (instance): optional fast-path check called before `render` on both
+  data and cursor frames. Return `false` when the layer has nothing to paint on the
+  current frame: the renderer skips `render`, `modulateBase`, and `animating`, and shrinks
+  the canvas backing store to `0×0` (preserving its CSS box) until a later frame returns
+  `true`. Omit `hasContent` if the layer performs internal, DOM, or WebGL cleanup on empty
+  frames — layers bound to a chart type or native indicator still release their backing
+  store when inactive after running one deactivation frame.
 - **`repaintOnCursor`** (definition): pointer moves normally repaint only the crosshair
   overlay; a layer that hover-tests (tooltips, row highlights) sets this flag and is
   repainted — its own canvas only — whenever the cursor moves, with `args.cursor` fresh.
@@ -1269,7 +1277,7 @@ defineDrawing<Record<string, never>, { slope: number }>({
 | Member | What it sets |
 |---|---|
 | `anchors` | How many points the tool takes. A count (default 2); a range `{ min, max }`, which the user ends with Enter or a double-click; or one entry per point: `{ role?, free?, hint? }`. `free` names the axes the point's handle moves along once placed (`'both'`, `'x'`, `'y'`, `'none'`), and `hint` is the prompt shown before that point is clicked. |
-| `placement` | `'click'` (default): one click per point. `'drag'`: press at the first point, release at the second. `'freehand'`: press and drag to capture a path; such a tool stays armed after each stroke. |
+| `placement` | `'click'` (default): one click per point. `'drag'`: press at the first point, release at the second. `'freehand'`: press and drag to capture a path; such a tool stays armed after each stroke, and paints at its full strength while you draw it (the other two show a fainter preview until the last point is in). |
 | `place(step)` | Runs for each click and for the cursor between clicks, so the preview shows what a click would commit. Return a point to constrain it. |
 | `placed(data)` | Placement ended: return the `props` to keep, such as values read from the chart. |
 | `angleSnap` | `true`: holding Shift locks a two-point tool to 45° steps. |
