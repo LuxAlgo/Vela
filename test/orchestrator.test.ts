@@ -599,6 +599,51 @@ describe('EngineOrchestrator', () => {
         }
     });
 
+    it('lets a native read the renderer viewport at startup without replaying a viewport event', async () => {
+        const renderer = new FakeRenderer();
+        const rendered = { from: 1_700_000_000_000, to: 1_700_007_000_000 };
+        const later = { from: 1_700_020_000_000, to: 1_700_028_000_000 };
+        const range = vi.spyOn(renderer, 'getVisibleRange').mockReturnValue(rendered);
+        const instance = new TestNativeIndicator();
+        let readRange: NativeIndicatorContext['getVisibleRange'];
+        let atStart: VisibleRange | null | undefined;
+        vi.spyOn(instance, 'start').mockImplementation((ctx) => {
+            readRange = ctx.getVisibleRange;
+            atStart = readRange?.();
+            ctx.emit({});
+        });
+        const type = 'native-range-reader';
+        registerNativeIndicator({ ...testNativeDescriptor, type, create: () => instance });
+        const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer, engines: [], dataFeed: new MockDataFeed() });
+        try {
+            await chart.ready();
+            vi.useFakeTimers();
+            // Keep a stale event in the orchestrator, as after a resize without a viewport event.
+            renderer.fireViewport(later);
+            await vi.advanceTimersByTimeAsync(200);
+            const handle = chart.addNativeIndicator(type);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(atStart).toEqual(rendered);
+            expect(instance.calls.onViewport).toBe(0);
+
+            range.mockReturnValue(later);
+            renderer.fireViewport(later);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(instance.calls.onViewport).toBe(1);
+            expect(readRange?.()).toEqual(later);
+
+            range.mockReturnValue(null);
+            expect(readRange?.()).toBeNull();
+            range.mockReturnValue(later);
+            handle.remove();
+            expect(readRange?.()).toBeNull();
+        } finally {
+            chart.destroy();
+            unregisterNativeIndicator(type);
+            vi.useRealTimers();
+        }
+    });
+
     it('a script handle names its engine language: the chart default, else the language option, kept by updateCode', async () => {
         const renderer = new FakeRenderer();
         const other = new MockEngine();
