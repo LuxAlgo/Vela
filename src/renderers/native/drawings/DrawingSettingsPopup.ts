@@ -363,7 +363,7 @@ export class DrawingSettingsPopup {
 
         const el = document.createElement('div');
         el.className = 'vela-dpop';
-        el.style.cssText = `position:absolute;z-index:22;background:${t.background};border:1px solid var(--vela-border);border-radius:var(--vela-radius-lg);box-shadow:var(--vela-shadow);color:${t.textColor};font:var(--vela-font-size-md) ${t.fontFamily};display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;width:max-content;max-width:calc(100% - 8px);`;
+        el.style.cssText = `position:absolute;z-index:82;background:${t.background};border:1px solid var(--vela-border);border-radius:var(--vela-radius-lg);box-shadow:var(--vela-shadow);color:${t.textColor};font:var(--vela-font-size-md) ${t.fontFamily};display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;width:max-content;max-width:calc(100% - 8px);`;
         applyChromeTokens(el, t);
         // Engaging any control in the bar dismisses an open color popover / dropdown menu (they live
         // outside `el` and stop their own pointerdowns, so this only fires for the OTHER controls —
@@ -938,7 +938,7 @@ export class DrawingSettingsPopup {
         anchor.style.cssText = `position:absolute;left:${rect.x}px;top:${rect.y}px;width:${rect.w}px;height:${rect.h}px;pointer-events:none;`;
         this.host.appendChild(anchor);
         this.menuPop = this.hostFloat(anchor, {
-            zIndex: 26,
+            zIndex: 86,
             padding: '4px',
             onClose: () => anchor.remove(),
             fill: (menu, pop) => {
@@ -975,7 +975,7 @@ export class DrawingSettingsPopup {
     private openActionMenu(anchor: HTMLElement, rows: readonly { icon: string; label: string; action?: string; onClick: () => void }[]): void {
         this.menuPop = this.hostFloat(anchor, {
             align: 'end',
-            zIndex: 26,
+            zIndex: 86,
             padding: '4px',
             fill: (menu, pop) => {
                 for (const row of rows) {
@@ -1014,7 +1014,7 @@ export class DrawingSettingsPopup {
         const t = this.theme;
         if (!this.tipEl) {
             const tp = document.createElement('div');
-            tp.style.cssText = `position:absolute;z-index:27;pointer-events:none;white-space:nowrap;background:${t.textColor};color:${t.background};padding:3px 7px;border-radius:5px;font:var(--vela-font-size-sm) ${t.fontFamily};box-shadow:var(--vela-shadow);`;
+            tp.style.cssText = `position:absolute;z-index:87;pointer-events:none;white-space:nowrap;background:${t.textColor};color:${t.background};padding:3px 7px;border-radius:5px;font:var(--vela-font-size-sm) ${t.fontFamily};box-shadow:var(--vela-shadow);`;
             this.host.appendChild(tp);
             this.tipEl = tp;
         }
@@ -1217,7 +1217,7 @@ export class DrawingSettingsPopup {
         onPick: (v: string | number) => void,
     ): void {
         this.menuPop = this.hostFloat(anchor, {
-            zIndex: 26,
+            zIndex: 86,
             padding: '4px',
             fill: (menu, pop) => {
                 for (const v of values) {
@@ -1304,7 +1304,7 @@ export class DrawingSettingsPopup {
     private openColorPopover(anchor: HTMLElement, color: string, used: readonly string[], onChange: (v: string) => void): void {
         const t = this.theme;
         this.colorPop = this.hostFloat(anchor, {
-            zIndex: 25,
+            zIndex: 85,
             padding: '10px',
             fill: (el, pop) => {
                 if (used.length > 1) {

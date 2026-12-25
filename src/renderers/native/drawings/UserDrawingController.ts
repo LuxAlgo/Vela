@@ -968,7 +968,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
         const text = d.text;
         const fs = namedFontSize(text?.size ?? 'normal');
         const font = `${text?.italic ? 'italic ' : ''}${text?.bold ? 'bold ' : ''}${fs}px ${theme.fontFamily}`;
-        const base = 'position:absolute;z-index:24;box-sizing:border-box;resize:none;overflow:hidden;margin:0;outline:none;pointer-events:auto;text-align:left;';
+        const base = 'position:absolute;z-index:84;box-sizing:border-box;resize:none;overflow:hidden;margin:0;outline:none;pointer-events:auto;text-align:left;';
         if (d instanceof Callout) {
             const box = d.box(proj);
             if (!box) return null;
