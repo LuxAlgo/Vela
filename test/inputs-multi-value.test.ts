@@ -9,7 +9,7 @@ const EXECUTION: InputSchema = {
     defval: 'On bar close',
     options: ['On bar close', 'On order fill', 'On realtime bar tick'],
     multiple: { separator: ', ', locked: ['On bar close'] },
-    group: 'Detalization and execution',
+    group: 'Execution timing',
 };
 
 const FREE: InputSchema = { key: 'k', title: 'K', type: 'string', defval: '', options: ['A', 'B', 'C'], multiple: { separator: '|' } };

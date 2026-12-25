@@ -19,6 +19,7 @@ import { PanesControl } from './core/PanesControl';
 import { DataControl } from './core/DataControl';
 import { DrawingsControl } from './core/DrawingsControl';
 import { MarksControl } from './core/MarksControl';
+import { IndicatorPresetsControl } from './core/IndicatorPresetsControl';
 import { ReplayControl } from './core/ReplayControl';
 import { NativeRenderer } from './renderers/native/NativeRenderer';
 import { MultiProviderFeed } from './data/MultiProviderFeed';
@@ -68,6 +69,7 @@ export class Vela {
     private readonly dataControl: DataControl;
     private readonly drawingsControl: DrawingsControl;
     private readonly marksControl: MarksControl;
+    private readonly presetsControl: IndicatorPresetsControl;
     private readonly replayControl: ReplayControl;
     private readonly localeState: LocaleState;
     private readonly rendererPort: IChartRenderer;
@@ -79,6 +81,8 @@ export class Vela {
         registerClassicIndicators();
         registerCompare();
         const element = resolveElement(container);
+        // Before the renderer mounts, so its first measurement already sees the height.
+        if (options.height !== undefined) element.style.height = typeof options.height === 'number' ? `${options.height}px` : options.height;
         const theme = resolveTheme(options.theme);
         const display = {
             currentPriceLine: options.currentPriceLine ?? true,
@@ -91,6 +95,8 @@ export class Vela {
             priceStyle: options.priceStyle ?? 'candles',
             priceAxisTicks: options.priceAxis?.ticks ?? null,
             freePan: options.freePan ?? false,
+            maxDevicePixelRatio: options.maxDevicePixelRatio ?? null,
+            webglAntialias: options.webglAntialias ?? false,
         };
         const RendererClass = options.renderer ?? NativeRenderer;
         if (typeof RendererClass !== 'function') {
@@ -114,6 +120,7 @@ export class Vela {
                 timeframe: options.timeframe,
                 bars: options.bars,
                 session: options.session,
+                history: options.history,
                 visibleRange: options.visibleRange,
                 data: options.data,
             },
@@ -137,6 +144,12 @@ export class Vela {
         this.panesControl = new PanesControl(this.orchestrator);
         this.drawingsControl = new DrawingsControl(this.orchestrator.drawings);
         this.marksControl = new MarksControl(this.orchestrator.marks);
+        this.presetsControl = new IndicatorPresetsControl(
+            this.orchestrator.presets,
+            (id) => this.orchestrator.presetKeyOf(id),
+            (id) => this.orchestrator.listIndicators().find((h) => h.id === id),
+        );
+        renderer.setIndicatorPresets?.(this.presetsControl);
         this.replayControl = new ReplayControl(this.orchestrator);
         this.orchestrator.setTranslator(this.localeState);
         this.pushLocalization();
@@ -198,8 +211,10 @@ export class Vela {
      * remove, events). Layer-backed types (`'volume'`, `'vpvr'`) are single-instance — a second
      * call returns the existing handle; the classic studies allow several instances, so each call
      * adds one more. Returns a fail-soft handle for an unregistered type. Native renderer only.
+     * `presetDefault` starts a NEW copy from the user's saved default (`indicatorPresets`),
+     * under any explicit `inputs`.
      */
-    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue> }): IndicatorHandle {
+    addNativeIndicator(type: string, options?: { inputs?: Record<string, InputValue>; presetDefault?: boolean }): IndicatorHandle {
         return this.orchestrator.addNativeIndicator(type, options);
     }
 
@@ -463,6 +478,16 @@ export class Vela {
     }
 
     /**
+     * The chart's saved indicator settings: named templates per indicator and the settings a
+     * freshly added copy starts from — what the settings dialog's Templates menu reads and
+     * writes. `chart.indicatorPresets.get()` / `.set(saved)` persist them (a `VelaWorkspace`
+     * keeps them in its state document); `indicator:presets` reports every change.
+     */
+    get indicatorPresets(): IndicatorPresetsControl {
+        return this.presetsControl;
+    }
+
+    /**
      * The chart's bar-replay control surface: rewind to a past bar and reveal the
      * following ones by hand or on a timer, from the history already loaded —
      * `await chart.replay.start({ from })`, `chart.replay.play(2000)`, `chart.replay.step()`,
@@ -524,6 +549,30 @@ export class Vela {
      */
     setTheme(theme: NonNullable<VelaOptions['theme']>): this {
         this.orchestrator.setTheme(resolveTheme(theme));
+        return this;
+    }
+
+    /** Whether the chart is currently suspended via {@link suspend}. */
+    get suspended(): boolean {
+        return this.orchestrator.isSuspended();
+    }
+
+    /**
+     * Suspend live data sessions and shrink rendering canvases to minimal backing stores
+     * while pausing frame scheduling. Safe to call repeatedly; resume with {@link resume}.
+     */
+    suspend(): this {
+        this.orchestrator.suspend();
+        return this;
+    }
+
+    /**
+     * Resume a suspended chart: restore rendering canvases and repaint, restart live data
+     * sessions, and backfill any bars that closed while suspended without relying on page
+     * visibility events.
+     */
+    resume(): this {
+        this.orchestrator.resume();
         return this;
     }
 

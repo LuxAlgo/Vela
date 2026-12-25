@@ -299,13 +299,15 @@ export class DrawingController {
         for (const type of changed) this.events.emit('drawing:templates', { type });
     }
 
-    /** Save the given settings as a named look for a tool (a same-named one is replaced). */
+    /** Save the given settings as a named look for a tool. A same-named one is replaced where
+     *  it stands in the list; a new name goes last. */
     saveToolTemplate(type: DrawingTypeKey, name: string, settings: DrawingToolDefaults): void {
         if (!getDrawingType(type)) return;
         const [entry] = sanitizeToolTemplates([{ name, settings }]);
         if (!entry) return;
-        const list = (this.templates.get(type) ?? []).filter((t) => t.name !== entry.name);
-        this.templates.set(type, [...list, clonePlain(entry)]);
+        const list = this.templates.get(type) ?? [];
+        const at = list.findIndex((t) => t.name === entry.name);
+        this.templates.set(type, at < 0 ? [...list, clonePlain(entry)] : list.map((t, i) => (i === at ? clonePlain(entry) : t)));
         this.pushTemplates();
         this.events.emit('drawing:templates', { type });
     }
@@ -339,6 +341,12 @@ export class DrawingController {
      *  inert on a renderer without the optional `setExternalGhost` seam. */
     setExternalGhost(doc: SerializedDrawing | null): void {
         this.port?.setExternalGhost?.(doc);
+    }
+
+    /** Display (or clear) another chart's drag of drawings this chart also holds — silently
+     *  inert on a renderer without the optional `setExternalDrag` seam. */
+    setExternalDrag(docs: readonly SerializedDrawing[] | null): void {
+        this.port?.setExternalDrag?.(docs);
     }
 
     /** Push per-tool shortcut hints (pre-formatted display strings) to the toolbar flyouts. */
@@ -730,6 +738,11 @@ export class DrawingController {
                 // Placement progress — transient, no store mutation. Re-emitted so a
                 // multi-chart host can mirror the ghost on linked charts live.
                 this.events.emit('drawing:draft', { doc: i.doc });
+                break;
+            case 'drag':
+                // A drag in progress — transient, the store changes only on release (the
+                // `edit` that precedes the closing `null`).
+                this.events.emit('drawing:dragging', { docs: i.docs });
                 break;
             case 'create': {
                 const before = this.store.serialize();

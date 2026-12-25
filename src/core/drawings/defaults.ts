@@ -9,10 +9,15 @@ import { clonePlain } from './document';
  * from the last drawing of the type the user styled: its style, its text styling (never the
  * words themselves) and its per-type settings (`props`: fib levels, position sizing, profile
  * rows…). Geometry, lock, visibility and depth are per-drawing and never carried over.
+ *
+ * A saved style ({@link DrawingToolTemplate}) uses the same shape and also keeps the words
+ * (`text.value`): a style saved from a labelled drawing puts its label on the drawing it is
+ * applied to.
  */
 export interface DrawingToolDefaults {
     style?: Partial<DrawingStyle>;
-    text?: Partial<Omit<DrawingText, 'value'>>;
+    /** Text styling. `value` (the words) is only ever set in a saved style. */
+    text?: Partial<DrawingText>;
     props?: Record<string, unknown>;
 }
 
@@ -28,11 +33,29 @@ export function captureToolDefaults(d: Drawing): DrawingToolDefaults {
     return out;
 }
 
-/** Start `d` from a tool's remembered settings (keeps its geometry and any typed text). */
+/** The settings a drawing is saved with as a named style: what it would hand to the next
+ *  drawing of its type, plus its words when it has any. */
+export function captureToolTemplate(d: Drawing): DrawingToolDefaults {
+    const out = captureToolDefaults(d);
+    const words = d.text?.value;
+    if (out.text && hasWords(words)) out.text.value = words;
+    return out;
+}
+
+/** Whether a label holds anything to show (whitespace alone is no label). */
+function hasWords(value: unknown): value is string {
+    return typeof value === 'string' && value.trim() !== '';
+}
+
+/** Start `d` from a tool's remembered settings or a saved style. Its geometry is kept, and so
+ *  is its typed text unless the settings carry words of their own (a saved style's label). */
 export function applyToolDefaults(d: Drawing, defaults: DrawingToolDefaults | undefined): void {
     if (!defaults) return;
     if (defaults.style) d.style = { ...d.style, ...defaults.style };
-    if (defaults.text) d.text = { ...(d.text ?? defaultText()), ...defaults.text, value: d.text?.value ?? '' };
+    if (defaults.text) {
+        const value = hasWords(defaults.text.value) ? defaults.text.value : (d.text?.value ?? '');
+        d.text = { ...(d.text ?? defaultText()), ...defaults.text, value };
+    }
     if (defaults.props) d.applyProps(clonePlain(defaults.props));
 }
 
@@ -43,8 +66,9 @@ export function sameToolDefaults(a: DrawingToolDefaults | undefined, b: DrawingT
 
 /** Coerce an untrusted value (a persisted document) into remembered settings, or null. Only the
  *  object shapes are checked here: each drawing type validates its own props when it reads them,
- *  the same lenient contract `fromJSON` keeps. */
-export function sanitizeToolDefaults(raw: unknown): DrawingToolDefaults | null {
+ *  the same lenient contract `fromJSON` keeps. The words (`text.value`) are dropped unless
+ *  `keepWords` (a saved style keeps its label; a tool's remembered settings never hold one). */
+export function sanitizeToolDefaults(raw: unknown, keepWords = false): DrawingToolDefaults | null {
     if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const r = raw as Record<string, unknown>;
     const obj = (v: unknown): Record<string, unknown> | undefined => (v != null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
@@ -53,8 +77,8 @@ export function sanitizeToolDefaults(raw: unknown): DrawingToolDefaults | null {
     if (style) out.style = style as Partial<DrawingStyle>;
     const text = obj(r.text);
     if (text) {
-        const { value: _value, ...styling } = text;
-        out.text = styling as DrawingToolDefaults['text'];
+        const { value, ...styling } = text;
+        out.text = (keepWords && hasWords(value) ? { ...styling, value } : styling) as DrawingToolDefaults['text'];
     }
     const props = obj(r.props);
     if (props) out.props = props;
@@ -62,7 +86,8 @@ export function sanitizeToolDefaults(raw: unknown): DrawingToolDefaults | null {
 }
 
 /** A named, saved look for one tool (a "style"): applied, it sets the same settings a
- *  remembered default does — style, text styling and per-type settings. */
+ *  remembered default does — style, text styling and per-type settings — plus the words of
+ *  the drawing it was saved from, when it had any. */
 export interface DrawingToolTemplate {
     /** The style's name: its identity among the tool's styles. */
     name: string;
@@ -83,7 +108,7 @@ export function sanitizeToolTemplates(raw: unknown): DrawingToolTemplate[] {
         if (entry == null || typeof entry !== 'object') continue;
         const e = entry as Record<string, unknown>;
         const name = typeof e.name === 'string' ? e.name.trim().slice(0, TEMPLATE_NAME_MAX) : '';
-        const settings = sanitizeToolDefaults(e.settings);
+        const settings = sanitizeToolDefaults(e.settings, true);
         if (name && settings) byName.set(name, { name, settings });
     }
     return [...byName.values()];

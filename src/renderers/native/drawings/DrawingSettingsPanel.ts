@@ -62,6 +62,7 @@ const TEXT = {
     arrow: msg('drawing.settings.arrow', 'Arrow'),
     ends: msg('drawing.settings.ends', 'Ends'),
     fill: msg('drawing.settings.fill', 'Fill'),
+    priceLabels: msg('drawing.settings.priceLabels', 'Price labels'),
     text: msg('drawing.settings.text', 'Text'),
     numbers: msg('drawing.settings.numbers', 'Numbers'),
     numbersSize: msg('drawing.settings.numbersSize', 'Numbers size'),
@@ -159,7 +160,7 @@ type ShowMode = 'all' | 'intraday' | 'higher' | 'custom';
 const openFolds = new Map<string, Set<string>>();
 
 const STYLE_ID = 'vela-dsp-styles';
-const STYLE_REV = '3';
+const STYLE_REV = '4';
 
 const CHEVRON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 2.5 3.5 3.5-3.5 3.5"/></svg>';
 const CHEVRON_DOWN = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>';
@@ -184,6 +185,7 @@ function ensureStyles(): void {
 
 .vela-dsp-pass { pointer-events: none !important; }
 .vela-dialog.vela-dsp { pointer-events: auto; width: 360px; min-width: 0; max-width: calc(100% - 24px); max-height: calc(100% - 24px); font-size: 13px; }
+[data-layout='mobile'] .vela-dialog.vela-dsp { width: 100%; max-width: 100%; }
 .vela-dsp .vela-dialog-header { padding: 8px 8px 8px 16px; gap: 6px; }
 .vela-dsp .vela-dialog-title { font-size: 15px; line-height: 22px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-dsp .vela-dialog-footer { padding: 10px 12px; display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid ${t.border}; }
@@ -526,6 +528,10 @@ export class DrawingSettingsPanel {
         }
         // A computed label (no typed words) keeps its text styling with the look.
         if (!has('text.value') && has('text.color')) rows.push(row(this.t(TEXT.text), ...this.textStyling(b, has)));
+        // The drawing's own prices on the price scale, kept there while it is on.
+        if (b.live().priceLabelPrices().length > 0) {
+            rows.push(row(this.t(TEXT.priceLabels), this.switch(b, () => b.live().showsPriceLabels(), (on) => b.edit({ 'style.priceLabels': on }))));
+        }
         return rows.length ? block(null, ...rows) : null;
     }
 

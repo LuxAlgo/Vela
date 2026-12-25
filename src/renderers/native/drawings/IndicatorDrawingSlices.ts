@@ -44,6 +44,8 @@ interface SliceEntry {
  * Also collects the label + table-cell tooltip hit-rects (plot space) each frame —
  * painting moved off the chrome canvas / DOM, so the tooltip lookup lives here now.
  */
+const EMPTY_SLICES: ReadonlyMap<string, DrawingSlice[]> = new Map();
+
 export class IndicatorDrawingSlices {
     private readonly drawScene = new DrawingSceneRenderer({ timeToLogical: () => 0, barAt: () => null, theme: {} as VelaTheme });
     /** Slice canvas cache, keyed `paneId|beforeZ` — same lifecycle as the user-drawing cache. */
@@ -56,12 +58,11 @@ export class IndicatorDrawingSlices {
      * canvas the slices must match pixel-for-pixel (the backend composites them 1:1).
      * Runs from the renderer's data paint, just before the backend composites the scene.
      */
-    prepare(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, ref: HTMLCanvasElement): Map<string, DrawingSlice[]> {
+    prepare(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, ref: HTMLCanvasElement): ReadonlyMap<string, DrawingSlice[]> {
         this.tips = [];
-        const out = new Map<string, DrawingSlice[]>();
         if (ref.width === 0 || ref.height === 0) {
-            this.sliceCache.clear();
-            return out;
+            this.release();
+            return EMPTY_SLICES;
         }
         this.drawScene.setDeps({
             timeToLogical: (ms) => coords.timeToLogical(ms),
@@ -107,6 +108,12 @@ export class IndicatorDrawingSlices {
             }
         }
 
+        if (buckets.size === 0) {
+            if (this.sliceCache.size > 0) this.release();
+            return EMPTY_SLICES;
+        }
+
+        const out = new Map<string, DrawingSlice[]>();
         for (const [key, { paneId, beforeZ, entries }] of buckets) {
             let canvas = this.sliceCache.get(key);
             if (!canvas) {
@@ -126,9 +133,30 @@ export class IndicatorDrawingSlices {
             slices.push({ beforeZ, canvas });
             out.set(paneId, slices);
         }
-        for (const key of [...this.sliceCache.keys()]) if (!buckets.has(key)) this.sliceCache.delete(key); // drop stale layers
+        for (const [key, canvas] of [...this.sliceCache.entries()]) {
+            if (!buckets.has(key)) {
+                canvas.width = 0;
+                canvas.height = 0;
+                this.sliceCache.delete(key); // drop stale layers
+            }
+        }
         for (const slices of out.values()) slices.sort((a, b) => a.beforeZ - b.beforeZ);
         return out;
+    }
+
+    /** Release cached slice canvases (used on suspend and unmount). */
+    release(): void {
+        for (const canvas of this.sliceCache.values()) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        this.sliceCache.clear();
+        this.tips = [];
+    }
+
+    /** Release cached slice canvases when the renderer unmounts. */
+    destroy(): void {
+        this.release();
     }
 
     private paintEntry(ctx: CanvasRenderingContext2D, e: SliceEntry, coords: CoordinateSystem, dataW: number, theme: VelaTheme): void {
@@ -177,6 +205,7 @@ export function mergeSlices(
     indicator: ReadonlyMap<string, DrawingSlice[]>,
     user: ReadonlyMap<string, ReadonlyArray<DrawingSlice>>,
 ): ReadonlyMap<string, DrawingSlice[]> {
+    if (indicator.size === 0 && user.size === 0) return EMPTY_SLICES;
     const out = new Map<string, DrawingSlice[]>();
     for (const [paneId, slices] of indicator) out.set(paneId, [...slices]);
     for (const [paneId, slices] of user) out.set(paneId, [...(out.get(paneId) ?? []), ...slices]);

@@ -102,7 +102,9 @@ rather than asking the type for behavior:
 
 - **Interaction.** `placementMode()` (`'click'` | `'drag'` | `'freehand'`) tells the one interaction
   state machine how to place the tool — click-to-place, press-drag-release, or freehand capture —
-  with no per-type interaction code. `anchorSchema()` drives how many anchors and which axis each is
+  with no per-type interaction code. While placing, the in-progress drawing paints as a fainter
+  preview, except a type whose `placesAtFullStrength()` is true (by default, freehand capture), whose
+  stroke is the drawing itself and paints at full strength. `anchorSchema()` drives how many anchors and which axis each is
   free on; `constrainHandleDrag` / `translateBody` / `onPlaced` re-impose any cross-anchor
   invariants. Handle `i` moves anchor `i` by default; a type with more handles than anchors
   overrides `dragHandle` to say which anchor coordinates each extra handle edits (the

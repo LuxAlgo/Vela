@@ -81,3 +81,62 @@ export function spreadAxisTags(slots: readonly AxisTagSlot[], minTop: number, ma
     }
     return out;
 }
+
+/**
+ * Where chips go on a price scale that already shows other chips which stay put (the
+ * last-price chip, indicator values): the result is each chip's top, in input order, or null
+ * for a chip that finds no room in `[minTop, maxBottom]`.
+ *
+ * Each chip stays as near its price as possible while leaving room for the
+ * chips below it. A crowded stack can move up without reversing its price order.
+ */
+export function placeAxisTags(
+    wanted: readonly { top: number; height: number }[],
+    taken: readonly { top: number; height: number }[],
+    minTop: number,
+    maxBottom: number,
+): (number | null)[] {
+    const out: (number | null)[] = wanted.map(() => null);
+    if (!wanted.length) return out;
+    const gaps: Array<{ top: number; bottom: number }> = [];
+    let top = minTop;
+    for (const slot of [...taken].sort((a, b) => a.top - b.top)) {
+        if (slot.top >= maxBottom) break;
+        if (top < slot.top) gaps.push({ top, bottom: slot.top });
+        top = Math.max(top, slot.top + slot.height);
+    }
+    if (top < maxBottom) gaps.push({ top, bottom: maxBottom });
+
+    // Pack from the bottom first to find the lowest legal top of each chip.
+    const order = wanted.map((_, i) => i).sort((a, b) => wanted[a]!.top - wanted[b]!.top || a - b);
+    let bottom = maxBottom;
+    for (const i of [...order].reverse()) {
+        for (let j = gaps.length - 1; j >= 0; j--) {
+            const gap = gaps[j]!;
+            const y = Math.min(bottom, gap.bottom) - wanted[i]!.height;
+            if (y < gap.top) continue;
+            out[i] = y;
+            bottom = y;
+            break;
+        }
+    }
+
+    // Work back down toward each desired position, respecting that limit.
+    let floor = minTop;
+    for (const i of order) {
+        const limit = out[i];
+        if (limit == null) continue;
+        const { top: want, height } = wanted[i]!;
+        let best = limit;
+        for (const gap of gaps) {
+            const lo = Math.max(floor, gap.top);
+            const hi = Math.min(limit, gap.bottom - height);
+            if (lo > hi) continue;
+            const y = Math.min(hi, Math.max(lo, want));
+            if (Math.abs(y - want) < Math.abs(best - want)) best = y;
+        }
+        out[i] = best;
+        floor = best + height;
+    }
+    return out;
+}
