@@ -1,6 +1,6 @@
 // WorkspaceReplay — every cell of a workspace replays on one clock: at any moment each
 // chart shows exactly the bars that had CLOSED by the shared replay time.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { Vela } from '../src/index';
 import { WorkspaceReplay, barClose, lastOpenClosedBy, type WorkspaceReplayHost } from '../src/workspace/WorkspaceReplay';
 import type { IChartRenderer, RendererCapabilities, IndicatorRenderHandle, VisibleRange } from '../src/core/ports/IChartRenderer';
@@ -354,5 +354,69 @@ describe('WorkspaceReplay', () => {
         expect(a.chart.replay.state.playing).toBe(true); // the chart's own timer paces the ticks
         replay.pause();
         expect(a.chart.replay.state.playing).toBe(false);
+    });
+
+    it('clears rejoining after a failed carry so playback pauses instead of spinning forever', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const hourly = Array.from({ length: 12 }, (_, i) => ({ time: T0 + i * HOUR, open: i, high: i + 1, low: i - 1, close: i }));
+        const shortFive = Array.from({ length: 5 }, (_, i) => ({ time: T0 + i * 5 * MIN, open: i, high: i + 1, low: i - 1, close: i }));
+        const feed = (): MarketDataFeed => ({
+            load: async ({ timeframe }) => (timeframe === '5' ? shortFive : hourly),
+            subscribe: () => () => {},
+        });
+        const a = cell('a', 'AAA', '60', feed());
+        const b = cell('b', 'BBB', '60', feed());
+        const { replay } = workspace([a, b]);
+        await Promise.all([a.chart.ready(), b.chart.ready()]);
+        await replay.start({ from: hourly[9]!.time, cell: 'a' });
+
+        // Switch both cells to a timeframe whose history ended before the shared clock: each carry fails after market:changed.
+        await b.chart.setMarket({ timeframe: '5' });
+        await a.chart.setMarket({ timeframe: '5' });
+        await flush();
+        expect(replay.state.active).toBe(true);
+        expect([a.chart.replay.state.active, b.chart.replay.state.active]).toEqual([false, false]);
+        expect(b.renderer.bars).toEqual(shortFive);
+
+        // With no cell left to step and no leaked rejoining entries, play() pauses on its next beat instead of spinning forever.
+        let pauses = 0;
+        replay.on('replay:pause', () => { pauses += 1; });
+        replay.play(5);
+        await vi.waitFor(() => expect(replay.state.playing).toBe(false));
+        expect(pauses).toBe(1);
+        vi.restoreAllMocks();
+    });
+
+    it('falls back to barClose when a bar carries a non-finite closeTime', async () => {
+        const aBars = [
+            { time: T0, closeTime: Number.NaN, open: 1, high: 2, low: 0.5, close: 1.5 },
+            { time: T0 + HOUR, closeTime: Number.NaN, open: 1.5, high: 2.5, low: 1, close: 2 },
+            { time: T0 + 2 * HOUR, closeTime: Number.POSITIVE_INFINITY, open: 2, high: 3, low: 1.5, close: 2.5 },
+        ];
+        const bBars = [
+            { time: T0, open: 1, high: 2, low: 0.5, close: 1.5 },
+            { time: T0 + 30 * MIN, open: 1.5, high: 2.5, low: 1, close: 2 },
+            { time: T0 + HOUR, open: 2, high: 3, low: 1.5, close: 2.5 },
+            { time: T0 + 90 * MIN, open: 2.5, high: 3.5, low: 2, close: 3 },
+            { time: T0 + 2 * HOUR, open: 3, high: 4, low: 2.5, close: 3.5 },
+        ];
+        const a = cell('a', 'AAA', '60', { load: async () => aBars, subscribe: () => () => {} });
+        const b = cell('b', 'BBB', '30', { load: async () => bBars, subscribe: () => () => {} });
+        const { replay } = workspace([a, b]);
+        await Promise.all([a.chart.ready(), b.chart.ready()]);
+
+        await replay.start({ from: T0, cell: 'a' });
+        expect(a.chart.replay.state.cursorCloseTime).toBeUndefined();
+        expect(a.chart.replay.state.nextCloseTime).toBeUndefined();
+        expect(a.chart.replay.bounds?.lastCloseTime).toBeUndefined();
+        expect(b.renderer.bars).toEqual(bBars.slice(0, 2));
+
+        expect(replay.step()).toBe(true);
+        expect(b.renderer.bars).toEqual(bBars.slice(0, 3));
+        expect(a.renderer.bars).toEqual(aBars.slice(0, 1));
+
+        expect(replay.step()).toBe(true);
+        expect(b.renderer.bars).toEqual(bBars.slice(0, 4));
+        expect(a.renderer.bars).toEqual(aBars.slice(0, 2));
     });
 });
