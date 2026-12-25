@@ -7,6 +7,7 @@ All notable changes to Vela, newest first.
 ### Fixed
 
 - **A heatmap draws the last bar before the market closes.** On a chart of trading sessions, the column of a day's last bar (and of Friday's, on daily bars) was placed by the clock, as a sliver of the way to the next session, so that bar looked empty. It now takes the whole bar. What was recorded while the market was closed takes no room on such a chart.
+- **Elliott wave tools start at an origin point.** Elliott Impulse Wave now takes six points, labelled 0 to 5, and Elliott Correction Wave takes four, labelled 0, A, B and C. Each label now marks the end of its wave, and the impulse draws all five legs. Before, the first click was labelled 1 or A, so every label sat one wave early. Elliott drawings you saved earlier keep their old point count and may need redrawing.
 
 ## [0.11.7]
 
