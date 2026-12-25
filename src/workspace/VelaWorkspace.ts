@@ -464,6 +464,10 @@ export class VelaWorkspace {
     /** Favorite timeframes — the shared topbar's quick-switch chips, one set for the grid. */
     private tfFavs: string[] = [];
     private timeframeSelectionRevision = 0;
+    /** Lazy per-cell `script:run` relay unsubscribers — wired ONLY while the workspace
+     *  itself has at least one `script:run` listener, preserving EngineOrchestrator's
+     *  zero-cost guard (`hasListeners('script:run')`) when nobody consumes script runs. */
+    private readonly scriptRunUnsubs = new Map<string, () => void>();
     /** Live sync configuration (mutable copy of the option). */
     private readonly syncOpts: SyncOptions = {};
     // ── persistence (state surface + adapter plumbing) ──
@@ -1171,7 +1175,26 @@ export class VelaWorkspace {
     }
 
     on<K extends keyof WorkspaceEventMap>(event: K, handler: (payload: WorkspaceEventMap[K]) => void): () => void {
-        return this.events.on(event, handler);
+        const off = this.events.on(event, handler);
+        if (event === 'script:run') {
+            for (const cell of this.cellsById.values()) this.attachScriptRunRelay(cell);
+            return () => {
+                off();
+                if (!this.events.hasListeners('script:run')) this.detachScriptRunRelays();
+            };
+        }
+        return off;
+    }
+
+    private attachScriptRunRelay(cell: ChartCell): void {
+        if (this.scriptRunUnsubs.has(cell.id)) return;
+        const off = cell.chart.on('script:run', (run) => this.events.emit('script:run', { ...run, cell: cell.id }));
+        this.scriptRunUnsubs.set(cell.id, off);
+    }
+
+    private detachScriptRunRelays(): void {
+        for (const off of this.scriptRunUnsubs.values()) off();
+        this.scriptRunUnsubs.clear();
     }
 
     /**
@@ -1519,6 +1542,7 @@ export class VelaWorkspace {
         // Full rebuild from the document — every current slot is replaced by the restored one.
         for (const [id, cell] of [...this.cellsById]) {
             cell.destroy();
+            this.scriptRunUnsubs.delete(id);
             this.cellsById.delete(id);
             this.events.emit('cell:destroyed', { id });
         }
@@ -1864,8 +1888,10 @@ export class VelaWorkspace {
                 console.warn(`[vela] could not snapshot cell "${id}" while destroying:`, err);
             }
             cell.destroy();
+            this.scriptRunUnsubs.delete(id);
             this.cellsById.delete(id);
         }
+        this.scriptRunUnsubs.clear();
         for (const dispose of this.attachmentDisposers.values()) {
             try {
                 dispose();
@@ -2299,9 +2325,9 @@ export class VelaWorkspace {
         const chart = cell.chart;
         chart.on('indicator:error', ({ error }) => this.toastHost.show(`[${cell.id}] ${error.message}`, 'error', 5000));
         // Script runs relay up with the cell they came from, so ONE subscription on the
-        // workspace covers a grid whose cells come and go. Each cell runs its own engine
-        // session, so the `cell` field is what tells two identical scripts apart.
-        chart.on('script:run', (run) => this.events.emit('script:run', { ...run, cell: cell.id }));
+        // workspace covers a grid whose cells come and go. Attached lazily only when the
+        // workspace has at least one `script:run` subscriber so idle charts skip context pulls.
+        if (this.events.hasListeners('script:run')) this.attachScriptRunRelay(cell);
         chart.on('priceStyle:change', ({ from, to }) => this.events.emit('cell:priceStyle', { id: cell.id, from, to }));
         chart.on('alert', (alert) => {
             // Provenance the way a user reads it — symbol, timeframe, and the indicator
