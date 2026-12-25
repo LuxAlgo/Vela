@@ -215,8 +215,11 @@ a venue in front (`BTCUSDT` and `binance:BTCUSDT`), so the same ticker on two ve
 one market here. Placement itself mirrors **live**: while you are
 still clicking anchors, the followers show the in-progress shape as a reduced-opacity
 ghost (the same seam as crosshair ghosts — a custom renderer without it simply syncs
-at completion). Link membership is session-scoped and survives a toggle-off: turning
-the link off freezes create/edit/delete propagation (and clears placement ghosts) but
+at completion). Dragging a linked drawing mirrors live the same way: its copies move
+(or reshape) with it while the pointer is down, the release saves the result on every
+member, and a drag cancelled with Escape puts the copies back. Link membership is session-scoped and survives a toggle-off: turning
+the link off freezes create/edit/delete propagation (and clears placement ghosts and
+mirrored drags) but
 keeps the in-memory pairs, so re-enabling resumes edit/delete for drawings that were
 linked earlier in the session. Drawings created while the link was off stay
 independent — re-enabling never copies them onto peers.
@@ -282,7 +285,7 @@ the same change to its group, and enabling the link aligns the group to the acti
 cell once. Cells a later layout change adds to a linked group inherit the group's
 presentation on arrival (from the active cell when it belongs to the group). The
 chart type itself stays per cell — a candles cell and a line cell keep their types
-and share their colors — and so do the baseline price and the **Events** tab. The
+and share their colors — and so do the **Auto** scale setting, baseline price and **Events** tab. The
 display timezone and theme are already workspace-global, so neither rides this link.
 
 **Symbol**, **Interval** (timeframe), **Crosshair** and **Style** are also switches
@@ -358,6 +361,11 @@ ws.replay.on('replay:step', ({ cursorTime, remaining }) => updateUi(cursorTime, 
   other chart keeps exactly the bars that had **closed** by then: next to a 1h chart rewound to
   10:00, a 15m chart shows its 10:45 bar and a daily chart ends on the day before. A market
   closed over the weekend never shows Monday while the clock is still on Sunday.
+- **A chart whose history starts later waits.** A cell that cannot reach the shared time (its
+  market started later, or its source serves no further back) shows no bars, never bars from
+  ahead of the clock, and reveals its first bar once the clock reaches that bar's close. When
+  `from` itself is out of the reference cell's reach, that cell starts a screen of bars into
+  its history, as `chart.replay.start` does, and `replay:start` reports `clamped`.
 - **The finest timeframe sets the pace.** A step moves the clock to the next bar close on any
   chart, and each chart reveals what closed by then, so a coarser chart shows its bar the
   moment it completes. In a multi-chart layout, bars are revealed whole. A single-chart
@@ -387,10 +395,12 @@ The state SURFACE is the product; persistence is an adapter on top of it.
 ```ts
 const state = ws.getState();
 // → { version: 1, layout, trackSizes?, activeCellId?, sync?, timezone?, favorites?,
-//     timeframeFavorites?, drawingTools?, charts: […], ext? }
+//     timeframeFavorites?, drawingTools?, indicatorPresets?, charts: […], ext? }
 // `drawingTools` = { defaults?, templates?, magnet?, stay? }: each drawing tool's remembered
 // settings (what its next drawing starts from), its saved styles, the magnet and
 // stay-in-drawing-mode — shared by every chart of the workspace, like the favorite stars.
+// `indicatorPresets` = each indicator's saved templates and default (`chart.indicatorPresets`),
+// shared by every chart too. Present (even `{}`) on restore, it replaces the workspace's.
 // One ORDERED `charts` entry per cell, live AND dormant — array position i restores
 // into slot i, `id` is the cell's durable name: { id: 'btc', symbol, provider?, timeframe,
 //   priceStyle, bars?, watermark?, indicatorTitles?, statuslineParts? ({ logo?, name?, market?,
@@ -881,7 +891,9 @@ The `theme` option (`'dark'`, `'light'`, or a full theme object) skins the whole
 charts, topbar, menus, panels. Swap it at runtime with `ws.setTheme(...)`: every chart
 re-skins live and the chrome follows, no rebuild. Users reach the same switch in chart
 settings → Canvas → Theme. The built-in themes share the same candle colors, so
-switching never recolors the series.
+switching never recolors the series. A background, text, grid or border color a user
+chose for one chart stays through the switch; the colors left to the theme follow it
+(see [Options](./options.md#non-obvious-defaults-called-out)).
 
 ## Localization
 

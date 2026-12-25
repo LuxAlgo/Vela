@@ -39,6 +39,17 @@ function config(ws: VelaWorkspace, id: string): ChartConfig {
 }
 
 describe('style link', () => {
+    it('links price scale styling while keeping Auto local to each chart', () => {
+        const ws = mountWorkspace({ layout: '2h', sync: { style: true } });
+        const first = ws.cell('c1')!.chart.renderer;
+        const second = ws.cell('c2')!.chart.renderer;
+        first.set('autoScale', false);
+        expect(second.get('autoScale')).toBe(true);
+        second.set('invertScale', true);
+        expect(first.get('invertScale')).toBe(true);
+        expect(first.get('autoScale')).toBe(false);
+    });
+
     it('candle body colors edited on one chart repaint its linked peers', () => {
         const ws = mountWorkspace({ layout: '2h', sync: { style: true } });
         ws.cell('c1')!.chart.renderer.applyConfig({ candles: { upColor: '#123456', downColor: '#654321' } });

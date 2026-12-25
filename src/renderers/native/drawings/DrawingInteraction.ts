@@ -1,6 +1,6 @@
 import type { Drawing, DrawingIntent, DrawingPoint, DrawingToolDefaults, DrawingTypeKey, Projector, SnapMode } from '../../../core/drawings';
 import { applyToolDefaults, createDrawing, deserializeDrawing } from '../../../core/drawings';
-import { topDrawingAt, HIT_TOLERANCE } from './DrawingHitTester';
+import { topDrawingAt, inPlot, HIT_TOLERANCE } from './DrawingHitTester';
 
 /** Pixels of motion before a press counts as a drag (vs a click → open settings). */
 const DRAG_SLOP = 3;
@@ -551,6 +551,7 @@ export class DrawingInteraction {
      *  bounding-box corners — wins; otherwise the topmost drawing whose body is under (x,y). */
     private hitAt(x: number, y: number): Drawing | null {
         const proj = this.deps.projector();
+        if (!inPlot(x, y, proj)) return null;
         for (const d of this.handleDrawings()) {
             if (d.hitHandle(x, y, proj, HIT_TOLERANCE) >= 0) return d;
         }

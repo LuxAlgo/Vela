@@ -8,9 +8,66 @@ All notable changes to Vela, newest first.
 
 - **Providers can supply a candle’s closing time.** Use the optional `closeTime` field for short sessions or bars that span a break. Heikin Ashi preserves it, and a correction to the closing time alone updates the candle.
 
+## [0.11.6]
+
+### Fixed
+
+- **Sharper chart and pane controls.** Icons stay clear at fractional display scales while the chart behind the buttons remains softly blurred. The reset arrow matches the size and stroke of the expand icon and looks smoother at normal and reduced browser zoom.
+
+## [0.11.5]
+
+### Fixed
+
+- **Chart and pane controls are easier to read in both themes.** A translucent background softly blurs the chart behind the buttons while keeping candles and indicator lines visible.
+- **Live candles on Binance perpetual charts.** USDⓈ-M perpetual charts now receive real-time candle updates on Binance's native intervals.
+- **A workspace that fails to start no longer erases your saved charts.** With `persist` on, a workspace whose setup stopped with an error still saved itself when the page closed, and it had no charts yet, so the stored layout and charts were replaced by an empty document. A workspace now saves only after it has finished starting.
+- **Binance TradFi perpetuals are listed.** The built-in Binance provider now offers the perpetuals on stocks, commodities and other traditional markets, such as gold (`XAUUSDT.P`), in the symbol search like every other perpetual. Before, they only opened when typed in full as `BINANCE:XAUUSDT.P`.
+- **Favorite timeframes respond to quick clicks.** If the previous chart finishes loading while you press another favorite, the chart switches to your latest choice.
+- **Restored charts show the correct symbol.** If a history reload interrupted a symbol switch, the picker and legend could keep the previous symbol after the new candles appeared.
+- **Drawings at the plot edge no longer cover the axes.** A drawing that reaches the right or bottom edge of the plot no longer takes a press or the hover cursor on the price or time scale, so you can drag the scale there.
+- **The `height` option sizes the chart.** `new Vela(container, { height })` used to accept a height and ignore it, so a container with no height of its own showed a blank chart. A number now sets the container's height in pixels, and a string sets any CSS length, such as `'60vh'`. Without the option, the container keeps the height your CSS gives it.
+- **A drawing's quick toolbar fits a narrow chart.** The toolbar was one row however wide it grew, so on a narrow chart, such as a phone in portrait, a long toolbar ran past the chart's edge and its last buttons (settings, lock, delete and more) were cut off out of reach. It now stays inside the chart and wraps onto a second row when it has to, with those four buttons kept together. On a chart wide enough for one row nothing changes.
+- **Drawing settings have even side margins on mobile.** The panel opens 12 px from each side of the chart, wherever the drawing sits.
+
+## [0.11.4]
+
+### Added
+
+- **Cap rendering resolution on high-DPI displays.** Pass `maxDevicePixelRatio` as a chart or workspace option — or change it live with `chart.renderer.set('maxDevicePixelRatio', value)` — to bound canvas backing-store pixel density and workspace layout screenshots without changing layout size.
+- **Configurable WebGL2 antialiasing.** Pass `webglAntialias` (`false`, `'auto'`, or `true`) as a chart or workspace option, or update it live through `chart.renderer.set('webglAntialias', value)`. Hardware MSAA remains off by default (lines and circles are feathered in the shader); `'auto'` enables MSAA only below 2× effective pixel density.
+- **Suspend and resume charts and workspaces.** Call `chart.suspend()` / `chart.resume()`, `workspace.suspend()` / `workspace.resume()`, or `chart.renderer.setSuspended(on)` to pause frame scheduling, shrink canvas backing stores, and stop live data feeds while charts are hidden or backgrounded. Resuming restores canvases, restarts live streams, and catches up any bars that closed while suspended without relying on page visibility events.
+- **On-demand paged history and market prefetching.** Configure `history: { mode: 'paged', pageBars, edgeBars }` to load an initial page up front and fetch older pages as the user pans near the start of loaded history, stopping at `bars` or the beginning of available data. Hosts can also call `chart.data.prefetch(market)` to warm the cache for another symbol or timeframe ahead of switching without disturbing the active chart.
+
+### Changed
+
+- **Maximized workspaces suspend hidden cells automatically.** When a cell is maximized over a multi-chart layout, its hidden siblings shrink their canvases and pause frame scheduling until the split is restored.
+- **Automatic repaint on 2D canvas context recovery.** Native 2D layer canvases now listen for `contextrestored` events and schedule a full repaint when the browser recovers a purged surface.
+
+## [0.11.3]
+
+### Added
+
+- **Save over an existing drawing style.** Search saved names in the Styles menu and confirm a replacement to keep its place in the list.
+- **Linked drawings follow a drag live.** In a workspace with drawings linked, moving or reshaping a drawing updates its copies on the same market as you drag. Escape cancels the preview on all linked charts.
+- **Save indicator settings as templates.** Use **Templates** in the indicator settings dialog to save and reuse named settings or set a default for new copies. Workspaces share these settings across charts.
+- **Show bid and ask prices.** Hosts can supply live quotes with `chart.renderer.set('quote', { bid, ask })`. Users can toggle price labels and dotted lines independently in the price scale menu.
+- **Show drawing prices on the price scale.** Turn on **Price labels** in drawing settings to show the highest and lowest anchor prices. Horizontal lines and rays show their price by default.
+
 ### Changed
 
 - **Optional layer canvases allocate backing stores only while active.** The native renderer no longer allocates full-viewport bitmap backing stores on mount for optional layers that have nothing to paint — volume, VPVR, user drawings, crosshair, heatmaps, inactive chart types, unmounted native indicators, and SDK renderer layers. Pure multi-instance native indicator types no longer create an idle base layer on mount, and layers whose content turns off or is removed release their backing stores back to zero while keeping their CSS layout box intact. Custom renderer layers can also implement an optional `hasContent(args)` method on `RendererLayerInstance` to skip idle frames and release their canvas automatically when empty.
+- **Drawing tags use solid colors.** Price tags move aside to make room for other labels on the scale.
+
+### Fixed
+
+- **Candles keep their wicks on inverted scales.** Wide candles show both wicks without drawing through the body. Zoomed-out candles remain visible.
+- **Loading animations stop when the chart removes them.** Rebuilding the toolbar also releases old panel buttons.
+- **Maximizing a collapsed pane expands it.** Restoring the split leaves the pane expanded. Collapsing a maximized pane restores the split first.
+- **Saved drawing styles keep their text.** Applying a style with a label replaces the drawing’s words. Styles without words preserve existing text. Long names fit the menu, and pressing Enter saves a style only once.
+- **Freehand strokes show their full color as you draw.** Brush and highlighter strokes now keep the same opacity when you release the pointer. Linked charts still show a lighter preview.
+- **Custom chart colors survive theme changes.** Switching between light and dark keeps your background, text, grid, border and pane divider choices. If your text would blend into the new background, the chart temporarily uses a readable color.
+- **The price scale remembers your choices.** With Auto off, a new market, timeframe or restored chart fits its bars once and stays manual. Edits to scale modes, inversion, labels and the last price line now save on their own.
+- **Replay loads earlier candles for context.** If the requested date predates available history, replay starts farther into the available bars and reports the adjustment. Linked charts with shorter histories wait until their first bar closes.
 
 ## [0.11.2]
 

@@ -88,6 +88,32 @@ export class CachingDataFeed implements MarketDataFeed {
     }
 
     /**
+     * Warm the cache with `cfg`'s head chunk without switching the chart or evicting the
+     * active symbol's cached bars. Coalesces with concurrent loads for the same series.
+     */
+    async prefetch(cfg: MarketConfig): Promise<void> {
+        if ((cfg.data && cfg.data.length > 0) || isVariableDurationTimeframe(cfg.timeframe ?? '')) return;
+        const symbol = cfg.symbol ?? 'TEST';
+        const key = cacheKey(symbol, cfg.timeframe ?? '60', cfg.session);
+        const n = cfg.bars ?? 500;
+        const cached = this.store.get(key);
+        if (cached && cached.length >= n - 1) return;
+        const flightKey = `${key}|${n}`;
+        let flight = this.loadInflight.get(flightKey);
+        if (!flight) {
+            flight = this.prefetchSeries(cfg, key).finally(() => this.loadInflight.delete(flightKey));
+            this.loadInflight.set(flightKey, flight);
+        }
+        await flight;
+    }
+
+    private async prefetchSeries(cfg: MarketConfig, key: string): Promise<OHLCV[]> {
+        const bars = await this.inner.load(cfg);
+        this.store.merge(key, dropForming(bars));
+        return bars;
+    }
+
+    /**
      * Progressive twin of {@link load}: a COLD load streams through the inner feed's
      * progressive path — batches forwarded verbatim, the FINAL answer cached exactly as
      * `load` caches — while a cache-covered load answers once through `load` itself (a

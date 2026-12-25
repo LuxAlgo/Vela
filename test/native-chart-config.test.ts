@@ -39,6 +39,13 @@ describe('mergeConfig — validating reducer (item 15)', () => {
         expect(r.getConfig().sessions.overnightColor).toBe('#11223344');
     });
 
+    it('accepts a saved price scale without Auto or bid and ask options', () => {
+        const base = baseConfig();
+        const { auto: _auto, bidAskLabels: _labels, bidAskLines: _lines, ...priceScale } = base.priceScale;
+        const legacy: ChartConfig = { ...base, priceScale };
+        expect(mergeConfig(legacy, {}).priceScale).toMatchObject({ bidAskLabels: false, bidAskLines: false });
+    });
+
     it('drops malformed fields (keeps the base value)', () => {
         const base = baseConfig();
         const out = mergeConfig(base, {
@@ -147,7 +154,7 @@ describe('NativeRenderer.getConfig — defaults resolve to concrete values', () 
         expect(cfg.grid.vertLines).toEqual({ visible: true, color: '#20222c' });
         expect(cfg.grid.horzLines).toEqual({ visible: true, color: '#20222c' });
         expect(cfg.crosshair).toEqual({ color: '#9aa0ad', width: 1, style: 'dashed', opacity: 0.4, labelBackground: '#595959' });
-        expect(cfg.priceScale).toEqual({ mode: 'price', log: false, invert: false, priceOnly: false, freePan: false, borderColor: '#2a2b30', labelsVisible: true, currentPriceLine: true, priceLabel: true, countdown: true, indicatorValueLabels: true, indicatorNameLabels: false, animateLastPrice: false });
+        expect(cfg.priceScale).toEqual({ auto: true, mode: 'price', log: false, invert: false, priceOnly: false, freePan: false, borderColor: '#2a2b30', labelsVisible: true, currentPriceLine: true, priceLabel: true, countdown: true, indicatorValueLabels: true, indicatorNameLabels: false, bidAskLabels: false, bidAskLines: false, animateLastPrice: false });
         expect(cfg.panes).toEqual({ separatorColor: '#2a2b30' }); // inherits the theme border
         expect(cfg.timeScale).toEqual({ timezone: 'UTC' });
         expect(cfg.candles.upColor).toBe('#089981');

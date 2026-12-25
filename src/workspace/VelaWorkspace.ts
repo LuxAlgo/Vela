@@ -9,7 +9,7 @@
 // undo-history are per-cell; everything else is shared.
 import type { DataProvider } from '../core/ports/DataProvider';
 import type { ScriptingEngine } from '../core/ports/ScriptingEngine';
-import type { VelaTheme, NativeBackend, VelaOptions } from '../core/options';
+import { normalizeMaxDevicePixelRatio, type VelaTheme, type NativeBackend, type VelaOptions } from '../core/options';
 import type { VelaShellOptions } from '../widget/shell-options';
 import { resolveTheme } from '../core/theme';
 import { TypedEventBus } from '../core/events/EventBus';
@@ -65,6 +65,7 @@ import { PRICE_STYLE_UNAVAILABLE } from '../chart-types/labels';
 import { parseSymbol } from '../data/ProviderRegistry';
 import { syncTargets, syncGroups, pairIdenticalDrawings, drawingLinkContent, rangesWithin, styleConfigPatch, SYNC_KINDS, type SyncKind, type SyncOptions, type SyncSetting } from './sync';
 import { encodeState, decodeState, sanitizeState, type DrawingToolsState, type WorkspaceState, type WorkspaceStorage } from './persist';
+import type { IndicatorPresetsState } from '../core/indicator-presets';
 import { localStorageAdapter } from '../widget/persist';
 import { ChartCell, seedDefaults, cellChartDefaults, type CellSeed, type CellBoot, type PooledCellState } from './ChartCell';
 import { buildContext, type WorkspaceWidgetContext } from './context';
@@ -455,6 +456,11 @@ export class VelaWorkspace {
     private toolTemplates: Record<string, unknown> = {};
     /** Re-entrancy guard while one cell's remembered settings fan out to the others. */
     private toolDefsBusy = false;
+    /** Saved indicator settings (templates, defaults), shared by every cell — the cells keep
+     *  copies; editing them in any cell updates this mirror and the other cells. */
+    private indicatorPresets: IndicatorPresetsState = {};
+    /** Set while the mirror is pushed into the cells: their `indicator:presets` echoes are ignored. */
+    private presetsBusy = false;
     /** Favorite timeframes — the shared topbar's quick-switch chips, one set for the grid. */
     private tfFavs: string[] = [];
     private timeframeSelectionRevision = 0;
@@ -572,6 +578,8 @@ export class VelaWorkspace {
     private extState: Record<string, unknown> = {};
     /** The single grid-wide attribution mark — re-inked on a live theme swap. */
     private attributionMark: HTMLElement | null = null;
+    /** Explicit workspace-level suspend state (`ws.suspend()` / `ws.resume()`). */
+    private suspendedFlag = false;
     private readonly onRootKeydown = (ev: KeyboardEvent): void => this.routeTyping(ev);
     /** Follows the shell's surfaces as they open and close. Side panels are left out: Esc
      *  does not close them. */
@@ -637,6 +645,7 @@ export class VelaWorkspace {
         if (boot?.favorites) this.favs = [...boot.favorites];
         if (boot?.timeframeFavorites) this.tfFavs = [...boot.timeframeFavorites];
         if (boot?.drawingTools) this.adoptDrawingTools(boot.drawingTools);
+        if (boot?.indicatorPresets) this.indicatorPresets = boot.indicatorPresets;
         const sync = boot?.sync ?? opts.sync;
         for (const kind of SYNC_KINDS) this.applySyncSetting(kind, sync?.[kind]);
         // Single-chart mode pins the grid to '1' — a persisted document's layout is
@@ -1113,7 +1122,9 @@ export class VelaWorkspace {
         const gridEl = this.gridEl;
         const grid = gridEl.getBoundingClientRect();
         const win = gridEl.ownerDocument.defaultView;
-        const dpr = win?.devicePixelRatio ?? 1;
+        const rawDpr = win?.devicePixelRatio ?? 1;
+        const cap = normalizeMaxDevicePixelRatio(this.opts.maxDevicePixelRatio);
+        const dpr = cap !== null ? Math.min(rawDpr, cap) : rawDpr;
         const gapColor = win ? win.getComputedStyle(gridEl).backgroundColor : '';
         const tiles: LayoutShotTile[] = [];
         for (const cell of cells) {
@@ -1389,6 +1400,7 @@ export class VelaWorkspace {
         if (this.tfFavs.length > 0) state.timeframeFavorites = [...this.tfFavs];
         const tools = this.drawingToolsState();
         if (tools) state.drawingTools = tools;
+        if (Object.keys(this.indicatorPresets).length > 0) state.indicatorPresets = structuredClone(this.indicatorPresets);
         if (this.trackSizes.size > 0) state.trackSizes = Object.fromEntries([...this.trackSizes].map(([k, v]) => [k, { ...v }]));
         const panels = this.dock.getState();
         if (panels) state.panels = panels;
@@ -1428,6 +1440,7 @@ export class VelaWorkspace {
         if (!st) return;
         if (st.favorites) this.favs = [...st.favorites]; // newborn cells inherit below (buildCells)
         if (st.drawingTools) this.adoptDrawingTools(st.drawingTools); // ditto; the active cell takes the magnet/stay mirrors
+        if (st.indicatorPresets) this.indicatorPresets = st.indicatorPresets; // ditto
         if (st.timeframeFavorites) {
             this.tfFavs = [...st.timeframeFavorites];
             this.topbar.setTimeframeFavorites(this.tfFavs);
@@ -1454,6 +1467,7 @@ export class VelaWorkspace {
                 for (const cell of this.cellsById.values()) cell.chart.drawings.setFavorites(this.favs as never[]);
             }
             if (st.drawingTools) this.pushToolDefaults(null);
+            if (st.indicatorPresets) this.pushIndicatorPresets(null);
             this.drawingLinks.clear(); // the document decides what is linked — rebuilt below
             this.drawingRemovalsOwed.clear();
             // Restored slots differ legitimately — with the style link on, an unguarded
@@ -1788,6 +1802,36 @@ export class VelaWorkspace {
         this.splitters.layout(); // each cell's renderer follows its own ResizeObserver
     }
 
+    /** Whether the workspace is currently suspended via {@link suspend}. */
+    get suspended(): boolean {
+        return this.suspendedFlag;
+    }
+
+    /**
+     * Suspend every live cell's chart (stops live sessions and shrinks canvas backing stores)
+     * until {@link resume}. Safe to call repeatedly.
+     */
+    suspend(): this {
+        if (this.suspendedFlag || this.destroyed) return this;
+        this.suspendedFlag = true;
+        for (const cell of this.cellsById.values()) cell.chart.suspend();
+        return this;
+    }
+
+    /**
+     * Resume the workspace: restarts live sessions, heals missed bars, and restores canvases
+     * on visible cells while keeping cells hidden behind a maximized cell renderer-suspended.
+     */
+    resume(): this {
+        if (!this.suspendedFlag || this.destroyed) return this;
+        this.suspendedFlag = false;
+        for (const [id, cell] of this.cellsById) {
+            cell.chart.resume();
+            if (this.hiddenByMaximize(id)) cell.chart.renderer.setSuspended(true);
+        }
+        return this;
+    }
+
     /** Show a toast over the grid — the same surface the shell's own notices use
      *  (alerts, script errors) and the one contributions reach via `ctx.toast`. */
     toast(message: string, kind: 'info' | 'success' | 'error' = 'info', durationMs = 3000): void {
@@ -1940,6 +1984,17 @@ export class VelaWorkspace {
         }
     }
 
+    /** Mirror the shared indicator settings onto every cell but `from` (the cell they came from).
+     *  Receiving them is not an edit: the cells' `indicator:presets` echoes are ignored. */
+    private pushIndicatorPresets(from: ChartCell | null, cells: Iterable<ChartCell> = this.cellsById.values()): void {
+        this.presetsBusy = true;
+        try {
+            for (const other of cells) if (other !== from) other.chart.indicatorPresets.set(this.indicatorPresets);
+        } finally {
+            this.presetsBusy = false;
+        }
+    }
+
     /** The drawing-tool prefs worth saving; null when every one is at its default. */
     private drawingToolsState(): DrawingToolsState | null {
         const out: DrawingToolsState = {};
@@ -2004,7 +2059,7 @@ export class VelaWorkspace {
 
     /** Write the current state through the storage adapter now (fire-and-forget). */
     private persistNow(): void {
-        if (this.persistKey === null || this.destroyed) return;
+        if (this.persistKey === null || this.destroyed || !this.booted) return;
         try {
             void this.storage.set(this.persistKey, encodeState(this.getState()));
         } catch {
@@ -2066,13 +2121,12 @@ export class VelaWorkspace {
     }
 
     /** Overlay the maximize presentation on the freshly applied grid: the maximized cell
-     *  spans the full track grid and its siblings leave the layout (`display: none`).
-     *  Their charts stay alive and keep the canvases they had (the renderer skips a
-     *  0×0 resize), so restoring is instant. They must not span the grid beneath the
-     *  maximized cell: every one of them would resize its canvases to the full grid,
-     *  multiplying the canvas memory by the cell count (a 2×2 phone layout goes past
-     *  iOS Safari's limit and the tab is killed). Out of the layout, they also leave no
-     *  implicit rows behind to steal height from the maximized cell.
+     *  spans the full track grid and its siblings leave the layout (`display: none`) with
+     *  their renderers suspended (canvases shrunk and scheduler paused to reclaim memory).
+     *  Restoring un-suspends them and repaints synchronously. They must not span the grid
+     *  beneath the maximized cell: every one of them would resize its canvases to the full
+     *  grid, multiplying the canvas memory by the cell count. Out of the layout, they also
+     *  leave no implicit rows behind to steal height from the maximized cell.
      *  The splitter strips and the active ring hide via the `data-maximized` rules. */
     private applyMaximizePresentation(): void {
         const maxId = this.maximizedId;
@@ -2080,10 +2134,12 @@ export class VelaWorkspace {
         else delete this.gridEl.dataset.maximized;
         for (const [id, cell] of this.cellsById) {
             const style = cell.host.style;
+            const hidden = this.hiddenByMaximize(id);
             // applyGrid just re-derived each slot's own gridArea — only override while maximized.
             if (maxId === id) style.gridArea = '1 / 1 / -1 / -1';
             style.zIndex = maxId === id ? '5' : '';
-            style.display = this.hiddenByMaximize(id) ? 'none' : '';
+            style.display = hidden ? 'none' : '';
+            if (!this.suspendedFlag) cell.chart.renderer.setSuspended(hidden);
         }
     }
 
@@ -2218,6 +2274,7 @@ export class VelaWorkspace {
             // Same for the tools' remembered settings: a new chart's first trend line looks
             // like the last one drawn anywhere in the workspace.
             if (Object.keys(this.toolDefs).length > 0 || Object.keys(this.toolTemplates).length > 0) this.pushToolDefaults(null, [cell]);
+            if (Object.keys(this.indicatorPresets).length > 0) this.pushIndicatorPresets(null, [cell]);
             // The indicator ledger: a restored cell re-adds ITS recorded set (held until
             // the manifest resolves); a fresh cell seeds the manifest's enabled entries.
             cell.setManifest(this.manifest, pooled?.indicators == null);
@@ -2225,6 +2282,7 @@ export class VelaWorkspace {
             // place, so a handler's restore (e.g. re-adding external indicators) lands
             // on a cell the workspace fully knows. Runs muted (no undo entries).
             cell.restorePersistedExt();
+            if (this.suspendedFlag) cell.chart.suspend();
             this.events.emit('cell:created', { id });
         }
         // DOM order = slot order (auto-flow layouts place row-major by child order).
@@ -2288,6 +2346,14 @@ export class VelaWorkspace {
             this.pushToolDefaults(cell);
             this.markStateDirty();
         });
+        // Saved indicator settings are a WORKSPACE preference too: a template saved, or a
+        // default set, in any cell is there on every cell, and `getState()` keeps it.
+        chart.on('indicator:presets', () => {
+            if (this.presetsBusy) return;
+            this.indicatorPresets = chart.indicatorPresets.get();
+            this.pushIndicatorPresets(cell);
+            this.markStateDirty();
+        });
         // Crosshair sync: mirror THIS cell's pointer time onto its same-group followers
         // as ghost markers. Leave already emits `time: null` — the clear rides along.
         // The horizontal level travels only when the cursor is on the PRICE pane — a
@@ -2310,6 +2376,9 @@ export class VelaWorkspace {
         // Placement progress mirrors LIVE as ghosts on the same-group cells; the end of
         // the placement carries `null`, which clears them (the created copy takes over).
         chart.on('drawing:draft', ({ doc }) => this.propagateDraft(cell.id, doc));
+        // A drag of linked drawings moves their copies LIVE too; the release's edit then
+        // lands on the copies, and the closing `null` puts back the ones a cancel left.
+        chart.on('drawing:dragging', ({ docs }) => this.propagateDrag(cell.id, docs));
         chart.on('drawing:edited', ({ id }) => {
             this.propagateDrawingEdit(cell.id, id);
             this.markStateDirty();
@@ -2369,9 +2438,11 @@ export class VelaWorkspace {
         chart.on('drawing:selected', ({ ids }) => this.drawingSelections.set(cell, ids.length));
         // Viewport sync: every applied pan/zoom/fit propagates to the same-group cells.
         chart.on('viewport:changed', (range) => this.propagateViewport(cell.id, range));
-        // Style sync: any committed config edit (settings dialog, applyConfig) mirrors
-        // this cell's style-link slice onto its same-group followers.
-        chart.renderer.onConfigChanged(() => this.propagateStylePrefs(cell.id));
+        // An axis or settings edit can be the only change to the saved chart.
+        chart.renderer.onConfigChanged(() => {
+            this.propagateStylePrefs(cell.id);
+            this.markStateDirty();
+        });
         // A theme picked in ONE cell (its settings dialog's Canvas → Theme) re-skins the
         // WHOLE workspace — shared chrome plus every other cell.
         chart.on('theme:changed', (t) => this.setTheme(t));
@@ -2398,7 +2469,7 @@ export class VelaWorkspace {
             // turning off freezes propagation; turning on resumes edit/delete for
             // drawings paired earlier and links identical copies the way a reload
             // does (never copies unpaired ones onto peers).
-            for (const cell of this.cellsById.values()) cell.chart.drawings.setExternalGhost(null);
+            for (const cell of this.cellsById.values()) cell.chart.drawings.setExternalGhost(null).setExternalDrag(null);
             // A removal made while the link is off reaches no peer, on screen or away.
             if (!this.syncOpts.drawings) this.drawingRemovalsOwed.clear();
             this.relinkIdenticalDrawings();
@@ -2899,6 +2970,46 @@ export class VelaWorkspace {
         if (!setting) return;
         for (const id of this.drawingSyncTargets(originId, setting)) {
             this.cellsById.get(id)?.chart.drawings.setExternalGhost(doc);
+        }
+    }
+
+    /** Mirror a drag of linked drawings in progress (their current shapes, `null` = the drag
+     *  ended) onto their copies on the origin's same-group followers on the same market —
+     *  shown, not edited: the release's `drawing:edited` carries the result to the copies
+     *  ({@link propagateDrawingEdit}), and a cancelled drag's `null` puts them back. Each copy
+     *  keeps its own record but for what an edit would carry (anchors, style, text, props).
+     *  One-way like the ghosts (a mirrored drag never re-emits), so no busy guard. */
+    private propagateDrag(originId: string, docs: SerializedDrawing[] | null): void {
+        if (this.destroyed) return;
+        const setting = this.syncOpts.drawings;
+        if (!setting) return;
+        const origin = this.cellsById.get(originId);
+        if (!origin) return;
+        const market = this.drawingMarketOf(origin);
+        for (const id of this.drawingSyncTargets(originId, setting)) {
+            const peer = this.cellsById.get(id)?.chart.drawings;
+            if (!peer) continue;
+            if (!docs) {
+                peer.setExternalDrag(null);
+                continue;
+            }
+            const copyIds = new Map<string, SerializedDrawing>();
+            for (const doc of docs) {
+                const copyId = this.drawingLinks.get(this.drawingLinkKey(market, originId, doc.id))?.get(id);
+                if (copyId != null) copyIds.set(copyId, doc);
+            }
+            if (copyIds.size === 0) {
+                peer.setExternalDrag(null);
+                continue;
+            }
+            const shapes = peer
+                .all()
+                .filter((d) => copyIds.has(d.id))
+                .map((d) => {
+                    const doc = copyIds.get(d.id)!;
+                    return { ...d, anchors: doc.anchors, style: doc.style, text: doc.text, props: doc.props };
+                });
+            peer.setExternalDrag(shapes);
         }
     }
 

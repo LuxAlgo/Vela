@@ -2,10 +2,7 @@ import { msg } from '../../../core/i18n/message';
 import { textOf } from '../../../core/i18n/text';
 import type { MessageLike, Translator } from '../../../core/i18n/types';
 import { icon } from '../../../core/icons';
-import type { VelaTheme } from '../../../core/options';
-import { css } from '@luxalgo/vela-ui/css';
-import { t } from '@luxalgo/vela-ui/t';
-
+import { createControlCluster } from '../../../ui/controlSurface';
 
 /** A pane as seen by the hover controls (a thin projection of the renderer's PaneNode). */
 export interface PaneControlView {
@@ -49,32 +46,6 @@ const ICONS = {
     restore: icon('restore'),
 };
 
-const STYLE_ID = 'vela-pane-controls';
-
-/** The cluster's glyph size. Icons inherit it from the slot, so it is set once in CSS. */
-const ICON_PX = 12;
-
-/** The cluster's scrim pill. It floats over CHART CONTENT (candles of any color), not over a
- *  panel, so it stays a neutral darkening rather than a themed surface. */
-const CLUSTER_PILL = 'rgba(0,0,0,0.65)';
-
-/** Hover/active states as CSS, so they can never lag behind a pointer or drift from the
- *  tokens (the buttons only carry their per-instance color/opacity inline). */
-function ensureStyles(): void {
-    if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
-    const st = document.createElement('style');
-    st.id = STYLE_ID;
-    st.textContent = css`@layer vela.chrome {
-
-.vela-pc-btn{display:inline-flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:${t.radius.sm};background:transparent;line-height:0;font-size:${ICON_PX}px;color:${t.fg.muted};}
-.vela-pc-btn svg{display:block;}
-.vela-pc-btn:not(:disabled):hover{opacity:1 !important;background:${t.active};color:${t.fg.bright};}
-.vela-pc-on,.vela-pc-on:not(:disabled):hover{background:${t.selected.bg};color:${t.selected.fg};}
-
-}`;
-    document.head.appendChild(st);
-}
-
 /**
  * Per-pane hover button cluster, pinned to the top-right of each pane's data area (just
  * left of the axis columns). Shown while the cursor is inside that pane; a collapsed pane
@@ -90,8 +61,7 @@ export class PaneControls {
      *  collapsed pane's standalone expand chip stays (the only way back up). */
     private suspended = false;
 
-    constructor(private readonly plot: HTMLElement, private theme: VelaTheme, private readonly deps: PaneControlsDeps) {
-        ensureStyles();
+    constructor(private readonly plot: HTMLElement, private readonly deps: PaneControlsDeps) {
         this.root = document.createElement('div');
         Object.assign(this.root.style, { position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: '6' });
         this.plot.appendChild(this.root);
@@ -117,11 +87,6 @@ export class PaneControls {
 
     private readonly onPlotLeave = (): void => this.setHoverPane(null);
 
-    setTheme(theme: VelaTheme): void {
-        this.theme = theme;
-        this.refresh();
-    }
-
     /** Rebuild the clusters (pane set / kind / collapse-maximize state changed). */
     refresh(): void {
         const panes = this.deps.panes();
@@ -130,16 +95,7 @@ export class PaneControls {
             seen.add(p.id);
             let cluster = this.clusters.get(p.id);
             if (!cluster) {
-                cluster = document.createElement('div');
-                Object.assign(cluster.style, {
-                    position: 'absolute',
-                    display: 'flex',
-                    gap: '2px',
-                    padding: '2px',
-                    borderRadius: 'var(--vela-radius-md)',
-                    background: CLUSTER_PILL,
-                    pointerEvents: 'auto',
-                });
+                cluster = createControlCluster(this.plot.ownerDocument);
                 this.root.appendChild(cluster);
                 this.clusters.set(p.id, cluster);
             }
@@ -196,18 +152,7 @@ export class PaneControls {
         b.innerHTML = svg;
         b.disabled = disabled;
         b.dataset.role = opts.role;
-        const selected = opts.selected === true;
-        // Selected (e.g. the expand toggle of a collapsed pane) is an inverse chip, fully
-        // opaque — it must read on its own, without the cluster's dark pill behind it.
-        // Ink lives in the stylesheet (muted at rest, bright on hover, inverse when selected);
-        // only the disabled fade stays inline.
-        b.className = selected ? 'vela-pc-btn vela-pc-on' : 'vela-pc-btn';
-        Object.assign(b.style, {
-            cursor: disabled ? 'default' : 'pointer',
-            width: '20px',
-            height: '20px',
-            opacity: disabled ? '0.3' : '1',
-        });
+        b.className = opts.selected ? 'vela-pc-btn vela-pc-on' : 'vela-pc-btn';
         if (!disabled) b.addEventListener('click', (e) => { e.stopPropagation(); onClick(); });
         return b;
     }
@@ -226,25 +171,15 @@ export class PaneControls {
             // it is the only way back up, mobile included) and a MAXIMIZED pane's restore chip
             // (desktop only — mobile's own chrome reflects that state), so the isolation state
             // reads at a glance instead of only under the cursor.
-            const stateChipRole = p.collapsed ? 'collapse' : !this.suspended && p.maximized ? 'maximize' : null;
-            const visible = hasButtons && (hovered || stateChipRole != null) && p.height > 8;
+            const solo = !hovered && (p.collapsed || (!this.suspended && p.maximized));
+            const visible = hasButtons && (hovered || solo) && p.height > 8;
             cluster.style.right = `${rightPx}px`;
             // Center the cluster inside the ~26px collapsed strip (24 = cluster height incl. padding).
             cluster.style.top = p.collapsed
                 ? `${p.top + Math.max(1, Math.round((p.height - 24) / 2))}px`
                 : `${p.top + 4}px`;
             cluster.style.display = visible ? 'flex' : 'none';
-            if (!visible) continue;
-            // Without hover only the state chip shows, standalone: drop the dark pill so the white
-            // chip reads on its own. Its siblings stay laid out (visibility:hidden, not display:none)
-            // so the chip keeps the exact slot it occupies once the full cluster reveals on hover.
-            const soloChip = stateChipRole != null && !hovered;
-            cluster.style.background = soloChip ? 'transparent' : CLUSTER_PILL;
-            for (const child of cluster.children) {
-                const btn = child as HTMLElement;
-                btn.style.display = 'inline-flex';
-                btn.style.visibility = soloChip && btn.dataset.role !== stateChipRole ? 'hidden' : 'visible';
-            }
+            if (visible) cluster.classList.toggle('vela-control-solo', solo);
         }
     }
 

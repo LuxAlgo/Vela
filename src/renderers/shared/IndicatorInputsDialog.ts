@@ -6,6 +6,9 @@ import { textOf } from '../../core/i18n/text';
 import { isDarkColor } from '../../core/color';
 import { iconAt } from '../../core/icons';
 import { applyChromeTokens } from './theme-tokens';
+import { openTemplatesMenu, templatesTrigger, TEMPLATES_MENU_TEXT } from './IndicatorTemplatesMenu';
+import { captureValues } from '../../core/IndicatorPresetsControl';
+import { presetValuesFor, type IndicatorPresetValues, type IndicatorPresetsUi } from '../../core/indicator-presets';
 import { attachChromeTooltip, chromeHint } from './chrome-tooltip';
 import { safeUrl } from '../../ui/sanitize-html';
 import { toggleSelectList, type SelectOption } from '@luxalgo/vela-ui/select';
@@ -65,6 +68,8 @@ export interface IndicatorDialogHost {
     i18n?: () => Translator | null;
     onChange: ((c: InputsUIChange) => void) | null;
     onBackdropClose: () => void;
+    /** Saved settings: present, the footer's reset button becomes the Templates menu. */
+    presets?: () => IndicatorPresetsUi | null;
 }
 
 const SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'volume'];
@@ -110,8 +115,8 @@ export class IndicatorInputsDialog {
         return this.host.i18n?.() ?? null;
     }
 
-    private t(m: MessageLike): string {
-        return textOf(this.i18n, m);
+    private t(m: MessageLike, values?: Record<string, string | number>): string {
+        return textOf(this.i18n, m, values);
     }
 
     isOpen(): boolean {
@@ -170,7 +175,7 @@ export class IndicatorInputsDialog {
             closeOnEscape: false,
             footer: (foot) => {
                 foot.append(
-                    this.resetAction(),
+                    this.presetsAction(row) ?? this.resetAction(),
                     this.dialogButton(this.t(TEXT.cancel), false, () => this.revertAndClose()),
                     this.dialogButton(this.t(TEXT.ok), true, () => this.close()),
                 );
@@ -356,32 +361,86 @@ export class IndicatorInputsDialog {
         return b;
     }
 
-    /** Restore every input to its declared default (re-running the indicator), then
-     *  re-open the form so each control re-reads the restored values — the same
-     *  rebuild-after-reset move as the chart-settings dialog. The open-time snapshot
-     *  survives the rebuild, so Cancel after a reset still reverts the whole session. */
+    /** The footer's Templates menu, pinned to the LEFT edge like the reset button it replaces —
+     *  null when the chart keeps no saved settings, or the indicator has no key yet. */
+    private presetsAction(row: IndicatorDialogRow): HTMLButtonElement | null {
+        const api = this.host.presets?.() ?? null;
+        const key = api?.keyOf(row.id) ?? null;
+        if (!api || !key) return null;
+        const b = templatesTrigger(this.t(TEMPLATES_MENU_TEXT.templates), (button) => {
+            if (button.getAttribute('aria-expanded') === 'true') {
+                closeOpenPopovers();
+                return;
+            }
+            const live = this.row;
+            if (!live) return;
+            openTemplatesMenu(button, {
+                theme: this.host.theme(),
+                t: (m, values) => this.t(m, values),
+                boundary: this.dialog,
+                api,
+                key,
+                name: live.title,
+                current: () => captureValues(live.inputs.map((i) => i.key), live.values, live.props.map((p) => p.key), live.propValues),
+                apply: (values) => this.applyValues(values),
+                onDefaultSet: () => this.showNotice(this.t(TEMPLATES_MENU_TEXT.defaultSet, { name: live.title })),
+            });
+        });
+        b.style.marginRight = 'auto';
+        return b;
+    }
+
+    /** Restore every input to its declared default (re-running the indicator). */
     private resetToDefaults(): void {
+        this.applyValues(null);
+    }
+
+    /** Put saved settings on the indicator — or, with null, every input's declared default —
+     *  then re-open the form so each control re-reads the values (the same rebuild-after-reset
+     *  move as the chart-settings dialog). The open-time snapshot survives the rebuild, so
+     *  Cancel afterwards still reverts the whole session. */
+    private applyValues(values: IndicatorPresetValues | null): void {
         const row = this.row;
         if (!row) return;
         const snap = this.snapshot;
         const propSnap = this.propSnapshot;
+        const inputs = presetValuesFor(row.inputs, values?.inputs);
         for (const inp of row.inputs) {
-            if (row.values[inp.key] !== inp.defval) {
-                row.values[inp.key] = inp.defval;
-                this.host.onChange?.({ indicatorId: row.id, key: inp.key, value: inp.defval });
+            const next = inputs[inp.key]!;
+            if (row.values[inp.key] !== next) {
+                row.values[inp.key] = next;
+                this.host.onChange?.({ indicatorId: row.id, key: inp.key, value: next });
             }
         }
-        // Props reset to their EFFECTIVE defaults (the script's declared value, else the
+        // Props fall back to their EFFECTIVE defaults (the script's declared value, else the
         // engine's) — the schema's defval already carries that resolution.
+        const props = presetValuesFor(row.props, values?.props);
         for (const p of row.props) {
-            if (row.propValues[p.key] !== p.defval) {
-                row.propValues[p.key] = p.defval;
-                this.host.onChange?.({ indicatorId: row.id, key: p.key, value: p.defval, kind: 'prop' });
+            const next = props[p.key]!;
+            if (row.propValues[p.key] !== next) {
+                row.propValues[p.key] = next;
+                this.host.onChange?.({ indicatorId: row.id, key: p.key, value: next, kind: 'prop' });
             }
         }
         this.open(row);
         if (snap) this.snapshot = snap;
         if (propSnap) this.propSnapshot = propSnap;
+    }
+
+    /** A short confirmation over the bottom of the dialog, gone after a few seconds. */
+    private showNotice(text: string): void {
+        const panel = this.uiDialog?.panel;
+        if (!panel) return;
+        panel.querySelector('.vela-ind-notice')?.remove();
+        const note = document.createElement('div');
+        note.className = 'vela-ind-notice';
+        note.setAttribute('role', 'status');
+        note.textContent = text;
+        panel.appendChild(note);
+        const ui = this.uiDialog;
+        setTimeout(() => {
+            if (this.uiDialog === ui) note.remove();
+        }, 3500);
     }
 
     /** Write one edit through: store it, notify the host, and re-apply the `when` gates. */
@@ -1115,7 +1174,7 @@ const CLOCK_SVG = iconAt('clock', 14);
 
 const DIALOG_STYLE_ID = 'vela-ind-dialog-styles';
 /** Bump when the injected sheet's rules change so an already-mounted page refreshes them. */
-const DIALOG_STYLE_REV = '31';
+const DIALOG_STYLE_REV = '33';
 const LEGEND_ICON_PX = 16;
 
 /** Inject the scoped styles inline cssText can't reach (color-swatch, focus ring, scrollbar). */
@@ -1129,6 +1188,7 @@ export function ensureDialogStyles(): void {
     s.textContent = css`@layer vela.chrome {
 
 .vela-ind-combo input{${FIELD_FOCUS_CSS}}
+.vela-ind-dialog{position:relative}.vela-ind-notice{position:absolute;inset-inline:12px;bottom:60px;box-sizing:border-box;padding:8px 10px;border-radius:${t.radius.lg};border:1px solid ${t.border};background:${t.surface.elev};box-shadow:${t.shadow};font-size:12px;pointer-events:none;}
 .vela-ind-combo input:hover{border-color:${t.fg.muted};}
 .vela-ind-combo input:focus{${FIELD_FOCUS_RING}}
 .vela-ind-combo-chevron{position:absolute;inset-inline-end:0;top:0;bottom:0;width:26px;border:none;background:transparent;color:inherit;opacity:0.55;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;}

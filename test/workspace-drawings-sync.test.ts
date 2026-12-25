@@ -17,6 +17,7 @@ import { encodeState, type WorkspaceState } from '../src/workspace/persist';
 import type { DataProvider } from '../src/core/ports/DataProvider';
 import type { OHLCV } from '../src/core/model/ohlcv';
 import { drawingTypeEntries } from '../src/core/drawings/registry';
+import type { SerializedDrawing } from '../src/core/drawings';
 
 beforeAll(() => {
     Element.prototype.animate ??= (() => ({ cancel() {}, finish() {}, addEventListener() {} })) as unknown as Element['animate'];
@@ -370,6 +371,32 @@ describe('drawings link between charts on different symbols', () => {
         (ws as unknown as { propagateDraft(origin: string, doc: unknown): void }).propagateDraft('c1', { type: 'trendline', paneId: 'price', anchors: ANCHORS });
         expect(ghosts.has('c2')).toBe(false);
         expect(ghosts.get('c3')).not.toBeUndefined();
+    });
+
+    it("a drag in progress moves the linked copies on the charts on its symbol only, without editing them", () => {
+        const ws = grid();
+        const original = ws.cell('c1')!.chart.drawings.add('trendline', { anchors: ANCHORS, style: { lineColor: '#ff8800' } })!;
+        ws.cell('c2')!.chart.drawings.add('trendline', { anchors: ANCHORS }); // ETH's own, unlinked
+        const shown = new Map<string, Array<SerializedDrawing[] | null>>();
+        for (const id of ['c2', 'c3']) {
+            const drawings = ws.cell(id)!.chart.drawings;
+            const set = drawings.setExternalDrag.bind(drawings);
+            drawings.setExternalDrag = (docs) => {
+                shown.set(id, [...(shown.get(id) ?? []), docs ? docs.map((d) => ({ ...d })) : null]);
+                return set(docs);
+            };
+        }
+        const drag = (ws as unknown as { propagateDrag(origin: string, docs: unknown): void }).propagateDrag.bind(ws);
+        const dragged = { ...ws.cell('c1')!.chart.drawings.all().find((d) => d.id === original.id)!, anchors: MOVED };
+        drag('c1', [dragged]);
+
+        const copy = ws.cell('c3')!.chart.drawings.all()[0]!;
+        expect(shown.get('c3')).toEqual([[{ ...copy, anchors: MOVED, style: dragged.style }]]); // the copy's own id and record
+        expect(copy.anchors).toEqual(ANCHORS); // shown, not saved
+        expect(shown.has('c2')).toBe(false); // another symbol: its drawing is not the copy
+
+        drag('c1', null);
+        expect(shown.get('c3')![shown.get('c3')!.length - 1]).toBeNull();
     });
 
     it('a linked copy left on a chart that moved to another symbol no longer follows', () => {

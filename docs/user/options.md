@@ -53,6 +53,7 @@ chart.data.registerProvider('binance', new BinanceProvider());
 
 | Option | Type | Default | Notes |
 |---|---|---|---|
+| `height` | number or CSS length string | none | Sets the container's height once, at creation: a number is pixels (`360`), a string any CSS length (`'60vh'`). Omit it to size the container from your own CSS. Either way the container needs a height, or the chart has none to draw in. Not taken by the [workspace](./workspace.md), which sizes its cells itself. |
 | `live` | boolean | `false` | `true` adds a forming candle + live ticks on top of history. |
 | `theme` | `'dark' \| 'light'`, a registered theme's id, a theme object, or a `createTheme` result | `dark` | Pass an object to fully customize colors/fonts; see *Themes from a few choices*. |
 | `renderer` | renderer **class** | native | A renderer class to instantiate; omit for the built-in native renderer (default). The multi-renderer port (`IChartRenderer`) stays open — pass any class implementing it. |
@@ -243,6 +244,8 @@ new VelaWorkspace('#chart', {
       'scales.price-scale.countdown',        //     Countdown to bar close
       'scales.price-scale.indicator-value-labels', //     Indicator value labels
       'scales.price-scale.indicator-name-labels',  //     Indicator name labels
+      'scales.price-scale.bid-ask-labels',   //     Bid and ask labels
+      'scales.price-scale.bid-ask-lines',    //     Bid and ask lines
       'scales.price-scale.axis-labels',      //     Axis labels
       'scales.price-scale.border-color',     //     Scale border color
       'scales.crosshair',                    //   Crosshair group
@@ -423,6 +426,17 @@ plot on the dark theme), the derived inks — text, grid, axis border — re-bas
 automatically so legends and axis labels stay readable, while any explicitly chosen
 text color wins.
 
+The plot's surface colors follow the same rule as the candles on a theme switch: a
+background, text, grid or border color left to the theme takes the new theme's, and one
+chosen in the chart settings (or with `applyConfig`, or restored from a saved config)
+stays. A chosen background is kept even when it doesn't match the new theme (a dark plot
+on the light theme); its text, grid and border then come from the built-in theme that
+reads on it. A chosen text color shows wherever it reads on the background; where it
+would vanish (light text on the light theme's white plot) the theme's text stands in,
+and the chosen color comes back on a background it reads on. Choosing the theme's own
+background hands the background back to the theme. `getConfig()` reports the colors on
+screen, so a config saved after a switch restores what the user sees.
+
 #### Themes from a few choices
 
 `createTheme` builds a whole theme, the chart's colors and every UI token, from a few
@@ -488,6 +502,18 @@ The theme is written once per page in the `vela.theme` cascade layer, keyed by a
 [data-vela-theme] { --vela-accent: #7c3aed; }
 ```
 
+The floating chart and pane controls follow the theme's `surface-elev`, `fg`, `border`
+and `radius-md` tokens. To change just the tint and blur in one chart, scope your CSS
+to its container. Excluding `.vela-control-solo` keeps the standalone expand and restore
+buttons clear.
+
+```css
+#chart .vela-control-cluster:not(.vela-control-solo) {
+  background: color-mix(in srgb, var(--vela-surface-elev) 80%, transparent);
+  backdrop-filter: blur(4px);
+}
+```
+
 ### Capability-gated options
 
 Some options only take effect when the active backend supports them. **`glow` is WebGL2-only** — it is silently ignored on the canvas2d backend. If you force `nativeBackend: 'canvas2d'`, glow has no effect.
@@ -516,6 +542,7 @@ The optional second argument to `addIndicator(source, options)` — `runIndicato
 | `id` | string | The indicator's id on the chart — an opaque, non-empty string you own (a document key, an editor tab, a UUID). It is what `handle.id`, `chart.indicators()`, the `indicator:*` events, `script:run` and the legend/pane surfaces carry, so you can address the indicator without keeping a side map. Omit it and the chart mints one — stable while the indicator stays on the chart, not across reloads. An id already live on the chart is rejected, never renamed: `addIndicator` throws, `runIndicator`/`runScript` resolve `{ ok: false, error }`. Removing the indicator frees its id. |
 | `language` | string | Which registered engine runs this script. Defaults to the chart's `defaultLanguage`. |
 | `inputs` | `Record<string, InputValue>` | Input overrides, keyed by input title or key. |
+| `presetDefault` | boolean | The user is adding a **new** copy: start it from their saved default for this script (`chart.indicatorPresets`), with `inputs`/`props` above still winning. Leave it out when restoring an indicator a saved layout describes, whose stored values assume the declared defaults. |
 | `props` | `Record<string, InputValue>` | Declaration-property overrides (a strategy's `initial_capital`, an indicator's `precision`, …), keyed like the engine's props schema. Ignored by engines without props support. |
 | `overlay` | boolean | Force overlay vs. separate pane. Default: read from `indicator(overlay=…)`. |
 | `pane` | `'price' \| 'new'` | Explicit pane placement. |

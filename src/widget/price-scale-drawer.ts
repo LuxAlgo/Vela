@@ -110,6 +110,8 @@ export class PriceScaleDrawer {
             countdown: this.flag('countdown'),
             indicatorValueLabels: this.flag('indicatorValueLabels'),
             indicatorNameLabels: this.flag('indicatorNameLabels'),
+            bidAskLabels: this.flag('bidAskLabels'),
+            bidAskLines: this.flag('bidAskLines'),
             priceLine: this.flag('currentPriceLine'),
         }, chart.i18n);
 
