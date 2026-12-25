@@ -44,7 +44,9 @@ A provider that implements only `getBars` is complete and correct — reachable 
 
 Every bar you return — from `getBars` or a live `onBar` — follows the same neutral shape and rules:
 
-- **Shape:** `{ time, open, high, low, close, volume? }`. `volume` is optional.
+- A bar has `time`, `open`, `high`, `low`, and `close`. It can also carry `volume`, `seq`, and `closeTime`.
+- **Optional close time.** If your source knows when a bar ends, supply `closeTime` as the exclusive end in epoch milliseconds. For a short last candle from 15:00 to 15:30, pass the timestamp of 15:30 even if the next candle opens tomorrow. A forming bar can already have a scheduled end. The timestamp alone does not mark the bar as final. Omit it if the end is unknown.
+- A revised close time updates the same candle. Its identity still uses the opening time and the optional sequence number. Heikin Ashi preserves the supplied boundary.
 - **`time` is the bar OPEN time, in epoch milliseconds.** Not the close time, not seconds.
 - **Sorted and de-duplicated by open-time**, ascending, no two bars sharing an open-time. Normalize before returning if your source can repeat or reorder.
 - **The newest bar is the forming, in-progress candle.** Its high/low/close move as ticks arrive; it's never cached as closed history. Signal "the bar closed" simply by emitting the next, larger open-time — there is no separate close event.

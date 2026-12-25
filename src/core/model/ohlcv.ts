@@ -3,6 +3,8 @@ import type { Millis } from './time';
 /** A single price bar. `time` is the bar's open time in epoch ms. */
 export interface OHLCV {
     time: Millis;
+    /** Exclusive end of this bar in epoch ms, when the source supplies it. */
+    closeTime?: Millis;
     open: number;
     high: number;
     low: number;
@@ -50,7 +52,7 @@ export function closedBarIndex(bars: readonly OHLCV[], bar: OHLCV): number {
     return -1;
 }
 
-/** Whether two bars hold the same open time, prices and volume. */
+/** Whether two bars hold the same times, prices and volume. */
 export function sameBarValues(a: OHLCV, b: OHLCV): boolean {
-    return a.time === b.time && a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume;
+    return a.time === b.time && a.closeTime === b.closeTime && a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume;
 }

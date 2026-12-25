@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Providers can supply a candle’s closing time.** Use the optional `closeTime` field for short sessions or bars that span a break. Heikin Ashi preserves it, and a correction to the closing time alone updates the candle.
+
 ## [0.11.7]
 
 ### Changed
