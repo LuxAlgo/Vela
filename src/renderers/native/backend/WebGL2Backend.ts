@@ -101,6 +101,8 @@ function joinSegments(hw: number): number {
  */
 export class WebGL2Backend implements IRenderBackend {
     readonly kind = 'webgl2' as const;
+    /** Whether this WebGL2 context was requested with hardware MSAA. */
+    readonly antialias: boolean;
     modelAlpha = 1;
     candleBodyAlpha = 1;
     candleStructureAlpha = 1;
@@ -118,6 +120,7 @@ export class WebGL2Backend implements IRenderBackend {
     private program: WebGLProgram | null = null;
     private vao: WebGLVertexArrayObject | null = null;
     private vbo: WebGLBuffer | null = null;
+    private vboCapacity = 0;
     private uRes: WebGLUniformLocation | null = null;
     private readonly batch = new Batch();
     private contextLost = false;
@@ -139,6 +142,12 @@ export class WebGL2Backend implements IRenderBackend {
     /** One texture per user-drawing interleave layer, keyed by its (stable, reused) canvas;
      *  re-uploaded every data frame — the layer repaints with the scene. */
     private readonly sliceTex = new Map<HTMLCanvasElement, WebGLTexture>();
+    /** Reused per-frame tracker of active slice canvases (avoids per-frame Set allocation). */
+    private readonly liveSlices = new Set<HTMLCanvasElement>();
+
+    constructor(opts?: { antialias?: boolean }) {
+        this.antialias = opts?.antialias === true;
+    }
 
     private readonly onLost = (e: Event): void => {
         e.preventDefault(); // keep the context recoverable
@@ -159,16 +168,15 @@ export class WebGL2Backend implements IRenderBackend {
         this.canvas = canvas;
         // alpha:true keeps the canvas transparent where nothing is drawn, so a layer behind it (the
         // reveal-layer background) shows through; the chart background is painted by the wrapper element.
-        // antialias:FALSE — MSAA on a full-screen hi-DPI canvas (~7 MP at 2x) costs ~10 ms per
-        // frame on the GPU, which pins a drag pan at ~70 fps on a 240 Hz display. Lines and
-        // circles (dot markers, round joins/caps) are feathered analytically in the fragment
-        // shader (see FRAG_SRC, Batch.circle), and the remaining solid geometry is axis-aligned
-        // or sits under its own line, so nothing visible is lost.
+        // antialias defaults to FALSE — MSAA on a full-screen hi-DPI canvas (~7 MP at 2x) costs ~10 ms
+        // per frame on the GPU and 4x framebuffer color memory. Lines and circles are feathered
+        // analytically in the fragment shader (see FRAG_SRC, Batch.circle). Hosts may opt in via
+        // `webglAntialias: 'auto'` (on below 2x DPR, off at >= 2x) or `true`.
         // premultipliedAlpha:TRUE is REQUIRED: the SRC_ALPHA over-blend writes PREMULTIPLIED
         // pixels (rgb·a) to the framebuffer, so the compositor must be told so — otherwise it
         // re-applies alpha and double-darkens every semi-transparent pixel (faint fills, and a
         // darkened line-AA feather that reads as jaggies). Matches canvas2d exactly.
-        this.gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true });
+        this.gl = canvas.getContext('webgl2', { alpha: true, antialias: this.antialias, depth: false, stencil: false, premultipliedAlpha: true });
         if (!this.gl) return;
         if (!this.initGL()) {
             this.gl = null; // shaders/program failed → ok=false → renderer uses canvas2d
@@ -192,6 +200,7 @@ export class WebGL2Backend implements IRenderBackend {
         this.fboA = this.fboB = null;
         this.texA = this.texB = null;
         this.fboW = this.fboH = 0;
+        this.vboCapacity = 0;
         this.sliceTex.clear(); // context-lost handles are invalid; textures re-upload on demand
         const vs = compile(gl, gl.VERTEX_SHADER, VERT_SRC);
         const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
@@ -343,7 +352,8 @@ export class WebGL2Backend implements IRenderBackend {
 
         const barColorMap = mergeBarColors(scene.indicators);
         const panes = scene.orderedPanes();
-        const liveSlices = new Set<HTMLCanvasElement>();
+        const liveSlices = this.liveSlices;
+        if (liveSlices.size > 0) liveSlices.clear();
         for (const pane of panes) {
             const b = this.batch;
             b.reset();
@@ -360,8 +370,7 @@ export class WebGL2Backend implements IRenderBackend {
                 gl.useProgram(this.program);
                 gl.bindVertexArray(this.vao);
                 gl.uniform2f(this.uRes, canvas.width / dpr, canvas.height / dpr);
-                gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-                gl.bufferData(gl.ARRAY_BUFFER, b.view, gl.DYNAMIC_DRAW);
+                this.uploadVbo(gl, b.view);
                 gl.drawArrays(gl.TRIANGLES, 0, b.vertexCount);
                 b.reset();
             };
@@ -452,11 +461,14 @@ export class WebGL2Backend implements IRenderBackend {
         gl.disable(gl.SCISSOR_TEST);
         // Drop textures whose layer disappeared this frame (the canvas cache in the drawings
         // controller prunes the same way, so this stays a handful of entries).
-        for (const [cv, tex] of this.sliceTex) {
-            if (!liveSlices.has(cv)) {
-                gl.deleteTexture(tex);
-                this.sliceTex.delete(cv);
+        if (this.sliceTex.size > 0) {
+            for (const [cv, tex] of this.sliceTex) {
+                if (!liveSlices.has(cv)) {
+                    gl.deleteTexture(tex);
+                    this.sliceTex.delete(cv);
+                }
             }
+            liveSlices.clear();
         }
 
         // Build the glow program on first use: it's compiled in initGL only when glow starts > 0,
@@ -466,6 +478,19 @@ export class WebGL2Backend implements IRenderBackend {
         if (this.glow > 0 && this.screenProgram) {
             this.glowBatch.alpha = this.modelAlpha; // the glow of faded series fades too
             this.renderGlow(gl, scene, coords, i0, s1);
+        }
+    }
+
+    /** Upload vertex data into the shared dynamic VBO, reusing its existing GPU allocation
+     *  via `bufferSubData` when it fits so steady-state frames avoid VBO reallocations. */
+    private uploadVbo(gl: WebGL2RenderingContext, view: Float32Array): void {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+        const bytes = view.byteLength;
+        if (bytes <= this.vboCapacity && typeof gl.bufferSubData === 'function') {
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, view);
+        } else {
+            gl.bufferData(gl.ARRAY_BUFFER, view, gl.DYNAMIC_DRAW);
+            this.vboCapacity = bytes;
         }
     }
 
@@ -501,8 +526,7 @@ export class WebGL2Backend implements IRenderBackend {
             const topH = Math.round(pane.bounds.top * dpr * 0.5);
             const botH = Math.round((pane.bounds.top + pane.bounds.height) * dpr * 0.5);
             gl.scissor(0, hh - botH, Math.round(dataW * dpr * 0.5), botH - topH);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-            gl.bufferData(gl.ARRAY_BUFFER, b.view, gl.DYNAMIC_DRAW);
+            this.uploadVbo(gl, b.view);
             gl.drawArrays(gl.TRIANGLES, 0, b.vertexCount);
         }
         gl.disable(gl.SCISSOR_TEST);
@@ -594,6 +618,16 @@ export class WebGL2Backend implements IRenderBackend {
         }
     }
 
+    /** Release auxiliary offscreen textures/FBOs while suspended (recreated lazily on next render). */
+    releaseBuffers(): void {
+        const gl = this.gl;
+        if (!gl || this.contextLost || gl.isContextLost()) return;
+        this.deleteFbos(gl);
+        for (const tex of this.sliceTex.values()) gl.deleteTexture(tex);
+        this.sliceTex.clear();
+        this.liveSlices.clear();
+    }
+
     destroy(): void {
         const gl = this.gl;
         if (this.canvas) {
@@ -609,6 +643,7 @@ export class WebGL2Backend implements IRenderBackend {
             if (this.quadVao) gl.deleteVertexArray(this.quadVao);
             for (const tex of this.sliceTex.values()) gl.deleteTexture(tex);
             this.sliceTex.clear();
+            this.liveSlices.clear();
             this.deleteFbos(gl);
             // Release the CONTEXT itself, not just its resources: browsers cap live
             // WebGL contexts per page (~16) and reclaim destroyed ones LAZILY. Without
@@ -622,6 +657,7 @@ export class WebGL2Backend implements IRenderBackend {
         this.program = null;
         this.vao = null;
         this.vbo = null;
+        this.vboCapacity = 0;
         this.screenProgram = null;
     }
 
@@ -751,12 +787,15 @@ export class WebGL2Backend implements IRenderBackend {
             this.emitCandlesAggregated(b, bars, i0, i1, coords, pane, (bar) => barColors.get(bar.time) ?? (bar.close >= bar.open ? up : down));
             return;
         }
+        const upC = parseColor(up);
+        const downC = parseColor(down);
         const tickW = Math.max(1, Math.round(spacing * 0.35));
         const drawTicks = tier === 'full';
         for (let i = i0; i <= i1; i += 1) {
             const bar = bars[i];
             if (!bar || bar.high <= bar.low) continue;
-            const c = parseColor(barColors.get(bar.time) ?? (bar.close >= bar.open ? up : down));
+            const bc = barColors.get(bar.time);
+            const c = bc ? parseColor(bc) : bar.close >= bar.open ? upC : downC;
             const x = Math.round(coords.logicalToX(i));
             const hY = coords.priceToY(bar.high, pane.scale, pane.bounds);
             const lY = coords.priceToY(bar.low, pane.scale, pane.bounds);
@@ -991,17 +1030,24 @@ export class WebGL2Backend implements IRenderBackend {
         // When a fading style drops the body below the structure, draw a body outline even
         // if no border is configured — so the candle keeps a visible (hollow) skeleton.
         const fading = this.candleStructureAlpha > this.candleBodyAlpha + 0.001;
+        // Hoist constant palette lookups out of the per-candle loop (barcolor overrides still resolve per bar).
+        const upC = parseColor(up);
+        const downC = parseColor(down);
+        const wickUpC = cs.wickUpColor ? parseColor(cs.wickUpColor) : null;
+        const wickDownC = cs.wickDownColor ? parseColor(cs.wickDownColor) : null;
+        const borderUpC = cs.borderUpColor ? parseColor(cs.borderUpColor) : null;
+        const borderDownC = cs.borderDownColor ? parseColor(cs.borderDownColor) : null;
+        const dpr = coords.dpr;
         for (let i = i0; i <= i1; i += 1) {
             const bar = bars[i];
             if (!bar || bar.high <= bar.low) continue; // skip zero-range candles (e.g. the intro reveal's un-started state)
             // Wick + body snapped to the device grid as one unit, so the wick is always
             // dead-center in the body and the gap between candles stays uniform.
-            const g = candleGeometry(coords.logicalToX(i), spacing, coords.dpr, this.candleBodyScale);
+            const g = candleGeometry(coords.logicalToX(i), spacing, dpr, this.candleBodyScale);
             const isUp = bar.close >= bar.open;
-            const dir = isUp ? up : down;
+            const dirC = isUp ? upC : downC;
             const bc = barColors.get(bar.time);
-            const bodyColorStr = bc ?? dir;
-            const c = parseColor(bodyColorStr);
+            const c = bc ? parseColor(bc) : dirC;
             // Body geometry up front so the wick can be clipped to it when the body is hollow.
             let bodyTop = 0;
             let bodyH = 0;
@@ -1010,27 +1056,32 @@ export class WebGL2Backend implements IRenderBackend {
                 const cY = coords.priceToY(bar.close, pane.scale, pane.bounds);
                 // Both edges snapped to the device grid so the horizontal edges rasterize
                 // crisp (no blended rim); a doji keeps a visible 1-device-px body.
-                bodyTop = snapY(Math.min(oY, cY), coords.dpr);
-                bodyH = Math.max(1 / coords.dpr, snapY(Math.max(oY, cY), coords.dpr) - bodyTop);
+                bodyTop = snapY(Math.min(oY, cY), dpr);
+                bodyH = Math.max(1 / dpr, snapY(Math.max(oY, cY), dpr) - bodyTop);
             }
             if (bodyStick) {
                 b.alpha = bodyStickAlpha;
-                b.rect(g.wickX, bodyTop, g.wickW, bodyH, parseColor(candleStickColor(cs, 'body', isUp, bodyColorStr)));
+                const stickC = cs.bodyVisible ? c : ((isUp ? borderUpC : borderDownC) ?? c);
+                b.rect(g.wickX, bodyTop, g.wickW, bodyH, stickC);
             } else if (cs.wickVisible) {
-                const hY = snapY(coords.priceToY(bar.high, pane.scale, pane.bounds), coords.dpr);
-                const lY = snapY(coords.priceToY(bar.low, pane.scale, pane.bounds), coords.dpr);
+                const hY = snapY(coords.priceToY(bar.high, pane.scale, pane.bounds), dpr);
+                const lY = snapY(coords.priceToY(bar.low, pane.scale, pane.bounds), dpr);
+                // An inverted scale puts the high BELOW the low: take the wick's ends by
+                // position, not by price, or both pieces outside the body come out empty.
+                const wickTop = Math.min(hY, lY);
+                const wickBottom = Math.max(hY, lY);
                 b.alpha = this.candleStructureAlpha;
-                // barcolor() recolors only the BODY (TV semantics): the wick keeps the
+                // barcolor() recolors only the BODY: the wick keeps the
                 // direction color while a body is drawn. At stick-only zoom the stick IS
                 // the candle, so it keeps the barcolor tint.
-                const wCol = parseColor((isUp ? cs.wickUpColor : cs.wickDownColor) ?? (drawBody ? dir : bodyColorStr));
+                const wCol = (isUp ? wickUpC : wickDownC) ?? (drawBody ? dirC : c);
                 if (drawBody) {
                     // Draw the wick only outside the body, so it never shows through it — including
                     // hollow bodies and semi-transparent fills.
-                    b.rect(g.wickX, hY, g.wickW, Math.max(0, bodyTop - hY), wCol);
-                    b.rect(g.wickX, bodyTop + bodyH, g.wickW, Math.max(0, lY - (bodyTop + bodyH)), wCol);
+                    b.rect(g.wickX, wickTop, g.wickW, Math.max(0, bodyTop - wickTop), wCol);
+                    b.rect(g.wickX, bodyTop + bodyH, g.wickW, Math.max(0, wickBottom - (bodyTop + bodyH)), wCol);
                 } else {
-                    b.rect(g.wickX, hY, g.wickW, lY - hY, wCol);
+                    b.rect(g.wickX, wickTop, g.wickW, wickBottom - wickTop, wCol);
                 }
             }
             if (drawBody) {
@@ -1044,7 +1095,7 @@ export class WebGL2Backend implements IRenderBackend {
                 // outline.
                 if (cs.borderVisible || (fading && cs.bodyVisible)) {
                     b.alpha = this.candleStructureAlpha;
-                    const bord = cs.borderVisible ? parseColor((isUp ? cs.borderUpColor : cs.borderDownColor) ?? bodyColorStr) : c;
+                    const bord = cs.borderVisible ? ((isUp ? borderUpC : borderDownC) ?? c) : c;
                     // Inset by half the stroke so the border stays inside the body's
                     // snapped footprint (mirrors the canvas2d backend).
                     const bw = Math.max(0, g.bodyW - 1);
@@ -1070,8 +1121,9 @@ export class WebGL2Backend implements IRenderBackend {
         const minH = extent === 'body' ? 1 / coords.dpr : 0;
         for (const s of aggregateCandleColumns(bars, i0, i1, (i) => coords.logicalToX(i), yOf, colorOf, extent)) {
             const c = parseColor(s.color);
-            const hY = yOf(s.hi);
-            b.rect(s.x - 0.5, hY, 1, Math.max(minH, yOf(s.lo) - hY), c);
+            // By position, not price: an inverted scale puts `hi` below `lo`.
+            const top = Math.min(yOf(s.hi), yOf(s.lo));
+            b.rect(s.x - 0.5, top, 1, Math.max(minH, Math.max(yOf(s.hi), yOf(s.lo)) - top), c);
         }
     }
 
@@ -1113,6 +1165,7 @@ export class WebGL2Backend implements IRenderBackend {
         // hard notch/kink at every vertex (visible when zoomed in). Dashed + step keep their corners.
         const rounded = !pattern && !step;
         const segs = joinSegments(hw);
+        const defaultColor = parseColor(s.style.color);
         let have = false;
         for (let i = Math.max(1, i0 - 1); i <= i1; i += 1) {
             const p = s.points[i - off];
@@ -1122,7 +1175,7 @@ export class WebGL2Backend implements IRenderBackend {
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
             const px = coords.logicalToX(i - 1);
             const py = coords.priceToY(pv.value, pane.scale, pane.bounds);
-            const c = parseColor(p.color ?? s.style.color);
+            const c = p.color ? parseColor(p.color) : defaultColor;
             if (step) {
                 b.dashedSeg(px, py, x, py, w, c, pattern);
                 b.dashedSeg(x, py, x, y, w, c, pattern);
@@ -1130,7 +1183,7 @@ export class WebGL2Backend implements IRenderBackend {
                 b.dashedSeg(px, py, x, y, w, c, pattern);
             }
             if (rounded) {
-                if (!have) b.circle(px, py, hw, parseColor(pv.color ?? s.style.color), segs); // cap at a run's start
+                if (!have) b.circle(px, py, hw, pv.color ? parseColor(pv.color) : defaultColor, segs); // cap at a run's start
                 b.circle(x, y, hw, c, segs); // round join at this vertex (cap at a run's end)
             }
             have = true;
@@ -1181,23 +1234,25 @@ export class WebGL2Backend implements IRenderBackend {
         const half = w / 2;
         const base = s.style.base ?? 0;
         const baseY = coords.priceToY(base, pane.scale, pane.bounds);
+        const defaultColor = parseColor(s.style.color);
         for (let i = i0; i <= i1; i += 1) {
             const p = s.points[i - off];
             if (!p || p.value === null) continue;
             const x = coords.logicalToX(i);
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
-            b.rect(x - half, Math.min(baseY, y), w, Math.max(1, Math.abs(y - baseY)), parseColor(p.color ?? s.style.color));
+            b.rect(x - half, Math.min(baseY, y), w, Math.max(1, Math.abs(y - baseY)), p.color ? parseColor(p.color) : defaultColor);
         }
     }
 
     private emitPointMarkers(b: Batch, s: LineLikeSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, off = 0): void {
         const r = Math.max(1.5, s.style.width);
+        const defaultColor = parseColor(s.style.color);
         for (let i = i0; i <= i1; i += 1) {
             const p = s.points[i - off];
             if (!p || p.value === null) continue;
             const x = coords.logicalToX(i);
             const y = coords.priceToY(p.value, pane.scale, pane.bounds);
-            const c = parseColor(p.color ?? s.style.color);
+            const c = p.color ? parseColor(p.color) : defaultColor;
             if (s.kind === 'cross') {
                 b.seg(x - r, y, x + r, y, 1, c);
                 b.seg(x, y - r, x, y + r, 1, c);
@@ -1209,16 +1264,18 @@ export class WebGL2Backend implements IRenderBackend {
 
     private emitPlotCandles(b: Batch, s: CandleSeries, pane: PaneNode, coords: CoordinateSystem, i0: number, i1: number, theme: VelaTheme, off = 0): void {
         const spacing = coords.bodySpacing();
-        const up = s.style?.up ?? theme.upColor;
-        const down = s.style?.down ?? theme.downColor;
+        const upC = parseColor(s.style?.up ?? theme.upColor);
+        const downC = parseColor(s.style?.down ?? theme.downColor);
         const isBar = s.kind === 'bar';
         const half = Math.max(0.5, Math.floor(spacing * 0.7) / 2);
         const tickW = Math.max(1, Math.round(spacing * 0.35));
+        const dpr = coords.dpr;
         for (let i = i0; i <= i1; i += 1) {
             const bar = s.bars[i - off];
             if (!bar || !Number.isFinite(bar.open + bar.high + bar.low + bar.close)) continue;
             const bc: CandleBarColor | null | undefined = s.barColors?.[i - off];
-            const body = parseColor(bc?.color ?? (bar.close >= bar.open ? up : down));
+            const dirC = bar.close >= bar.open ? upC : downC;
+            const body = bc?.color ? parseColor(bc.color) : dirC;
             const x = Math.round(coords.logicalToX(i));
             const hY = coords.priceToY(bar.high, pane.scale, pane.bounds);
             const lY = coords.priceToY(bar.low, pane.scale, pane.bounds);
@@ -1230,9 +1287,10 @@ export class WebGL2Backend implements IRenderBackend {
                 b.rect(x, cY - 0.5, tickW, 1, body);
                 continue;
             }
-            const wDev = Math.max(1, Math.round(wickWidth(spacing) * coords.dpr));
-            const wx = (Math.round(x * coords.dpr) - (wDev >> 1)) / coords.dpr;
-            b.rect(wx, hY, wDev / coords.dpr, lY - hY, parseColor(bc?.wickColor ?? bc?.color ?? (bar.close >= bar.open ? up : down)));
+            const wDev = Math.max(1, Math.round(wickWidth(spacing) * dpr));
+            const wx = (Math.round(x * dpr) - (wDev >> 1)) / dpr;
+            const wick = bc?.wickColor ? parseColor(bc.wickColor) : body;
+            b.rect(wx, hY, wDev / dpr, lY - hY, wick);
             const top = Math.min(oY, cY);
             const h = Math.max(1, Math.abs(cY - oY));
             b.rect(x - half, top, half * 2, h, body);

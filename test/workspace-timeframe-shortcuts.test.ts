@@ -80,6 +80,30 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
 }
 
 describe('workspace timeframe shortcuts', () => {
+    it('keeps the next favorite focused and clickable when the previous interval finishes loading', async () => {
+        const loading = deferred<typeof bars>();
+        const source: DataProvider = {
+            getBars: async (_ticker, timeframe) => timeframe === '5' ? loading.promise : bars,
+        };
+        const workspace = mount({ symbol: 'source:LIST', providers: { source: () => source }, timeframe: '1' });
+        const chart = workspace.active.chart;
+        await chart.ready();
+        workspace.applyState({ ...workspace.getState(), timeframeFavorites: ['1', '5', '15'] });
+        const buttons = workspace.root.querySelectorAll<HTMLButtonElement>('.vela-widget-tf-chips button');
+        buttons[1]!.click();
+        await vi.waitFor(() => expect(workspace.active.timeframe).toBe('5'));
+
+        const next = workspace.root.querySelectorAll<HTMLButtonElement>('.vela-widget-tf-chips button')[2]!;
+        next.focus();
+        const committed = vi.fn();
+        chart.on('market:changed', committed);
+        loading.resolve(bars);
+        await vi.waitFor(() => expect(committed).toHaveBeenCalled());
+        expect(document.activeElement).toBe(next);
+        next.click();
+        await vi.waitFor(() => expect(workspace.active.timeframe).toBe('15'));
+    });
+
     it('hides excluded favorites per market and preserves their saved values', async () => {
         const limited = provider(['60', 'D']);
         const flexible = provider(['3', '15', '60']);

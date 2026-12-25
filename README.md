@@ -41,7 +41,7 @@ touching the rest.
 ## What's in the box
 
 <p align="center">
-  <img src=".github/vela-layout.png" alt="Vela package layout" width="100%">
+  <img src=".github/vela-layout.png" alt="Vela workspace with a BTCUSDT order book heatmap, BNB Fibonacci levels and SuperTrend, ETH Heikin Ashi candles with Bollinger Bands and a z-score heatmap, and SOL volume, volume profile and MACD" width="100%">
 </p>
 
 - **`@luxalgo/vela`**: the headless chart. Data model, engines, drawings, providers,

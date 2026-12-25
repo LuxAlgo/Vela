@@ -156,8 +156,8 @@ export class RendererControl {
     }
 
     /**
-     * Subscribe to cosmetic-config changes (`applyConfig` — the in-chart settings dialog
-     * commits through it). Host chrome that mirrors a config value (a bottom-bar timezone)
+     * Subscribe to cosmetic-config changes, including settings dialog and price-axis
+     * edits. Host chrome that mirrors a config value (a bottom-bar timezone)
      * re-pulls {@link get}/{@link getConfig} here. Silent no-op unsubscribe on a renderer
      * without a rich config.
      */
@@ -295,6 +295,22 @@ export class RendererControl {
      */
     setWallClock(clock: WallClock | null): this {
         this.renderer.setWallClock?.(clock);
+        return this;
+    }
+
+    /** Whether the renderer's canvases and frame scheduler are currently suspended. */
+    get suspended(): boolean {
+        return this.renderer.isSuspended?.() ?? false;
+    }
+
+    /**
+     * Suspend (`true`) or resume (`false`) the renderer's canvases and frame scheduler.
+     * Suspending shrinks backing stores to minimal size to reclaim GPU/bitmap memory and
+     * pauses scheduled paints; resuming restores backing stores and repaints. Silent no-op
+     * on a renderer without suspend support.
+     */
+    setSuspended(on: boolean): this {
+        this.renderer.setSuspended?.(on);
         return this;
     }
 }

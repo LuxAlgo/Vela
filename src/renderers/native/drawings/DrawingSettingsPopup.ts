@@ -363,7 +363,7 @@ export class DrawingSettingsPopup {
 
         const el = document.createElement('div');
         el.className = 'vela-dpop';
-        el.style.cssText = `position:absolute;z-index:22;background:${t.background};border:1px solid var(--vela-border);border-radius:var(--vela-radius-lg);box-shadow:var(--vela-shadow);color:${t.textColor};font:var(--vela-font-size-md) ${t.fontFamily};display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;`;
+        el.style.cssText = `position:absolute;z-index:22;background:${t.background};border:1px solid var(--vela-border);border-radius:var(--vela-radius-lg);box-shadow:var(--vela-shadow);color:${t.textColor};font:var(--vela-font-size-md) ${t.fontFamily};display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;width:max-content;max-width:calc(100% - 8px);`;
         applyChromeTokens(el, t);
         // Engaging any control in the bar dismisses an open color popover / dropdown menu (they live
         // outside `el` and stop their own pointerdowns, so this only fires for the OTHER controls —
@@ -375,8 +375,12 @@ export class DrawingSettingsPopup {
             closeOpenPopovers();
         });
 
+        // One row while it fits the chart; on a narrower chart (a phone in portrait) the row wraps
+        // instead of running past the edge, where the chart would clip the trailing actions. The
+        // `width: max-content` above keeps it from wrapping early just because it sits near the
+        // right edge, and the 8 px cap matches the 4 px side margin `position()` keeps.
         const bar = document.createElement('div');
-        bar.style.cssText = 'display:flex;align-items:center;gap:2px;padding:4px;';
+        bar.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px;';
 
         // Leading move handle — drag the whole toolbar anywhere on the chart.
         bar.appendChild(this.dragHandle());
@@ -541,7 +545,10 @@ export class DrawingSettingsPopup {
         // Trailing group: the settings wheel sits just left of the lock, and a kebab overflow
         // (z-order + reset) sits just right of delete. The settings panel edits one drawing (its
         // points, levels, sizing) — it stays off a multi-selection.
-        bar.appendChild(this.divider());
+        // The group wraps as one, so a narrow chart never splits the actions across rows.
+        const trailing = document.createElement('div');
+        trailing.style.cssText = 'display:flex;flex-wrap:nowrap;align-items:center;gap:2px;';
+        trailing.appendChild(this.divider());
         // Host-contributed actions act on one drawing: they lead the trailing group, before the wheel.
         if (!multi) {
             for (const extra of actions.extras?.() ?? []) {
@@ -549,15 +556,16 @@ export class DrawingSettingsPopup {
                 const b = this.iconBtn(extra.label, icon(extra.icon), () => extra.run());
                 b.setAttribute('aria-label', extra.label);
                 b.dataset.drawingAction = extra.id;
-                bar.appendChild(b);
+                trailing.appendChild(b);
             }
         }
-        if (!multi) bar.appendChild(this.iconBtn(this.t(TEXT.settings), GEAR_ICON, () => this.openPanel()));
-        bar.appendChild(this.toggle(this.t(TEXT.lock), LOCK_ICON, common((d) => d.locked), (v) => actions.setLocked(v), UNLOCK_ICON));
+        if (!multi) trailing.appendChild(this.iconBtn(this.t(TEXT.settings), GEAR_ICON, () => this.openPanel()));
+        trailing.appendChild(this.toggle(this.t(TEXT.lock), LOCK_ICON, common((d) => d.locked), (v) => actions.setLocked(v), UNLOCK_ICON));
         const del = this.iconBtn(this.t(TEXT.delete), TRASH_ICON, () => actions.remove());
         del.style.color = 'var(--vela-danger)';
-        bar.appendChild(del);
-        bar.appendChild(this.kebabButton(actions, multi));
+        trailing.appendChild(del);
+        trailing.appendChild(this.kebabButton(actions, multi));
+        bar.appendChild(trailing);
 
         el.append(bar);
         this.host.appendChild(el);

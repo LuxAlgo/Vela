@@ -34,5 +34,7 @@ export interface IRenderBackend {
     mount(canvas: HTMLCanvasElement): void;
     /** Paint the data layer for the current frame. */
     render(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme): void;
+    /** Release auxiliary offscreen GPU buffers (FBOs, slice textures) while suspended; lazily recreated on next render. Optional. */
+    releaseBuffers?(): void;
     destroy(): void;
 }

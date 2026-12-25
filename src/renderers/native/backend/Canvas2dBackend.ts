@@ -576,6 +576,10 @@ export class Canvas2dBackend implements IRenderBackend {
                 const wick = (up ? cs.wickUpColor : cs.wickDownColor) ?? (drawBody ? dir : color);
                 const hY = snapY(coords.priceToY(b.high, pane.scale, pane.bounds), coords.dpr);
                 const lY = snapY(coords.priceToY(b.low, pane.scale, pane.bounds), coords.dpr);
+                // An inverted scale puts the high BELOW the low: take the wick's ends by
+                // position, not by price, so neither piece runs through the body.
+                const wickTop = Math.min(hY, lY);
+                const wickBottom = Math.max(hY, lY);
                 ctx.globalAlpha = this.candleStructureAlpha;
                 ctx.strokeStyle = wick;
                 ctx.lineWidth = g.wickW;
@@ -583,13 +587,17 @@ export class Canvas2dBackend implements IRenderBackend {
                 if (drawBody) {
                     // Draw the wick only outside the body, so it never shows through it — including
                     // hollow bodies and semi-transparent fills.
-                    ctx.moveTo(x, hY);
-                    ctx.lineTo(x, top);
-                    ctx.moveTo(x, top + bodyH);
-                    ctx.lineTo(x, lY);
+                    if (wickTop < top) {
+                        ctx.moveTo(x, wickTop);
+                        ctx.lineTo(x, top);
+                    }
+                    if (wickBottom > top + bodyH) {
+                        ctx.moveTo(x, top + bodyH);
+                        ctx.lineTo(x, wickBottom);
+                    }
                 } else {
-                    ctx.moveTo(x, hY);
-                    ctx.lineTo(x, lY);
+                    ctx.moveTo(x, wickTop);
+                    ctx.lineTo(x, wickBottom);
                 }
                 ctx.stroke();
             }
@@ -642,11 +650,12 @@ export class Canvas2dBackend implements IRenderBackend {
         ctx.lineWidth = 1;
         for (const s of aggregateCandleColumns(bars, i0, i1, (i) => coords.logicalToX(i), yOf, colorOf, extent)) {
             const x = s.x + 0.5;
-            const top = yOf(s.hi);
+            // By position, not price: an inverted scale puts `hi` below `lo`.
+            const top = Math.min(yOf(s.hi), yOf(s.lo));
             ctx.strokeStyle = s.color;
             ctx.beginPath();
             ctx.moveTo(x, top);
-            ctx.lineTo(x, Math.max(top + minH, yOf(s.lo)));
+            ctx.lineTo(x, Math.max(top + minH, yOf(s.hi), yOf(s.lo)));
             ctx.stroke();
         }
     }

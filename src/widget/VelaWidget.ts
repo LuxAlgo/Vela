@@ -155,6 +155,21 @@ export class VelaWidget {
         return () => undefined;
     }
 
+    /** Whether the chart is currently suspended via {@link suspend}. */
+    get suspended(): boolean {
+        return this.ws.suspended;
+    }
+
+    /** Suspend live feeds and shrink rendering canvases until {@link resume}. */
+    suspend(): void {
+        this.ws.suspend();
+    }
+
+    /** Resume live feeds, heal missed bars, and restore rendering canvases. */
+    resume(): void {
+        this.ws.resume();
+    }
+
     destroy(): void {
         this.ws.destroy();
     }

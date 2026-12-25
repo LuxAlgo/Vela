@@ -6,9 +6,6 @@
         "unit-disallowed-list": 3,
         "vela/no-raw-token-var": 2
     },
-    "src/renderers/native/chrome/PaneControls.ts": {
-        "declaration-no-important": 1
-    },
     "src/renderers/native/chrome/SettingsDialog.ts": {
         "custom-property-pattern": 1,
         "declaration-no-important": 5,

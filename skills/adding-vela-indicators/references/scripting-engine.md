@@ -110,7 +110,7 @@ const scriptExecution: InputSchema = {
     key: 'script_execution', title: 'Script execution', type: 'string', defval: 'On bar close',
     options: ['On bar close', 'On order fill', 'On realtime bar tick'],
     multiple: { separator: ', ', locked: ['On bar close'] }, // checking "On order fill" stores "On bar close, On order fill"
-    group: 'Detalization and execution',
+    group: 'Execution timing',
     groupHelp: { text: 'When the strategy runs.', url: 'https://example.com/docs/execution' },
 };
 ```

@@ -8,7 +8,9 @@ export interface ReplayState {
     active: boolean;
     /** Bars are being revealed on a timer (`play`), as opposed to paused / stepped by hand. */
     playing: boolean;
-    /** Open time (epoch ms) of the newest visible bar, or null when replay is off or no bar has closed yet. */
+    /** Open time (epoch ms) of the newest bar on screen; null when replay is off, while
+     *  a chart started with `beforeHistory: 'wait'` has not revealed its first bar, or
+     *  while no bar has closed by `closedBy` yet. */
     cursorTime: number | null;
     /** Explicit close time of the cursor bar, if supplied by the data source. */
     cursorCloseTime?: number;
@@ -28,13 +30,26 @@ export interface ReplayState {
 export interface ReplayStartOptions {
     /**
      * Epoch ms. The chart keeps every bar that opened at or before it and hides the rest.
-     * Older than the loaded history ⇒ the history is deepened first (clamped to the
-     * oldest bar the source serves).
+     * Older than the loaded history ⇒ the history is deepened first, about a screen of
+     * bars past `from`, so the replay opens with candles to read on its left. Still older
+     * than the oldest bar the source serves (its history starts later, or it serves no
+     * further back) ⇒ see {@link beforeHistory}.
      */
     from: number;
     /** When set, bars with explicit close times are kept if they closed by this epoch ms.
      *  For bars without a close time, `from` still sets the inclusive open-time cutoff. */
     closedBy?: number;
+    /**
+     * What a `from` older than every bar the source serves does:
+     * - `'clamp'` (default): the replay starts about a screen of bars into the history the
+     *   source does serve (half of it when there is less than two screens), and
+     *   `replay:start` reports `clamped: true` with the requested and the oldest time — so
+     *   the host can tell the user the date is out of reach.
+     * - `'wait'`: the chart shows no bars and keeps them all hidden; the first step reveals
+     *   the oldest one (`replay:start` reports `waiting: true`). For a chart replaying in
+     *   step with others whose history reaches further back (`VelaWorkspace.replay`).
+     */
+    beforeHistory?: 'clamp' | 'wait';
 }
 
 /** Why a replay ended (`replay:end`). */
