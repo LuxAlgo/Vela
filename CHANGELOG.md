@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Replay waits for overnight candles to close.** When a source supplies closing times, switching timeframes or stepping across charts keeps each candle hidden until its actual close. This also applies while older history loads.
+
 ## [0.11.7]
 
 ### Changed

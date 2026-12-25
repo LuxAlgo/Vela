@@ -360,11 +360,12 @@ ws.replay.on('replay:step', ({ cursorTime, remaining }) => updateUi(cursorTime, 
   reads it, and the close of that cell's last kept bar becomes the shared replay time. Every
   other chart keeps exactly the bars that had **closed** by then: next to a 1h chart rewound to
   10:00, a 15m chart shows its 10:45 bar and a daily chart ends on the day before. A market
-  closed over the weekend never shows Monday while the clock is still on Sunday.
+  closed over the weekend never shows Monday while the clock is still on Sunday. When a data
+  source supplies a bar’s `closeTime`, replay uses it for bars that span gaps or finish early.
 - **A chart whose history starts later waits.** A cell that cannot reach the shared time (its
   market started later, or its source serves no further back) shows no bars, never bars from
-  ahead of the clock, and reveals its first bar once the clock reaches that bar's close. When
-  `from` itself is out of the reference cell's reach, that cell starts a screen of bars into
+  ahead of the clock, and reveals its first bar once the clock reaches that bar’s close. When
+  `from` itself is out of the reference cell’s reach, that cell starts a screen of bars into
   its history, as `chart.replay.start` does, and `replay:start` reports `clamped`.
 - **The finest timeframe sets the pace.** A step moves the clock to the next bar close on any
   chart, and each chart reveals what closed by then, so a coarser chart shows its bar the
@@ -380,11 +381,10 @@ ws.replay.on('replay:step', ({ cursorTime, remaining }) => updateUi(cursorTime, 
   active cell's chart, and the `replay:step` / `replay:tick` events report it.
 
 A contribution drives it as `ctx.replay`. Driving one cell's `chart.replay` directly still
-replays that chart alone. The cut rule is exported for interfaces that preview it:
-`barClose(open, timeframe)` is when a bar closes (calendar months for month-based
-timeframes), and `lastOpenClosedBy(time, timeframe)` is the last bar open a chart keeps at a
-given replay time — for example, the spot for a ghost crosshair
-(`renderer.setExternalCrosshair`) marking where each chart would be cut.
+replays that chart alone. Interfaces can use `barClose(open, timeframe)` to estimate the close
+when the bar lacks a `closeTime`. It uses calendar months for month-based timeframes.
+`lastOpenClosedBy(time, timeframe)` computes the corresponding open-time cutoff for a preview
+such as a ghost crosshair (`renderer.setExternalCrosshair`).
 
 ## State & persistence
 

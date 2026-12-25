@@ -226,11 +226,13 @@ export interface VelaEventMap extends Record<string, unknown> {
   };
   /**
    * Replay mode began (or seeked): the chart shows history up to `cursorTime`, `remaining`
-   * bars are hidden. When the requested time is older than every bar the source serves,
-   * `requestedFrom` is that time and `oldest` the open time of the oldest bar served, and
-   * either `clamped` is true (the replay starts a screen of bars into the history instead —
-   * `cursorTime` is later than asked) or `waiting` is true (`beforeHistory: 'wait'`: no bar
-   * on screen yet, `cursorTime` is the requested time).
+   * bars are hidden. When waiting for the oldest bar's explicit close (`closedBy` after its
+   * open), `cursorTime` is `closedBy` and no bars are visible yet. When the requested time
+   * is older than every bar the source serves, `requestedFrom` is that time and `oldest`
+   * the open time of the oldest bar served, and either `clamped` is true (the replay starts
+   * a screen of bars into the history instead — `cursorTime` is later than asked) or
+   * `waiting` is true (`beforeHistory: 'wait'`: no bar on screen yet, `cursorTime` is the
+   * requested time).
    */
   "replay:start": {
     cursorTime: number;
