@@ -1,9 +1,13 @@
 // One frame's geometry, shared by both painters: WHICH values are on screen (the window)
 // and WHERE each lands (the pixel maps).
 //
-// The window is a dense copy of the cells around the viewport, at the level of detail the
-// zoom calls for. It is rebuilt only when the view leaves it or the level changes, and
-// patched column by column on live ticks — so a pan or a zoom inside it moves no data.
+// The window is a dense copy of the cells in view, at the level of detail the zoom calls
+// for. Its store wraps around on both axes: a cell's place in it depends on the cell alone,
+// never on where the view is. So a pan writes the columns (or the rows) that came into view
+// over the ones that left it, the cells still in view stay where they are, and the cost of
+// a frame follows how far the view moved, not how much it shows. A live tick writes its one
+// column. Everything in view is written again when the level changes, when the grid was
+// replaced, and when the view jumps clear of what is held.
 //
 // The maps say, for every device-pixel column and row of the pane, which window column
 // and row it shows. They are computed here in double precision from the chart's own
@@ -11,30 +15,67 @@
 // rows and cell gaps come out the same in the GPU painter and the canvas one — and keeps
 // large prices out of the shader's single-precision math.
 import type { CoordinateSystem, PaneBounds, PriceScale } from '../renderers/native/core/CoordinateSystem';
-import { HEAT_EMPTY, HEAT_EMPTY_BELOW, type HeatmapGrid } from './grid';
+import { bitsOf, HEAT_EMPTY, HEAT_EMPTY_BELOW, poolRows, type HeatmapColumnData, type HeatmapGrid } from './grid';
 
-/** The most cells a window holds with its margins; past it the window is cut to the view. */
-const WINDOW_CELL_BUDGET = 6_000_000;
+/** The most cells a store gets before the view needs them. */
+const STORE_BUDGET = 9_000_000;
+/** A store of this many cells is no weight, whatever the heatmap shows on it. */
+const SMALL_STORE = 1_000_000;
+/** The sides of a store come in steps, so that a pane being resized does not need a new one at every pixel. */
+const STORE_STEP = 128;
 
-/** A dense block of cells: `data[c * rows + r]` is window column `c`, window row `r`. */
+/**
+ * A dense block of cells that wraps around: the cell of bucket `b` and row `r` is at
+ * `data[slotOf(b, cols) * rows + slotOf(r, rows)]`. A bucket is a column of the grid at the
+ * window's level, a row a row of the grid at the window's row factor; both keep their
+ * numbers as the view moves.
+ */
 export interface HeatWindow {
+    /** Names the store: a new one, when it has to be another size, gets a new `id`. */
     readonly id: number;
     grid: HeatmapGrid;
-    /** Time pooling: window column `c` is the grid's `column(level, b0 + c)`. */
+    /** Time pooling: bucket `b` is the grid's `column(level, b)`. */
     level: number;
-    b0: number;
-    cols: number;
-    /** Row pooling: window row `r` holds the grid rows `[(r0 + r) * rowFactor, (r0 + r + 1) * rowFactor)`. */
+    /** Row pooling: row `r` holds the grid rows `[r * rowFactor, (r + 1) * rowFactor)`. */
     rowFactor: number;
+    /** The sides of the store. */
+    readonly cols: number;
+    readonly rows: number;
+    readonly data: Float32Array;
+    /** The same memory, as bits. */
+    readonly bits: Int32Array;
+    /** The cells held: buckets `[b0, b1)`, rows `[r0, r1)`. At least what the view shows, and
+     *  one more on every side for the marks that blend a cell with the ones around it; the
+     *  rest is what earlier views left. */
+    b0: number;
+    b1: number;
     r0: number;
-    rows: number;
-    data: Float32Array;
+    r1: number;
     version: number;
     structure: number;
-    /** Counts every rewrite of `data`. */
+    /** Counts the frames that wrote to `data`. */
     rev: number;
-    /** The window columns the latest rewrite touched, or `null` when it rewrote them all. */
-    patch: [number, number] | null;
+    /** What the latest of them wrote. */
+    writes: HeatWrite[];
+}
+
+/** A block of a window's store that was written: slots `[c0, c1)` by `[s0, s1)`. */
+export interface HeatWrite {
+    c0: number;
+    c1: number;
+    s0: number;
+    s1: number;
+}
+
+/** Where a bucket or a row sits along a side of the store. */
+export function slotOf(index: number, side: number): number {
+    const m = index % side;
+    return m < 0 ? m + side : m;
+}
+
+/** The bucket (or row) held in a slot, given the first one held. */
+function heldAt(slot: number, first: number, side: number): number {
+    return first + slotOf(slot - first, side);
 }
 
 /** Everything a painter needs for one frame. Sizes are device pixels of the pane. */
@@ -46,14 +87,14 @@ export interface HeatFrame {
     topPx: number;
     dpr: number;
     /** Per pixel column, two values: the column coordinate in the window (integer part:
-     *  the window column; fraction: how far across the column), or -1; then the column's
-     *  width in pixels. */
+     *  the column's slot in the store; fraction: how far across the column), or -1; then
+     *  the column's width in pixels. */
     xmap: Float32Array;
     /** Per pixel row, two values: the row coordinate in the window (integer part: the
-     *  window row; fraction: how far up the row), or -1; then the row's height in pixels,
+     *  row's slot; fraction: how far up the row), or -1; then the row's height in pixels,
      *  negative when the pixel sits below the scale's split price. */
     ymap: Float32Array;
-    /** Runs of `xmap`: `[column, from, to)` triples. */
+    /** Runs of `xmap`: `[column slot, from, to)` triples. */
     xRuns: Int32Array;
     xRunCount: number;
 }
@@ -80,6 +121,8 @@ export class HeatFramer {
     private xmap = new Float32Array(0);
     private ymap = new Float32Array(0);
     private xRuns = new Int32Array(0);
+    /** Per pixel row, its row coordinate in the grid's own numbering, in double precision. */
+    private rowAt = new Float64Array(0);
     /** The frame's columns that are followed by a stretch without one (see `compute`). */
     private readonly breaks: number[] = [];
 
@@ -89,6 +132,7 @@ export class HeatFramer {
         this.xmap = new Float32Array(0);
         this.ymap = new Float32Array(0);
         this.xRuns = new Int32Array(0);
+        this.rowAt = new Float64Array(0);
     }
 
     /** The frame for the current view, or `null` when no cell is on screen. */
@@ -110,6 +154,8 @@ export class HeatFramer {
         const i1 = Math.min(last, grid.indexAt(tRight));
         if (i1 < i0) return null;
         const maxSide = Math.max(256, input.maxSide);
+        // The window holds one column and one row more than the view on every side.
+        const maxShown = maxSide - 2;
         const slotX = (t: number): number => coords.logicalToX(coords.timeToLogical(t) - 0.5) * dpr;
         // The visible columns that end before the next one starts: after each, a stretch
         // holds no column. Buckets pool columns by index, whatever the time between them,
@@ -135,7 +181,7 @@ export class HeatFramer {
         const spanX = Math.min(wPx, slotX(grid.endAt(i1, coords.barInterval))) - Math.max(0, slotX(grid.timeAt(i0))) - emptyPx;
         const acrossPx = Number.isFinite(spanX) ? Math.max(1, Math.min(wPx, Math.ceil(spanX))) : wPx;
         let level = 0;
-        while (Math.ceil((i1 - i0 + 1) / 2 ** level) + 1 > Math.max(2, Math.min(acrossPx, maxSide))) level += 1;
+        while (Math.ceil((i1 - i0 + 1) / 2 ** level) + 1 > Math.max(2, Math.min(acrossPx, maxShown))) level += 1;
         const bv0 = i0 >> level;
         const bv1 = i1 >> level;
 
@@ -154,25 +200,28 @@ export class HeatFramer {
             const spanY = (Math.min(bottom, Math.max(ya, yb)) - Math.max(bounds.top, Math.min(ya, yb))) * dpr;
             const downPx = Number.isFinite(spanY) ? Math.max(1, Math.min(hPx, Math.ceil(spanY))) : hPx;
             const n = span[1] - span[0] + 1;
-            while (n / rowFactor + 1 > Math.max(2, Math.min(downPx, maxSide))) rowFactor *= 2;
+            while (n / rowFactor + 1 > Math.max(2, Math.min(downPx, maxShown))) rowFactor *= 2;
         }
         const pv0 = Math.floor(span[0] / rowFactor);
-        const pv1 = Math.floor(span[1] / rowFactor);
+        const pv1 = Math.min(Math.floor(span[1] / rowFactor), pv0 + maxShown - 1);
 
-        const win = this.window(grid, level, rowFactor, bv0, bv1, pv0, pv1, first, last, extent, maxSide);
+        const win = this.window(grid, level, rowFactor, bv0, bv1, pv0, pv1, wPx, hPx, maxSide);
 
         // ── where they land ──
         if (this.xmap.length < wPx * 2) {
             this.xmap = new Float32Array(wPx * 2);
             this.xRuns = new Int32Array(wPx * 3);
         }
-        if (this.ymap.length < hPx * 2) this.ymap = new Float32Array(hPx * 2);
+        if (this.ymap.length < hPx * 2) {
+            this.ymap = new Float32Array(hPx * 2);
+            this.rowAt = new Float64Array(hPx);
+        }
         const xmap = this.xmap;
         const ymap = this.ymap;
 
         xmap.fill(-1, 0, wPx * 2);
         const gx = input.gap[0] * dpr;
-        /** Give the pixels under the grid columns `g0` to `g1`, which follow one another without a break, to window column `c`. */
+        /** Give the pixels under the grid columns `g0` to `g1`, which follow one another without a break, to the window column in slot `c`. */
         const place = (c: number, g0: number, g1: number): void => {
             let x0 = slotX(grid.timeAt(g0));
             let x1 = slotX(grid.endAt(g1, coords.barInterval));
@@ -197,7 +246,7 @@ export class HeatFramer {
             const g0 = Math.max(b * 2 ** level, first);
             const g1 = Math.min((b + 1) * 2 ** level - 1, last);
             if (g1 < g0) continue;
-            const c = b - win.b0;
+            const c = slotOf(b, win.cols);
             // A bucket whose columns stand on both sides of an empty stretch is placed in
             // parts, one per side: the stretch itself keeps no pixel. Each part shows the
             // bucket's pooled values, which is at most a bucket's width of the other side's.
@@ -224,41 +273,52 @@ export class HeatFramer {
             x = e;
         }
 
-        const bounded = grid.rowCount !== null;
+        const rowAt = this.rowAt;
         const splitPrice = input.splitPrice;
         for (let py = 0; py < hPx; py += 1) {
             const price = coords.yToPrice(bounds.top + (py + 0.5) / dpr, scale, bounds);
-            const rc = grid.rowCoord(price);
-            const wc = bounded && rc < 0 ? -1 : rc / rowFactor - win.r0;
-            ymap[py * 2] = wc >= 0 && wc < win.rows ? wc : -1;
+            const wc = grid.rowCoord(price) / rowFactor;
+            // (Outside `edges` the coordinate is -1, and no row in view is under 0 there.)
+            // A pixel right on the edge of two rows shows the upper one, as `rowOf` has it: the
+            // arithmetic may land a hair under the edge.
+            const r = Math.floor(wc + 1e-9);
+            if (r >= pv0 && r <= pv1) {
+                rowAt[py] = Math.max(r, wc);
+                const slot = slotOf(r, win.rows);
+                // In single precision a place at the very top of a row may round up to the
+                // next slot, which past the last one is no slot at all.
+                const place = Math.fround(slot + rowAt[py]! - r);
+                ymap[py * 2] = place < slot + 1 ? place : slot + 0.9995;
+            } else {
+                rowAt[py] = NaN;
+                ymap[py * 2] = -1;
+            }
             ymap[py * 2 + 1] = splitPrice !== null && price < splitPrice ? -1 : 1;
         }
         const gy = input.gap[1] * dpr;
-        let heldRow = -1;
+        let heldRow = NaN;
         let rowPx = 1;
         for (let py = 0; py < hPx; py += 1) {
-            const wc = ymap[py * 2]!;
-            const side = ymap[py * 2 + 1]!;
-            if (wc < 0) continue;
+            const wc = rowAt[py]!;
+            if (wc !== wc) continue;
             // A row's height is ONE number for all its pixels, from its two edges: a mark
             // that decides its shape from the cell's size must decide the same on each.
             const r = Math.floor(wc);
             if (r !== heldRow) {
                 heldRow = r;
-                const g = (win.r0 + r) * rowFactor;
+                const g = r * rowFactor;
                 const h = Math.abs(coords.priceToY(grid.rowLow(g), scale, bounds) - coords.priceToY(grid.rowLow(g + rowFactor), scale, bounds)) * dpr;
                 if (h > 0 && Number.isFinite(h)) rowPx = h;
                 else {
                     // An edge the scale cannot place (zero or below on a logarithmic one):
                     // one over how much of a row a pixel step covers here.
-                    const next = py + 1 < hPx ? ymap[py * 2 + 2]! : -1;
-                    const d = next >= 0 ? Math.abs(next - wc) : 0;
+                    const d = py + 1 < hPx ? Math.abs(rowAt[py + 1]! - wc) : 0;
                     if (d > 1e-9) rowPx = 1 / d;
                 }
             }
-            ymap[py * 2 + 1] = side * rowPx;
+            ymap[py * 2 + 1]! *= rowPx;
             if (gy > 0 && rowPx > gy * 3) {
-                const f = wc - Math.floor(wc);
+                const f = wc - r;
                 if (Math.min(f, 1 - f) * rowPx < gy / 2) ymap[py * 2] = -1;
             }
         }
@@ -266,6 +326,10 @@ export class HeatFramer {
         return { win, wPx, hPx, topPx, dpr, xmap, ymap, xRuns, xRunCount };
     }
 
+    /**
+     * The window, holding what the view shows: buckets `bv0` to `bv1` and rows `pv0` to
+     * `pv1`. Writes only the cells it does not hold yet, and those that changed.
+     */
     private window(
         grid: HeatmapGrid,
         level: number,
@@ -274,84 +338,132 @@ export class HeatFramer {
         bv1: number,
         pv0: number,
         pv1: number,
-        first: number,
-        last: number,
-        extent: [number, number],
+        wPx: number,
+        hPx: number,
         maxSide: number,
     ): HeatWindow {
-        const w = this.win;
-        const reuse =
-            w !== null &&
-            w.grid === grid &&
-            w.structure === grid.structure &&
-            w.level === level &&
-            w.rowFactor === rowFactor &&
-            w.b0 <= bv0 &&
-            bv1 < w.b0 + w.cols &&
-            w.r0 <= pv0 &&
-            pv1 < w.r0 + w.rows;
-        if (reuse) {
-            if (w.version !== grid.version) this.patch(w);
-            return w;
+        const needC = bv1 - bv0 + 3;
+        const needR = pv1 - pv0 + 3;
+        let w = this.win;
+        // (The limit is the painter's, and another painter may have a lower one.)
+        if (w === null || needC > w.cols || needR > w.rows || w.cols > maxSide || w.rows > maxSide || w.data.length > 3 * Math.max(SMALL_STORE, (wPx + 2) * (hPx + 2), needC * needR)) {
+            const [cols, rows] = storeSize(needC, needR, wPx, hPx, maxSide);
+            const data = new Float32Array(cols * rows);
+            w = { id: nextWindowId++, grid, level, rowFactor, cols, rows, data, bits: bitsOf(data), b0: 0, b1: 0, r0: 0, r1: 0, version: grid.version, structure: grid.structure, rev: 0, writes: [] };
+            this.win = w;
+        } else if (w.grid !== grid || w.level !== level || w.rowFactor !== rowFactor || w.structure !== grid.structure) {
+            // The cells held mean something else now: hold none of them.
+            w.grid = grid;
+            w.level = level;
+            w.rowFactor = rowFactor;
+            w.structure = grid.structure;
+            w.version = grid.version;
+            w.b1 = w.b0;
+            w.r1 = w.r0;
         }
 
-        // A margin of half the view on each side, so a pan or a zoom-out step stays inside.
-        // On the right the window also leaves room for columns that do not exist yet: a
-        // live feed then appends into it instead of forcing a rebuild per column.
-        const spanC = bv1 - bv0 + 1;
-        const spanR = pv1 - pv0 + 1;
-        const e0 = Math.floor(extent[0] / rowFactor);
-        const e1 = Math.floor(extent[1] / rowFactor);
-        let mC = Math.ceil(spanC / 2);
-        let mR = Math.ceil(spanR / 2);
-        // Past the budget the margins shrink rather than go: with none, every pan step
-        // would rebuild the window.
-        while ((spanC + 2 * mC) * (spanR + 2 * mR) > WINDOW_CELL_BUDGET && mC + mR > 0) {
-            mC >>= 1;
-            mR >>= 1;
+        const [c0, c1] = heldRange(w.b0, w.b1, bv0 - 1, bv1 + 2, w.cols);
+        let [s0, s1] = heldRange(w.r0, w.r1, pv0 - 1, pv1 + 2, w.rows);
+        if (w.r1 > w.r0 && (s0 < w.r0 || s1 > w.r1)) {
+            // New rows are written across every column held, however few they are. The price
+            // scale follows the candles as the chart is panned: take some more at once, so
+            // that not every frame of the pan adds a few.
+            const more = Math.min((w.rows - needR) >> 1, needR >> 2);
+            [s0, s1] = heldRange(w.r0, w.r1, s0 < w.r0 ? pv0 - 1 - more : pv0 - 1, s1 > w.r1 ? pv1 + 2 + more : pv1 + 2, w.rows);
         }
-        mC = Math.max(0, Math.min(mC, Math.floor((maxSide - spanC) / 2)));
-        mR = Math.max(0, Math.min(mR, Math.floor((maxSide - spanR) / 2)));
-        const b0 = Math.max(bv0 - mC, Math.min(bv0, Math.floor(first / 2 ** level)));
-        const bEnd = Math.max(bv1, Math.min(bv1 + mC, Math.floor(last / 2 ** level) + Math.max(8, mC >> 2)));
-        const r0 = Math.max(pv0 - mR, Math.min(pv0, e0));
-        const rEnd = Math.max(pv1, Math.min(pv1 + mR, e1));
-        const cols = Math.min(maxSide, bEnd - b0 + 1);
-        const rows = Math.min(maxSide, rEnd - r0 + 1);
-        const size = cols * rows;
-        const data = w !== null && w.data.length === size ? w.data : new Float32Array(size);
-        const out: HeatWindow = { id: nextWindowId++, grid, level, b0, cols, rowFactor, r0, rows, data, version: grid.version, structure: grid.structure, rev: 1, patch: null };
-        for (let c = 0; c < cols; c += 1) fillColumn(out, c);
-        this.win = out;
-        return out;
-    }
 
-    /** Bring a reused window up to the grid's version, rewriting only the columns that changed. */
-    private patch(w: HeatWindow): void {
-        const changes = w.grid.changedSince(w.version);
-        w.version = w.grid.version;
-        if (changes === null) return;
-        let lo = Infinity;
-        let hi = -Infinity;
-        if (changes === 'all') {
-            lo = 0;
-            hi = w.cols - 1;
-        } else {
-            for (const [a, b] of changes) {
-                const ca = Math.floor(a / 2 ** w.level) - w.b0;
-                const cb = Math.floor(b / 2 ** w.level) - w.b0;
-                // A change outside the window (a column dropped far to the left of it)
-                // must not stretch the span over the columns in between.
-                if (cb < 0 || ca > w.cols - 1) continue;
-                lo = Math.min(lo, Math.max(0, ca));
-                hi = Math.max(hi, Math.min(w.cols - 1, cb));
-            }
+        const writes: HeatWrite[] = [];
+        // What stays of the cells held, brought up to the grid's version.
+        const b0 = Math.max(w.b0, c0);
+        const b1 = Math.min(w.b1, c1);
+        const r0 = Math.max(w.r0, s0);
+        const r1 = Math.min(w.r1, s1);
+        if (b1 > b0 && r1 > r0) {
+            if (w.version !== grid.version) for (const [a, b] of changedBuckets(w, b0, b1)) writeCells(w, a, b, [[r0, r1]], writes);
+            writeCells(w, b0, b1, [[s0, r0], [r1, s1]], writes);
+            writeCells(w, c0, b0, [[s0, s1]], writes);
+            writeCells(w, b1, c1, [[s0, s1]], writes);
+        } else writeCells(w, c0, c1, [[s0, s1]], writes);
+        w.b0 = c0;
+        w.b1 = c1;
+        w.r0 = s0;
+        w.r1 = s1;
+        w.version = grid.version;
+        if (writes.length > 0) {
+            w.rev += 1;
+            w.writes = writes;
         }
-        if (hi < lo) return;
-        for (let c = lo; c <= hi; c += 1) fillColumn(w, c);
-        w.rev += 1;
-        w.patch = lo === 0 && hi === w.cols - 1 ? null : [lo, hi];
+        return w;
     }
+}
+
+/**
+ * How large a store to make. A cell for every pixel of the pane where the view uses a good
+ * part of them: rows and columns are pooled down to one a pixel, so no pan and no zoom needs
+ * a larger one (only rows given as `edges`, which are not pooled, can). A view of a few large
+ * cells gets room for twice as many along each side, as does one on a pane with too many
+ * pixels to have a cell for each.
+ */
+function storeSize(needC: number, needR: number, wPx: number, hPx: number, maxSide: number): [number, number] {
+    const side = (need: number): number => Math.min(maxSide, Math.ceil(need / STORE_STEP) * STORE_STEP);
+    const cols = side(Math.max(needC, wPx + 2));
+    const rows = side(Math.max(needR, hPx + 2));
+    const cells = cols * rows;
+    if (cells <= SMALL_STORE || (cells <= STORE_BUDGET && cells <= needC * needR * 8)) return [cols, rows];
+    return [Math.min(cols, side(needC * 2)), Math.min(rows, side(needR * 2))];
+}
+
+/**
+ * What to hold along one side when `[from, to)` is needed and `[held0, held1)` is held: both,
+ * less what the side has no room for, given up on the end the view moves away from. Only
+ * what is needed when the two are apart.
+ */
+function heldRange(held0: number, held1: number, from: number, to: number, side: number): [number, number] {
+    if (held1 <= held0 || from > held1 || to < held0) return [from, to];
+    if (from >= held0 && to <= held1) return [held0, held1];
+    if (from < held0) return [from, Math.max(to, Math.min(held1, from + side))];
+    return [Math.max(held0, to - side), to];
+}
+
+/** The buckets of `[b0, b1)` whose columns changed since the window was written, as ranges in order. */
+function changedBuckets(w: HeatWindow, b0: number, b1: number): Array<[number, number]> {
+    const changes = w.grid.changedSince(w.version);
+    if (changes === null) return [];
+    if (changes === 'all') return [[b0, b1]];
+    const spans: Array<[number, number]> = [];
+    for (const [lo, hi] of changes) {
+        const a = Math.max(b0, Math.floor(lo / 2 ** w.level));
+        const b = Math.min(b1, Math.floor(hi / 2 ** w.level) + 1);
+        if (b > a) spans.push([a, b]);
+    }
+    spans.sort((p, q) => p[0] - q[0]);
+    const out: Array<[number, number]> = [];
+    for (const s of spans) {
+        const l = out[out.length - 1];
+        if (l && s[0] <= l[1]) l[1] = Math.max(l[1], s[1]);
+        else out.push(s);
+    }
+    return out;
+}
+
+/** Write the cells of buckets `[ba, bb)` in each range of rows, and note the blocks of the store they fill. */
+function writeCells(w: HeatWindow, ba: number, bb: number, ranges: ReadonlyArray<readonly [number, number]>, writes: HeatWrite[]): void {
+    const some = ranges.filter(([ra, rb]) => rb > ra);
+    if (bb <= ba || some.length === 0) return;
+    for (let b = ba; b < bb; b += 1) for (let i = 0; i < some.length; i += 1) fillColumn(w, b, some[i]![0], some[i]![1]);
+    for (const [ra, rb] of some) {
+        // Most of each column counts as all of it: whole columns are one stretch of memory,
+        // which a painter copies faster than the same rows picked out of each.
+        const slots = (rb - ra) * 2 >= w.rows ? [[0, w.rows] as const] : slotRuns(ra, rb, w.rows);
+        for (const [c0, c1] of slotRuns(ba, bb, w.cols)) for (const [s0, s1] of slots) writes.push({ c0, c1, s0, s1 });
+    }
+}
+
+/** The slots a range takes along a side: one run of them, or two when it wraps around. */
+function slotRuns(from: number, to: number, side: number): Array<[number, number]> {
+    const a = slotOf(from, side);
+    const n = to - from;
+    return a + n <= side ? [[a, a + n]] : [[a, side], [0, a + n - side]];
 }
 
 /** The grid rows a price range shows, cut to the rows that hold data; `null` when none do. */
@@ -370,34 +482,37 @@ function visibleRows(grid: HeatmapGrid, low: number, high: number, extent: [numb
     return b >= a ? [a, b] : null;
 }
 
-function fillColumn(w: HeatWindow, c: number): void {
-    const { data, rows, rowFactor } = w;
-    const start = c * rows;
-    data.fill(HEAT_EMPTY, start, start + rows);
-    const col = w.grid.column(w.level, w.b0 + c);
-    if (!col || col.values.length === 0) return;
-    const src = col.values;
-    if (rowFactor === 1) {
-        const from = Math.max(0, w.r0 - col.row0);
-        const to = Math.min(src.length, w.r0 + rows - col.row0);
-        if (to > from) data.set(src.subarray(from, to), start + col.row0 + from - w.r0);
-        return;
-    }
+/** Write the rows `[ra, rb)` of bucket `b`. */
+function fillColumn(w: HeatWindow, b: number, ra: number, rb: number): void {
+    const { rows } = w;
+    const start = slotOf(b, w.cols) * rows;
+    const col = w.grid.column(w.level, b);
+    // The row at which the slots start over.
+    const wrap = Math.min(rb, ra + rows - slotOf(ra, rows));
+    fillRun(w, col, start + slotOf(ra, rows), ra, wrap);
+    if (rb > wrap) fillRun(w, col, start, wrap, rb);
+}
+
+/** Write the rows `[ra, rb)` of a column to `data`, from the place `at` on: slots that follow one another. */
+function fillRun(w: HeatWindow, col: HeatmapColumnData | null, at: number, ra: number, rb: number): void {
+    const { data, rowFactor } = w;
+    const row0 = col ? col.row0 : 0;
+    const count = col ? col.values.length : 0;
+    // The rows the column has something for.
+    const lo = Math.min(rb, Math.max(ra, Math.floor(row0 / rowFactor)));
+    const hi = count === 0 ? lo : Math.max(lo, Math.min(rb, Math.floor((row0 + count - 1) / rowFactor) + 1));
+    if (lo > ra) data.fill(HEAT_EMPTY, at, at + lo - ra);
+    if (rb > hi) data.fill(HEAT_EMPTY, at + hi - ra, at + rb - ra);
+    if (!col || hi === lo) return;
+    if (rowFactor === 1) data.set(col.values.subarray(lo - row0, hi - row0), at + lo - ra);
     // Rows that share a pixel show the one farthest from zero, so a thin wall stays visible.
-    for (let i = 0; i < src.length; i += 1) {
-        const v = src[i]!;
-        if (v < HEAT_EMPTY_BELOW) continue;
-        const r = Math.floor((col.row0 + i) / rowFactor) - w.r0;
-        if (r < 0 || r >= rows) continue;
-        const cur = data[start + r]!;
-        if (cur < HEAT_EMPTY_BELOW || Math.abs(v) > Math.abs(cur)) data[start + r] = v;
-    }
+    else poolRows(w.bits, at + lo - ra, hi - lo, bitsOf(col.values), lo * rowFactor - row0, rowFactor);
 }
 
 /** A cell of a frame, in CSS pixels of the layer canvas. */
 export interface FrameCell {
-    /** Window column and row. */
-    c: number;
+    /** The window's bucket and row. */
+    b: number;
     r: number;
     x0: number;
     x1: number;
@@ -409,10 +524,20 @@ export interface FrameCell {
     below: boolean;
 }
 
-/** The value of a window cell, or `null` when it is empty or outside the window. */
-export function windowValue(w: HeatWindow, c: number, r: number): number | null {
-    if (c < 0 || c >= w.cols || r < 0 || r >= w.rows) return null;
-    const v = w.data[c * w.rows + r]!;
+/** The value of a window's bucket and row, or `null` when it is empty. */
+export function windowValue(w: HeatWindow, b: number, r: number): number | null {
+    let v = HEAT_EMPTY;
+    if (b >= w.b0 && b < w.b1 && r >= w.r0 && r < w.r1) v = w.data[slotOf(b, w.cols) * w.rows + slotOf(r, w.rows)]!;
+    else {
+        // Next to the view, not in it: read from the grid as the window would.
+        const col = w.grid.column(w.level, b);
+        if (!col) return null;
+        const to = Math.min(col.values.length, (r + 1) * w.rowFactor - col.row0);
+        for (let i = Math.max(0, r * w.rowFactor - col.row0); i < to; i += 1) {
+            const x = col.values[i]!;
+            if (x >= HEAT_EMPTY_BELOW && (v < HEAT_EMPTY_BELOW || Math.abs(x) > Math.abs(v))) v = x;
+        }
+    }
     return v < HEAT_EMPTY_BELOW ? null : v;
 }
 
@@ -434,14 +559,17 @@ export function frameCellAt(f: HeatFrame, x: number, y: number): FrameCell | nul
     while (ya > 0 && Math.floor(f.ymap[(ya - 1) * 2]!) === r) ya -= 1;
     let yb = py + 1;
     while (yb < f.hPx && Math.floor(f.ymap[yb * 2]!) === r) yb += 1;
+    const { win } = f;
+    const bucket = heldAt(c, win.b0, win.cols);
+    const row = heldAt(r, win.r0, win.rows);
     return {
-        c,
-        r,
+        b: bucket,
+        r: row,
         x0: xa / f.dpr,
         x1: xb / f.dpr,
         y0: (ya + f.topPx) / f.dpr,
         y1: (yb + f.topPx) / f.dpr,
-        value: windowValue(f.win, c, r),
+        value: windowValue(win, bucket, row),
         below: f.ymap[py * 2 + 1]! < 0,
     };
 }
