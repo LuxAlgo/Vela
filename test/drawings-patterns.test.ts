@@ -48,13 +48,14 @@ describe('drawings/patterns', () => {
         expect(d.priceRange()).toEqual({ min: 40, max: 70 });
     });
 
-    it('Elliott impulse / correction label 1–5 and A–C with no ratios', () => {
-        const imp = createDrawing('elliottimpulse', { paneId: 'price', anchors: [at(0, 10), at(1, 20), at(2, 15), at(3, 30), at(4, 25)] })! as PatternDrawing;
-        expect(imp.vertexLabels().map(en)).toEqual(['1', '2', '3', '4', '5']);
+    it('Elliott impulse / correction start at an origin 0, then label 1–5 and A–C, with no ratios', () => {
+        const imp = createDrawing('elliottimpulse', { paneId: 'price', anchors: [at(0, 5), at(1, 10), at(2, 20), at(3, 15), at(4, 30), at(5, 25)] })! as PatternDrawing;
+        expect(imp.anchorSchema().min).toBe(6);
+        expect(imp.vertexLabels().map(en)).toEqual(['0', '1', '2', '3', '4', '5']);
         expect(imp.legRatios()).toBe(false);
-        const corr = createDrawing('elliottcorrection', { paneId: 'price', anchors: [at(0, 30), at(1, 20), at(2, 26)] })! as PatternDrawing;
-        expect(corr.anchorSchema().min).toBe(3);
-        expect(corr.vertexLabels().map(en)).toEqual(['A', 'B', 'C']);
+        const corr = createDrawing('elliottcorrection', { paneId: 'price', anchors: [at(0, 35), at(1, 30), at(2, 20), at(3, 26)] })! as PatternDrawing;
+        expect(corr.anchorSchema().min).toBe(4);
+        expect(corr.vertexLabels().map(en)).toEqual(['0', 'A', 'B', 'C']);
     });
 
     it('Head & shoulders has 7 vertices, peaks labelled, neckline through the troughs', () => {
