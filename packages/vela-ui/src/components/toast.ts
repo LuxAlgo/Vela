@@ -145,8 +145,15 @@ function emit(e: QueueEvent): void {
     for (const fn of [...queue.listeners]) fn(e);
 }
 
+/** The next automatic id. Callers can pass numbers too, and raising a toast with an id on the page updates that toast. */
+function nextId(): number {
+    do queue.n++;
+    while (queue.toasts.some((x) => x.id === queue.n));
+    return queue.n;
+}
+
 function raise(title: ToastContent | undefined, type: ToastType, data: ExternalToast = {}): ToastId {
-    const id = data.id ?? ++queue.n;
+    const id = data.id ?? nextId();
     const at = queue.toasts.findIndex((x) => x.id === id);
     const next: ToastT = { ...(at >= 0 ? queue.toasts[at] : {}), ...data, id, type, title };
     if (at >= 0) queue.toasts[at] = next;
