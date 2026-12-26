@@ -325,6 +325,12 @@ export class DrawingSettingsPopup {
         return { x: r.left - host.left, y: r.top - host.top, w: r.width, h: r.height };
     }
 
+    /** The chart was resized: keep the toolbar and the panel open, nudged back into view. */
+    keepInView(): void {
+        this.reposition();
+        this.panel.keepInView();
+    }
+
     /** The drawings changed under the panel (a drag, an undo) — let it re-read them. */
     syncPanel(): void {
         this.panel.sync();
