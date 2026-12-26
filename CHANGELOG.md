@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **A heatmap draws the last bar before the market closes.** On a chart of trading sessions, the column of a day's last bar (and of Friday's, on daily bars) was placed by the clock, as a sliver of the way to the next session, so that bar looked empty. It now takes the whole bar. What was recorded while the market was closed takes no room on such a chart.
+
 ## [0.11.7]
 
 ### Changed
