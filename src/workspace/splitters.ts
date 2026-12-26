@@ -193,13 +193,32 @@ export class SplitterLayer {
         } catch {
             // a synthetic/already-released pointer can't be captured — the move/up pair below still works
         }
+        // Throttle apply() to once per frame: a raw pointermove storm would otherwise
+        // synchronously destroy/reallocate every pane canvas on each event.
+        let raf = 0;
+        let pendingClient: number | null = null;
+        const flush = (): void => {
+            raf = 0;
+            const client = pendingClient;
+            pendingClient = null;
+            const d = this.drag;
+            if (client === null || !d) return;
+            const delta = client - d.startPx;
+            this.deps.apply(d.axis, resizeTracks(d.startWeights, d.index, delta, d.sizePx));
+        };
         const move = (ev: PointerEvent): void => {
             const d = this.drag;
             if (!d) return;
-            const delta = (d.axis === 'cols' ? ev.clientX : ev.clientY) - d.startPx;
-            this.deps.apply(d.axis, resizeTracks(d.startWeights, d.index, delta, d.sizePx));
+            pendingClient = d.axis === 'cols' ? ev.clientX : ev.clientY;
+            if (typeof requestAnimationFrame !== 'function') {
+                flush(); // headless tests: no frame boundary to wait for
+                return;
+            }
+            if (!raf) raf = requestAnimationFrame(flush);
         };
         const up = (): void => {
+            if (raf) cancelAnimationFrame(raf);
+            flush(); // land on the exact release position
             this.drag = null;
             el.removeEventListener('pointermove', move);
             el.removeEventListener('pointerup', up);
