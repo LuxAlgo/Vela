@@ -349,6 +349,8 @@ export class ComparePicker {
             if (e.key === 'ArrowDown') this.moveHighlight(1);
             else if (e.key === 'ArrowUp') this.moveHighlight(-1);
             else if (e.key === 'Enter') {
+                // As in the symbol search: the rest of this key press is not for the button focus goes back to.
+                e.preventDefault();
                 const pick = this.rows[this.highlighted];
                 if (pick) this.pick(pick, 'same');
                 return;
