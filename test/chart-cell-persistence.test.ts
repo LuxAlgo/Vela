@@ -788,3 +788,64 @@ describe('ChartCell price scale around a shared-scale comparison survives a save
         cell.destroy();
     });
 });
+
+/**
+ * Where a native sits over or under the candles is part of a saved layout. The renderer keys it by the id the
+ * native runs under, which every chart gives anew: in a document it is on the native's own ledger entry.
+ */
+describe('the stacking of natives across a reload', () => {
+    let latest: StackingRenderer;
+    class StackingRenderer extends FakeRenderer {
+        series: Record<string, number> = {};
+        constructor() {
+            super();
+            latest = this;
+        }
+        override mountIndicator(model: IndicatorModel): IndicatorRenderHandle {
+            // As the real renderer does: behind everything, unless a key waits for that id.
+            this.series[model.id] ??= Math.min(0, ...Object.values(this.series)) - 1;
+            return super.mountIndicator(model);
+        }
+        getConfig(): unknown {
+            return { stacking: { candles: 0, series: { ...this.series } } };
+        }
+        override applyConfig(config: unknown): void {
+            Object.assign(this.series, (config as { stacking?: { series?: Record<string, number> } } | null)?.stacking?.series);
+            super.applyConfig(config);
+        }
+    }
+    const stackingCell = (seed: Partial<CellBoot> = {}): ChartCell =>
+        makeCell({ indicators: { natives: [], manifest: [] }, ...seed } as Partial<CellBoot>, { chartDefaults: { renderer: StackingRenderer, drawings: false } as CellDeps['chartDefaults'] });
+    const placeOf = (cell: ChartCell, type: string): number => latest.series[cell.chart.indicators().find((h) => h.nativeType === type)!.id]!;
+
+    it('each native comes back where it was, whatever ids came and went before', async () => {
+        const cell = stackingCell();
+        await settle();
+        const gone = cell.chart.addNativeIndicator('sma');
+        cell.chart.addNativeIndicator('aroon');
+        cell.chart.addNativeIndicator('rsi');
+        await settle();
+        gone.remove();
+        cell.chart.renderer.applyConfig({ stacking: { series: { [cell.chart.indicators().find((h) => h.nativeType === 'rsi')!.id]: 5 } } });
+        const before = { aroon: placeOf(cell, 'aroon'), rsi: placeOf(cell, 'rsi') };
+        expect([before.aroon < 0, before.rsi]).toEqual([true, 5]);
+
+        const state = cell.dehydrate();
+        expect(Object.keys((state.rendererConfig as { stacking: { series: object } }).stacking.series)).toEqual([]);
+        cell.destroy();
+        const next = stackingCell(state as Partial<CellBoot>);
+        await settle();
+        expect({ aroon: placeOf(next, 'aroon'), rsi: placeOf(next, 'rsi') }).toEqual(before);
+        next.destroy();
+    });
+
+    it('a layout saved with places by id gives them to nobody: its natives take their default ones, behind the candles', async () => {
+        const cell = stackingCell({
+            rendererConfig: { stacking: { candles: 0, series: { 'native-1': 4, 'native-2': 7, 'ind-1': 3 } } },
+            indicators: { natives: ['aroon', { type: 'rsi', inputs: { length: 21 } }], manifest: [] },
+        } as Partial<CellBoot>);
+        await settle();
+        expect([placeOf(cell, 'aroon') < 0, placeOf(cell, 'rsi') < 0, latest.series['ind-1']]).toEqual([true, true, 3]);
+        cell.destroy();
+    });
+});

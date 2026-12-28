@@ -50,6 +50,24 @@ function setup(): { r: AnyRenderer } {
     return { r };
 }
 
+describe('syncSize announces the bars a new size brings into view', () => {
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    afterEach(() => { (globalThis as { window?: unknown }).window = originalWindow; });
+
+    it('a wider chart tells its visible range, once; the same size again tells nothing', () => {
+        const { r } = setup();
+        const told: unknown[] = [];
+        r.updateScrollToRealtimeButton = () => {};
+        r.viewportCbs.add((range: unknown) => told.push(range));
+        r.getVisibleRange = () => ({ from: 1000 - r.coords.widthPx, to: 1000 });
+        r.coords.setSize(500, 400, 1);
+        r.syncSize();
+        expect(told).toHaveLength(1);
+        r.syncSize();
+        expect(told).toHaveLength(1);
+    });
+});
+
 describe('syncSize pins the canvas pile to the device-pixel grid', () => {
     const originalWindow = (globalThis as { window?: unknown }).window;
     afterEach(() => { (globalThis as { window?: unknown }).window = originalWindow; });

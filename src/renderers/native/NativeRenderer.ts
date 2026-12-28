@@ -5201,6 +5201,7 @@ export class NativeRenderer implements IChartRenderer {
         size(this.cursorCanvas);
         // Reserve strips for the price axis (right) + time axis (bottom); the
         // data area drives the coordinate transform so series sit clear of them.
+        const shown = this.getVisibleRange();
         this.coords.setSize(Math.max(1, pw - this.rightAxisW), Math.max(1, ph - TIME_AXIS_H), dpr);
         // Geometry changed — the retained crosshair {x,y} now points at the wrong
         // bar/price, so drop it (LWC hides the crosshair until the next move).
@@ -5223,6 +5224,9 @@ export class NativeRenderer implements IChartRenderer {
         } else {
             this.scheduler.flushNow(InvalidateLevel.Full);
         }
+        // A wider chart shows more bars: what reads the visible range (a heatmap that loads its history) must hear of it.
+        const now = this.getVisibleRange();
+        if (now && (now.from !== shown?.from || now.to !== shown.to)) this.emitViewportChange();
     }
 
     private applyBackground(): void {

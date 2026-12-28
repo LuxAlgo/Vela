@@ -258,11 +258,32 @@ interface CellInstance {
     values?: { inputs?: Record<string, InputValue>; props?: Record<string, InputValue> };
 }
 
-/** A native handle's ledger entry: the bare type, or type + input deltas + hidden flag. */
-function nativeLedgerEntry(handle: IndicatorHandle): LedgerNativeEntry {
+/** A native handle's ledger entry: the bare type, or type + input deltas + hidden flag + place in the stacking. */
+function nativeLedgerEntry(handle: IndicatorHandle, z?: number): LedgerNativeEntry {
     const inputs = inputDeltas(handle.inputs, handle.inputValues());
     const hidden = !handle.visible;
-    return inputs || hidden ? { type: handle.nativeType!, ...(inputs ? { inputs } : {}), ...(hidden ? { hidden: true } : {}) } : handle.nativeType!;
+    return inputs || hidden || z !== undefined
+        ? { type: handle.nativeType!, ...(inputs ? { inputs } : {}), ...(hidden ? { hidden: true } : {}), ...(z !== undefined ? { z } : {}) }
+        : handle.nativeType!;
+}
+
+/** The ids natives run under: given anew by every chart, so a document cannot name an instance by one. */
+const NATIVE_ID = /^native-\d+$/;
+
+/** A config's stacking keys by indicator id, when it has any. */
+function stackingKeys(config: unknown): Record<string, number> {
+    const series = (config as { stacking?: { series?: unknown } } | null | undefined)?.stacking?.series;
+    return series && typeof series === 'object' ? (series as Record<string, number>) : {};
+}
+
+/** The config as a document holds it: a native's place in the stacking is on its ledger entry instead. Under its id,
+ *  a load would hand it to whichever native gets that id, and could put a heatmap over the candles. Documents of
+ *  before that carry such keys: they are dropped as one is opened too, and its natives take their default places. */
+function documentConfig(config: unknown): unknown {
+    const keys = Object.entries(stackingKeys(config));
+    if (!keys.some(([id]) => NATIVE_ID.test(id))) return config;
+    const { stacking, ...rest } = config as { stacking: object };
+    return { ...rest, stacking: { ...stacking, series: Object.fromEntries(keys.filter(([id]) => !NATIVE_ID.test(id))) } };
 }
 
 /** The handle's current input/prop DELTAS against declaration defaults (see `inputDeltas`). */
@@ -500,17 +521,20 @@ export class ChartCell {
         });
         this.syncPlotOverlayTokens();
         // Pool restore: cosmetics + drawings round-trip (both validate untrusted input).
-        if (seed.rendererConfig != null) this.inner.renderer.applyConfig(seed.rendererConfig);
+        if (seed.rendererConfig != null) this.inner.renderer.applyConfig(documentConfig(seed.rendererConfig));
         if (seed.drawings != null) this.inner.drawings.fromJSON(seed.drawings);
         // A restored ledger: natives re-add immediately (registry truth from here on);
         // manifest entries wait for setManifest (the shared manifest may still be
         // resolving) and stay reported by `dehydrate` until then, so an early snapshot
         // (persist flush racing the resolution) never wipes them.
         if (seed.indicators) {
+            const restored: Array<[IndicatorHandle, LedgerNativeEntry]> = [];
             for (const entry of seed.indicators.natives as LedgerNativeEntry[]) {
                 const handle = this.inner.addNativeIndicator(ledgerNativeType(entry));
                 this.applyNativeLedgerEntry(handle, entry);
+                restored.push([handle, entry]);
             }
+            this.stackNatives(restored);
             this.pendingManifestNames = [...seed.indicators.manifest] as LedgerManifestEntry[];
         }
         this.adoptScaleBeforeCompare(seed.scaleBeforeCompare);
@@ -1488,17 +1512,22 @@ export class ChartCell {
                 if (queue) queue.push(e);
                 else owed.set(type, [e]);
             }
+            const restored: Array<[IndicatorHandle, LedgerNativeEntry]> = [];
             for (const h of this.nativeHandles()) {
                 const entry = owed.get(h.nativeType!)?.shift();
-                if (entry !== undefined) this.applyNativeLedgerEntry(h, entry);
-                else h.remove();
+                if (entry !== undefined) {
+                    this.applyNativeLedgerEntry(h, entry);
+                    restored.push([h, entry]);
+                } else h.remove();
             }
             for (const queue of owed.values()) {
                 for (const e of queue) {
                     const h = chart.addNativeIndicator(ledgerNativeType(e));
                     this.applyNativeLedgerEntry(h, e);
+                    restored.push([h, e]);
                 }
             }
+            this.stackNatives(restored);
             for (const it of [...this.instances]) this.dropInstance(it);
             if (this.manifest.length > 0) {
                 for (const item of led.manifest) {
@@ -1669,6 +1698,13 @@ export class ChartCell {
     /** Add a native indicator. A multi-instance type gets a fresh instance every time; a
      *  single-instance type already on the chart hands back its existing one — nothing
      *  changed, so nothing enters the undo timeline. */
+    /** Give restored natives their places in the stacking back, under the ids they run under now. */
+    private stackNatives(restored: ReadonlyArray<readonly [IndicatorHandle, LedgerNativeEntry]>): void {
+        const series: Record<string, number> = {};
+        for (const [handle, entry] of restored) if (typeof entry === 'object' && typeof entry.z === 'number') series[handle.id] = entry.z;
+        if (Object.keys(series).length > 0) this.inner?.renderer.applyConfig({ stacking: { series } });
+    }
+
     /**
      * Converge one native handle to a restored ledger entry: every schema key gets the
      * entry's value or its declaration default (the DOCUMENT is the truth — a live
@@ -1939,7 +1975,7 @@ export class ChartCell {
         // an old comparison cannot overwrite the incoming document's own scaleMode; the
         // document's own bookmark is taken once its comparisons are on the chart.
         this.autoPercentPrev = null;
-        if (cs.rendererConfig != null) this.inner.renderer.applyConfig(cs.rendererConfig);
+        if (cs.rendererConfig != null) this.inner.renderer.applyConfig(documentConfig(cs.rendererConfig));
         if (cs.indicators) this.applyIndicatorLedger(cs.indicators as { manifest: LedgerManifestEntry[]; natives: LedgerNativeEntry[] });
         this.adoptScaleBeforeCompare(cs.scaleBeforeCompare);
         // Third-party state converges to the document too: the restored bag REPLACES
@@ -1988,6 +2024,8 @@ export class ChartCell {
         const live = this.inner?.market;
         const ext = this.inner ? this.dehydrateExt() : Object.keys(this.extState).length > 0 ? { ...this.extState } : undefined;
         const statuslineParts = this.statusPrefs().parts;
+        const rendererConfig = this.inner?.renderer.getConfig() ?? undefined;
+        const places = stackingKeys(rendererConfig);
         return {
             ...this.state,
             // The REQUESTED timeframe while a fallback shows another: a reload asks for it again.
@@ -2000,7 +2038,7 @@ export class ChartCell {
             indicatorValues: this.indicatorValuesOn,
             ...(statuslineParts ? { statuslineParts } : {}),
             ...(this.autoPercentPrev ? { scaleBeforeCompare: { ...this.autoPercentPrev } } : {}),
-            rendererConfig: this.inner?.renderer.getConfig() ?? undefined,
+            rendererConfig: documentConfig(rendererConfig),
             drawings: this.inner ? this.inner.drawings.toJSON() : undefined,
             // Natives from the chart's SYNC registry read — an async catalog mirror here
             // lost unload-time saves, and the old empty-set fallbacks resurrected removed
@@ -2011,7 +2049,7 @@ export class ChartCell {
             indicators: indicatorLedger({
                 // Live handles carry what the registry read cannot: the input DELTAS and
                 // the hidden flag, so native settings/visibility survive the round-trip.
-                present: this.inner ? this.nativeHandles().map((h) => nativeLedgerEntry(h)) : [],
+                present: this.inner ? this.nativeHandles().map((h) => nativeLedgerEntry(h, places[h.id])) : [],
                 instanceEntries: this.instances
                     .filter((it) => !it.external)
                     .map((it) => {

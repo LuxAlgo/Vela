@@ -2,6 +2,14 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **A reloaded layout keeps every indicator on its side of the candles.** Where an indicator sits over or under the candles was saved under an id that each load hands out anew, so after a reload a heatmap could take another one's place and cover the candles. The place is now saved with the indicator itself (`z` on its entry of the chart's `indicators.natives`). Layouts saved before open with their indicators in their default places.
+- **An action of the phone's menu can open a sheet.** The menu ran the action, then closed, and closed the sheet with it.
+- **A resized chart tells its visible range.** Making the chart wider brings older bars into view, and nothing was announced: an indicator that loads what is on screen left them empty until the next pan or zoom.
+
 ## [0.11.8]
 
 ### Fixed

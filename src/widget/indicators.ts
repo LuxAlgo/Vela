@@ -109,7 +109,7 @@ export const ledgerEntryName = (e: LedgerManifestEntry): string => (typeof e ===
  * DELTAS and/or the `hidden` flag — same rule as {@link LedgerManifestEntry}, so
  * native settings and visibility survive a state round-trip too.
  */
-export type LedgerNativeEntry = string | { type: string; inputs?: Record<string, InputValue>; hidden?: boolean };
+export type LedgerNativeEntry = string | { type: string; inputs?: Record<string, InputValue>; hidden?: boolean; /** Its place in the pane's stacking, beside the candles' (`stacking.candles` of the renderer config). */ z?: number };
 
 /** The entry's native TYPE, whichever shape it travels as. */
 export const ledgerNativeType = (e: LedgerNativeEntry): string => (typeof e === 'string' ? e : e.type);

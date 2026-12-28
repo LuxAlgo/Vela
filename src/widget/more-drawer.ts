@@ -303,13 +303,14 @@ export class MoreDrawer {
         this.drawer.body.appendChild(list);
     }
 
-    /** A contributed action's row: runs it and closes the drawer. */
+    /** A contributed action's row: closes the drawer, then runs it. An action that opens a sheet of its own would
+     *  have it closed with the drawer the other way round. */
     private actionRow(doc: Document, act: MoreDrawerAction): HTMLElement {
         return this.row(doc, act.label, {
             icon: act.icon,
             onClick: () => {
-                act.run();
                 this.drawer.hide();
+                act.run();
             },
         });
     }
