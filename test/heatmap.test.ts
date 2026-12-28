@@ -473,6 +473,65 @@ describe('heatmap frame', () => {
         expect(frameCellAt(f, x, coords.priceToY(105, PRICES, PANE))!.value).toBe(999);
     });
 
+    describe('the bar before a break in trading', () => {
+        const DAY = 24 * 60 * MIN;
+        /** Two sessions of ten bars, a day apart, ten pixels a bar; bars of `bar` minutes. */
+        function sessions(bar = 1): { coords: CoordinateSystem; times: number[]; frame: (columns: HeatmapColumn[]) => (x: number) => { value: number; width: number } | null } {
+            const coords = new CoordinateSystem();
+            const times = [0, DAY].flatMap((day) => Array.from({ length: 10 }, (_, i) => T0 + day + i * bar * MIN));
+            coords.setSize(600, 400, 1);
+            coords.setBars(times);
+            coords.setViewport({ barSpacing: 10, rightOffset: 0.5 });
+            const frame = (columns: HeatmapColumn[]) => {
+                const grid = new HeatmapGrid({ rows: { step: 100 } });
+                grid.set(columns);
+                const f = new HeatFramer().compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!;
+                return (x: number) => {
+                    const cell = frameCellAt(f, x, 200);
+                    return cell && cell.value !== null ? { value: cell.value, width: Math.round(cell.x1 - cell.x0) } : null;
+                };
+            };
+            return { coords, times, frame };
+        }
+
+        it('has its column as wide as any other', () => {
+            const { coords, times, frame } = sessions();
+            const at = frame(times.map((time, i) => ({ time, end: time + MIN, from: 100, values: [i + 1] })));
+            for (let i = 0; i < 20; i += 1) {
+                for (const across of [-4, 0, 4]) expect(at(coords.logicalToX(i) + across), `bar ${i}`).toEqual({ value: i + 1, width: 10 });
+            }
+        });
+
+        it('shows the columns shorter than a bar side by side, and none of those recorded during the break', () => {
+            const { coords, times, frame } = sessions(5);
+            const last = times[9]!;
+            // Minutes on five-minute bars, going on for three after the close.
+            const at = frame(Array.from({ length: 8 }, (_, i) => ({ time: last + i * MIN, end: last + (i + 1) * MIN, from: 100, values: [i + 1] })));
+            const left = coords.logicalToX(9) - 5;
+            expect([1, 3, 5, 7, 9].map((x) => at(left + x)?.value)).toEqual([1, 2, 3, 4, 5]);
+            expect(at(coords.logicalToX(10))).toBeNull();
+        });
+
+        it('keeps a column that ends within its bar short of the bar', () => {
+            const { coords, times, frame } = sessions(5);
+            const at = frame([{ time: times[9]!, end: times[9]! + 2.5 * MIN, from: 100, values: [3] }]);
+            const left = coords.logicalToX(9) - 5;
+            expect([1, 4, 6, 9].map((x) => at(left + x)?.value)).toEqual([3, 3, undefined, undefined]);
+        });
+
+        it('leaves bars of uneven length, such as months, to the calendar', () => {
+            const coords = new CoordinateSystem();
+            const times = Array.from({ length: 13 }, (_, i) => Date.UTC(2026, i, 1));
+            coords.setSize(600, 400, 1);
+            coords.setBars(times);
+            coords.setViewport({ barSpacing: 40, rightOffset: 0.5 });
+            const grid = new HeatmapGrid({ rows: { step: 100 } });
+            grid.set(times.map((time, i) => ({ time, end: Date.UTC(2026, i + 1, 1), from: 100, values: [i + 1] })));
+            const f = new HeatFramer().compute({ ...base, grid, coords, scale: PRICES, bounds: PANE })!;
+            for (let i = 0; i < 12; i += 1) for (const across of [-19, 19]) expect(frameCellAt(f, coords.logicalToX(i) + across, 200)?.value).toBe(i + 1);
+        });
+    });
+
     describe('a stretch that holds no column, seen from far', () => {
         /**
          * 2,000 one-minute bars over 500 pixels. `held` columns on the first bars (7 in

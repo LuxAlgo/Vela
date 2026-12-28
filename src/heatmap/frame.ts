@@ -113,6 +113,9 @@ export interface FrameInput {
     splitPrice: number | null;
 }
 
+/** A bar this many times as long as the others stands before a break. Under it, bars are just uneven: months, a day the clocks change. */
+const BREAK_BARS = 1.5;
+
 let nextWindowId = 1;
 
 /** Builds frames for one heatmap, keeping its window and its buffers between frames. */
@@ -156,7 +159,18 @@ export class HeatFramer {
         const maxSide = Math.max(256, input.maxSide);
         // The window holds one column and one row more than the view on every side.
         const maxShown = maxSide - 2;
-        const slotX = (t: number): number => coords.logicalToX(coords.timeToLogical(t) - 0.5) * dpr;
+        // By the clock, a time on the last bar before a break in trading is next to nothing on
+        // the way to a next bar hours away: that bar is measured by its own length instead, and
+        // the break has no width, as it has none on the axis.
+        const slotAt = (t: number): number => {
+            const at = coords.timeToLogical(t);
+            const bar = Math.floor(at);
+            if (bar < 0 || bar >= coords.barCount - 1) return at;
+            const start = coords.logicalToTime(bar);
+            const span = coords.logicalToTime(bar + 1) - start;
+            return span > coords.barInterval * BREAK_BARS ? bar + Math.min(1, (t - start) / coords.barInterval) : at;
+        };
+        const slotX = (t: number): number => coords.logicalToX(slotAt(t) - 0.5) * dpr;
         // The visible columns that end before the next one starts: after each, a stretch
         // holds no column. Buckets pool columns by index, whatever the time between them,
         // so these are what keeps a bucket from being painted over such a stretch.
