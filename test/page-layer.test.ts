@@ -14,7 +14,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Dialog } from '@luxalgo/vela-ui/dialog';
 import { DropdownMenu } from '@luxalgo/vela-ui/dropdown-menu';
 import { Popover } from '@luxalgo/vela-ui/popover';
-import { phoneFill } from '@luxalgo/vela-ui/page-layer';
+import { createPageLayer, layerHost, phoneFill } from '@luxalgo/vela-ui/page-layer';
 
 const PAGE = { width: 1200, height: 800 };
 interface Box { left: number; top: number; width: number; height: number }
@@ -212,5 +212,37 @@ describe('what opens from a dialog', () => {
         list.show();
         expect(list.el.parentElement).toBe(host);
         list.destroy();
+    });
+});
+
+describe('createPageLayer', () => {
+    it('gives what opens from an element a layer of its own, until it is destroyed', () => {
+        const row = document.createElement('div');
+        const button = document.createElement('button');
+        const shell = document.createElement('div');
+        row.append(button);
+        document.body.append(row, shell);
+        expect(layerHost(button, shell)).toBe(shell);
+        const layer = createPageLayer(row);
+        expect(layerHost(button, shell)).toBe(layer.el);
+        layer.destroy();
+        expect(layerHost(button, shell)).toBe(shell);
+        expect(row.children).toHaveLength(1);
+    });
+
+    it('is raised on use, and again after the page took the row out for a moment', () => {
+        const row = document.createElement('div');
+        document.body.append(row);
+        const layer = createPageLayer(row);
+        const matches = layer.el.matches.bind(layer.el);
+        layer.el.matches = (s: string) => (s === ':popover-open' ? raised.includes(layer.el) : matches(s));
+        expect(raised).toEqual([]);
+        row.dispatchEvent(new Event('pointerdown'));
+        row.dispatchEvent(new Event('pointerdown'));
+        expect(raised).toEqual([layer.el]);
+        raised = []; // the browser takes a removed element out of the top layer
+        row.dispatchEvent(new Event('pointerover'));
+        expect(raised).toEqual([layer.el]);
+        layer.destroy();
     });
 });

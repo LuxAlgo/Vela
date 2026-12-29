@@ -7,8 +7,10 @@ uses the kit, are in [Vela's changelog](../../CHANGELOG.md).
 
 ### Added
 
-- **`layerHost` in `@luxalgo/vela-ui/page-layer`.** It tells a component of your own where to mount
-  what it opens: in the dialog its trigger sits in, else in the host you give it.
+- **`@luxalgo/vela-ui/page-layer`, for layers that escape the element they open from.**
+  `createPageLayer(element)` gives the menus, lists and tooltips opened from an element, such as a
+  toolbar in a row that hides its overflow, a layer over the page. `layerHost(trigger, host)`
+  tells a component of your own where to mount what it opens.
 
 ### Changed
 

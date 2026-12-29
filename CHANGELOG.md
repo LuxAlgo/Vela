@@ -4,6 +4,10 @@ All notable changes to Vela, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **Put the topbar, the drawing toolbar or the bottom bar in your own layout.** The new `barHosts` option of `VelaWorkspace` mounts any of the three in an element of your page, such as the tab row of a docking layout, and the charts take the room it leaves. `ws.setBarHost('topbar', element)` moves a bar while the chart runs, and `null` brings it back. It stays the same bar: your composition, plugin buttons, shortcuts, theme and language go along, and its menus open over the page. Plugins reach the topbar with `ctx.topbar.element()`.
+
 ### Changed
 
 - **Dialogs open over the page instead of inside their chart.** Chart, indicator and drawing settings were held inside the chart or the workspace they came from, so in a small panel part of the dialog, buttons included, was cut off. They now show whole wherever the chart sits, like the symbol search and the indicator picker, and those two no longer get cut off by docking and grid layouts either. Each dialog still acts on the chart that opened it. On the mobile layout, a dialog of a small chart on a wide page opens as a phone-sized card.

@@ -19,21 +19,32 @@ const STYLE_ID = 'vela-ui-page-layer';
  *  component's own rules: a raised surface keeps its look. */
 const CSS = `@layer vela.theme {
 .vela-ui-layer[popover] { right: auto; bottom: auto; width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; color: inherit; background: transparent; }
+/* A page layer lets the pointer through; what is open in it takes it. */
+.vela-page-layer { position: fixed; inset: 0; pointer-events: none; z-index: var(--vela-z-menu); }
+.vela-page-layer[popover] { inset: 0; }
+.vela-page-layer > * { pointer-events: auto; }
 }`;
 
 /** The part of a dialog that spans the page: what floats out of a dialog mounts in it. */
 const DIALOG_LAYER = "[data-slot='dialog-positioner']";
 
+/** On an element that brings a layer of its own for what opens from it (`createPageLayer`). */
+const LAYER_OWNER = 'data-page-layer';
+const OWNED_LAYER = ":scope > [data-slot='page-layer']";
+
 /** How far inside its corners a panel is probed, clear of its rounding and its entrance scale. */
 const PROBE_INSET_PX = 14;
 
 /**
- * Where a layer opened from `from` mounts: the dialog `from` sits in, else `fallback`. A list,
- * a menu or a tooltip opened from a dialog belongs to that dialog's layer: anywhere else it
- * would show under a raised dialog, or be clipped by the chart the dialog came from.
+ * Where a layer opened from `from` mounts: the dialog `from` sits in, the page layer of the
+ * element it sits in, else `fallback`. A list, a menu or a tooltip opened from a dialog belongs
+ * to that dialog's layer: anywhere else it would show under a raised dialog, or be clipped by
+ * the chart the dialog came from.
  */
 export function layerHost(from: Element | null | undefined, fallback: HTMLElement): HTMLElement {
-    return from?.closest<HTMLElement>(DIALOG_LAYER) ?? fallback;
+    const near = from?.closest<HTMLElement>(`${DIALOG_LAYER}, [${LAYER_OWNER}]`);
+    if (!near) return fallback;
+    return near.hasAttribute(LAYER_OWNER) ? (near.querySelector<HTMLElement>(OWNED_LAYER) ?? fallback) : near;
 }
 
 /**
@@ -42,7 +53,42 @@ export function layerHost(from: Element | null | undefined, fallback: HTMLElemen
  * document, where a raised layer still has the row or the panel it escaped above it.
  */
 export function layerBounds(mount: HTMLElement): HTMLElement | 'clippingAncestors' {
-    return mount.matches(DIALOG_LAYER) ? mount : 'clippingAncestors';
+    return mount.matches(`${DIALOG_LAYER}, [data-slot='page-layer']`) ? mount : 'clippingAncestors';
+}
+
+export interface PageLayer {
+    readonly el: HTMLElement;
+    destroy(): void;
+}
+
+/**
+ * Give `owner` a layer over the page for the menus, lists and tooltips that open from it: for a
+ * toolbar living in a row of the page, which would clip them. The layer is empty but for what
+ * is open and lets the pointer through, so it sits in the top layer from the first use on.
+ */
+export function createPageLayer(owner: HTMLElement): PageLayer {
+    const el = owner.ownerDocument.createElement('div');
+    el.className = 'vela-ui vela-ui-layer vela-page-layer';
+    el.dataset.slot = 'page-layer';
+    owner.setAttribute(LAYER_OWNER, '');
+    owner.appendChild(el);
+    // Raised on use rather than once: a page that moves the owner around takes the layer out of
+    // the document for a moment, and the browser out of the top layer.
+    const onUse = (): void => {
+        if (!el.isConnected) return;
+        injectStyles(STYLE_ID, CSS, lookupRootOf(el));
+        if (typeof el.showPopover === 'function' && !el.matches(':popover-open')) raise([el]);
+    };
+    const uses = ['pointerover', 'pointerdown', 'focusin', 'keydown'];
+    for (const type of uses) owner.addEventListener(type, onUse, true);
+    return {
+        el,
+        destroy() {
+            for (const type of uses) owner.removeEventListener(type, onUse, true);
+            owner.removeAttribute(LAYER_OWNER);
+            el.remove();
+        },
+    };
 }
 
 /** Whether something around `layer`, a fixed element with `inset: 0`, keeps it from the viewport's bounds. */

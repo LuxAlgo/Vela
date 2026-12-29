@@ -662,6 +662,10 @@ elsewhere on the desktop keeps them reachable on a phone by hiding `'panels'` on
 desktop layout. `ctx.topbar.isVisible(id)` reads the result. It never shows an item the
 composition left out, and it is not saved with the layout: apply it again when you mount.
 
+`ctx.topbar.element()` is the bar itself, for a plugin that anchors something to it. Don't look
+for it under `ctx.host`: a host can [mount the bar elsewhere](../user/workspace.md#bars-in-your-own-layout)
+on its page.
+
 Two rules keep actions portable:
 
 - **Everything through `ctx`, no outer references.** `when`/`run` must not close over a

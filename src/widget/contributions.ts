@@ -141,6 +141,9 @@ export interface TopbarItems {
     isVisible(id: TopbarItemId): boolean;
     /** Hide the item (`false`) or give it back (`true`). Unknown ids are ignored. */
     setVisible(id: TopbarItemId, visible: boolean): void;
+    /** The bar's element. Reach it here rather than through `ctx.host`: a host can mount the
+     *  bar elsewhere on its page. */
+    element(): HTMLElement;
 }
 
 /** One panel the dock holds, as {@link PanelDockView.list} reports it. */
