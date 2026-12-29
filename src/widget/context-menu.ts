@@ -104,9 +104,16 @@ export class ChartContextMenu {
 
     private zoneOf(e: MouseEvent): Zone {
         const rect = this.host.getBoundingClientRect();
-        if (e.clientX - rect.left > rect.width - PRICE_AXIS_W) return 'price-axis';
+        if (e.clientX - rect.left > rect.width - this.scaleGutter()) return 'price-axis';
         if (e.clientY - rect.top > rect.height - TIME_AXIS_H) return 'time-axis';
         return 'body';
+    }
+
+    /** Everything right of the data area, as the renderer publishes it on the host: the price
+     *  scale, the extra scale columns and the layers' side strips. */
+    private scaleGutter(): number {
+        const published = this.host.ownerDocument?.defaultView?.getComputedStyle(this.host).getPropertyValue('--vela-scale-gutter');
+        return Number.parseFloat(published ?? '') || PRICE_AXIS_W;
     }
 
     /** The pane under the pointer, so every pane's price scale has its own menu. */

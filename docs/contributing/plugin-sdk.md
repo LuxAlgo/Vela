@@ -189,6 +189,45 @@ Three per-frame levers beyond the basic contract:
   request. This is how a reveal-under style — or an overlay — fades candles down as
   its own layer fades in, instead of switching them off entirely.
 
+**A strip beside the price scale — `sideStrip`.** A layer can keep a strip of its own to
+the right of the price scale, level with the prices of its pane: a column of figures, a
+profile, a meter. The chart narrows to make room, so a strip never covers a bar.
+
+```ts
+create: () => ({
+    mount(canvas) { /* … */ },
+    render(args) { /* the layer's own canvas, over the bars, as ever */ },
+    sideStrip: {
+        width: ({ data }) => (data ? 72 : 0),      // CSS px wanted now; 0 = no strip
+        render(ctx, { data, coords, scale, bounds, width, theme, stripCursor }) {
+            // x: 0 at the strip's left edge to `width`. y: the plot's, as on the canvas:
+            //   coords.priceToY(price, scale, bounds) lines up with the price scale.
+        },
+    },
+}),
+```
+
+- **`width`** is asked on every data frame the layer takes part in, and only then: a layer
+  whose `hasContent` says no, whose indicator is hidden or whose pane is collapsed has no
+  strip. Answer from the data or the settings, never from `coords.width`, which the answer
+  changes. Keep the width while data is loading, so the chart does not move when it lands.
+- **`render`** gets a cleared context, clipped to the strip and the pane, over the chart's
+  background. `args.width` is the width asked for, or less on a narrow chart: strips share
+  at most a third of the plot, and shrink alike when they ask for more.
+- **`args.stripCursor`** is the pointer over the layer's own strip, `x` from its left edge
+  (`args.cursor` is null there). It is in the args of the layer's `render` too, so a card
+  that does not fit in the strip can be painted on the canvas beside it. Pointer moves
+  repaint the strip when the definition sets `repaintOnCursor`.
+- **`priceStep(args)`** (instance, beside `sideStrip`) is the height, in price, of the rows
+  the layer lays out. The price labels and the horizontal gridlines of its pane then sit on
+  the edges of those rows, counted from zero, instead of on round numbers: with rows of 0.4
+  the scale reads 1532.4, 1532.8, 1533.2. Return null to leave the scale alone. It works
+  without a strip too, for any layer that paints a table by price. A scale that reads in
+  percent, or a logarithmic one over a decade or more, keeps its own labels, and a host's
+  `priceAxis.ticks` function still has the last word.
+- Strips of several layers sit side by side. Dragging, scrolling and double-clicking on one
+  act on the price scale of its pane. Images of the chart include them.
+
 ## Native indicators — `registerNativeIndicator`
 
 Core-computed indicators (no script engine) with renderer-drawn layers — the built-in

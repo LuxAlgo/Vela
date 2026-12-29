@@ -2,6 +2,16 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Plugins can keep a strip beside the price scale.** A plugin that paints on the chart can now ask for a strip of its own to the right of the price scale, level with the prices, for a column of figures, a profile or a meter. The chart narrows to make room, so no candle is covered, and images of the chart include the strip. A plugin that lays out rows by price can also have the price labels and grid lines follow its rows, so each label is the edge of one. See the renderer layers section of the plugin SDK guide.
+
+### Fixed
+
+- **Right-clicking the price scale opens its menu when a chart has more than one scale.** With an indicator on a scale of its own, only the outermost scale opened the price scale menu, and the main one opened the chart's.
+
 ## [0.11.9]
 
 ### Added
