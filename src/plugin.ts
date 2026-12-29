@@ -107,6 +107,8 @@ export {
     type RendererLayerDefinition,
     type RendererLayerInstance,
     type RendererLayerArgs,
+    type LayerSideStrip,
+    type SideStripArgs,
     type BasePaintingModulation,
 } from './renderers/native/layers';
 // HEATMAPS: a time × price grid of values painted as colored cells. `defineHeatmap`
