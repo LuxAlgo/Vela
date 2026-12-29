@@ -101,7 +101,7 @@ import { type ChartConfig, CHART_CONFIG_VERSION, factoryResetConfig, followTheme
 import { BackdropRenderer } from './backdrop/BackdropRenderer';
 import { VolumeRenderer, VOLUME_PANE_FILL_FRAC } from './volume/VolumeRenderer';
 import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type RendererLayerDefinition, type RendererLayerInstance, type BasePaintingModulation } from './layers';
-import { allotSideStrips, sideStripsWidth, widestSideStrip, type SideStripRequest, type SideStripSlot } from './sideStrips';
+import { allotSideStrips, sideStripEdgeX, sideStripsWidth, widestColumn, type SideStripEdge, type SideStripRequest, type SideStripSlot } from './sideStrips';
 import { stackLayers } from './core/layerStacking';
 import { layerAbove, layerBelow, loweredZ, priceStack, raisedZ, untie, type StackEntry } from './core/overlayStack';
 import { applyAttributionMarkTheme, attributionMarkColor, createAttributionMark, createCustomMark } from './chrome/AttributionMark';
@@ -426,9 +426,9 @@ export class NativeRenderer implements IChartRenderer {
     private stripCanvas: HTMLCanvasElement | null = null;
     /** The pointer over the strips: `x` from the first strip's left edge. */
     private stripPointer: { x: number; y: number } | null = null;
-    /** The strip whose edge is under the pointer, and the one being dragged. */
-    private stripEdgeHover: ExtLayer | null = null;
-    private stripDrag: { layer: ExtLayer; from: number; width: number | null } | null = null;
+    /** The strip edge under the pointer, and the one being dragged. */
+    private stripEdgeHover: SideStripEdge<ExtLayer> | null = null;
+    private stripDrag: { edge: SideStripEdge<ExtLayer>; from: number; width: number | null } | null = null;
     private paneControls: PaneControls | null = null; // per-pane hover button cluster (top-right)
     private axisScaleButtons: AxisScaleButtons | null = null; // A/L hover buttons at the bottom of each pane's price scale
     private readonly paneActionCbs = new Set<(a: PaneAction) => void>();
@@ -4146,7 +4146,7 @@ export class NativeRenderer implements IChartRenderer {
         ctx.rect(0, args.bounds.top, slot.width, args.bounds.height);
         ctx.clip();
         ctx.clearRect(0, args.bounds.top, slot.width, args.bounds.height);
-        strip.render(ctx, { ...args, width: slot.width });
+        strip.render(ctx, { ...args, width: slot.width, columns: slot.columns });
         ctx.restore();
     }
 
@@ -4160,40 +4160,48 @@ export class NativeRenderer implements IChartRenderer {
         ctx.clearRect(0, 0, canvas.width / this.coords.dpr, canvas.height / this.coords.dpr);
     }
 
-    // ── resizing a strip (drag its left edge) ──
+    // ── resizing a strip (drag the left edge of a column) ──
 
-    /** The strip whose draggable edge is at (x,y), or null. The nearest one, where two are close. */
-    private stripEdgeAt(x: number, y: number, touch: boolean): ExtLayer | null {
+    /** The bounds of the pane a layer's strip stands beside. */
+    private stripBounds(layer: ExtLayer): PaneBounds | undefined {
+        return (this.layerPane(layer) ?? this.scene.panes.get(PRICE_PANE_ID))?.bounds;
+    }
+
+    /** The draggable edge at (x,y), or null. The nearest one, where two are close. */
+    private stripEdgeAt(x: number, y: number, touch: boolean): SideStripEdge<ExtLayer> | null {
         const reach = touch ? STRIP_EDGE_TOUCH_PX : STRIP_EDGE_HIT_PX;
         const at = x - this.coords.width - this.scalesW;
-        let best: ExtLayer | null = null;
+        let best: SideStripEdge<ExtLayer> | null = null;
         let nearest = Infinity;
-        for (const { layer, x: edge } of this.sideStrips) {
-            const far = Math.abs(at - edge);
-            if (!layer.instance.sideStrip?.resize || far > reach || far >= nearest) continue;
-            const bounds = (this.layerPane(layer) ?? this.scene.panes.get(PRICE_PANE_ID))?.bounds;
+        for (const slot of this.sideStrips) {
+            const bounds = slot.layer.instance.sideStrip?.resize ? this.stripBounds(slot.layer) : undefined;
             if (!bounds || y < bounds.top || y > bounds.top + bounds.height) continue;
-            best = layer;
-            nearest = far;
+            slot.columns.forEach((width, column) => {
+                const far = Math.abs(at - sideStripEdgeX(slot, column));
+                if (width <= 0 || far > reach || far >= nearest) return;
+                best = { layer: slot.layer, column };
+                nearest = far;
+            });
         }
         return best;
     }
 
     private beginStripResize(x: number, y: number, touch: boolean): void {
-        const layer = this.stripEdgeAt(x, y, touch);
-        const slot = this.sideStrips.find((s) => s.layer === layer);
-        this.stripDrag = layer && slot ? { layer, from: slot.width, width: null } : null;
+        const edge = this.stripEdgeAt(x, y, touch);
+        const from = edge ? this.sideStrips.find((s) => s.layer === edge.layer)?.columns[edge.column] : undefined;
+        this.stripDrag = edge && from !== undefined ? { edge, from, width: null } : null;
     }
 
-    /** The strips end at the chart's right edge, so pulling an edge left makes its strip wider. */
+    /** What is right of an edge ends at the chart's right side or at the next column, which stay
+     *  put: pulling the edge left makes its column wider. */
     private stripResizeBy(dxTotal: number): void {
         const drag = this.stripDrag;
         if (!drag) return;
-        const widest = widestSideStrip(this.sideStrips, drag.layer, this.plotCssWidth - this.scalesW);
+        const widest = widestColumn(this.sideStrips, drag.edge, this.plotCssWidth - this.scalesW);
         const width = Math.round(Math.max(0, Math.min(widest, drag.from - dxTotal)));
         if (width === drag.width) return;
         drag.width = width;
-        drag.layer.instance.sideStrip?.resize?.(width, false);
+        drag.edge.layer.instance.sideStrip?.resize?.(width, false, drag.edge.column);
         this.scheduler?.invalidate(InvalidateLevel.Light);
     }
 
@@ -4201,21 +4209,22 @@ export class NativeRenderer implements IChartRenderer {
     private endStripResize(): void {
         const drag = this.stripDrag;
         this.stripDrag = null;
-        if (drag?.width != null) drag.layer.instance.sideStrip?.resize?.(drag.width, true);
+        if (drag?.width != null) drag.edge.layer.instance.sideStrip?.resize?.(drag.width, true, drag.edge.column);
         this.scheduler?.invalidate(InvalidateLevel.Light);
     }
 
     private resetStripWidth(x: number, y: number, touch: boolean): void {
-        this.stripEdgeAt(x, y, touch)?.instance.sideStrip?.resetWidth?.();
+        const edge = this.stripEdgeAt(x, y, touch);
+        if (edge) edge.layer.instance.sideStrip?.resetWidth?.(edge.column);
         this.scheduler?.invalidate(InvalidateLevel.Light);
     }
 
     /** Where to show the edge being dragged, else the one under the pointer, as a handle. */
     private stripEdgeShown(): { x: number; top: number; height: number } | null {
-        const layer = this.stripDrag?.layer ?? this.stripEdgeHover;
-        const slot = layer ? this.sideStrips.find((s) => s.layer === layer) : undefined;
-        const bounds = layer && slot ? (this.layerPane(layer) ?? this.scene.panes.get(PRICE_PANE_ID))?.bounds : undefined;
-        return slot && bounds ? { x: this.coords.width + this.scalesW + slot.x, top: bounds.top, height: bounds.height } : null;
+        const edge = this.stripDrag?.edge ?? this.stripEdgeHover;
+        const slot = edge ? this.sideStrips.find((s) => s.layer === edge.layer) : undefined;
+        const bounds = edge && slot && edge.column < slot.columns.length ? this.stripBounds(edge.layer) : undefined;
+        return edge && slot && bounds ? { x: this.coords.width + this.scalesW + sideStripEdgeX(slot, edge.column), top: bounds.top, height: bounds.height } : null;
     }
 
     /** The pointer as the strip of `l` sees it, or null when it is elsewhere. */

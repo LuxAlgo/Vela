@@ -10,26 +10,42 @@ import type { LayerSideStrip, RendererLayerArgs, RendererLayerInstance, SideStri
 import { registerNativeIndicator, unregisterNativeIndicator } from '../src/core/native-indicators/NativeIndicator';
 import { PriceAxisTickSource } from '../src/renderers/native/chrome/priceAxisTicks';
 import { paneAxisTicks, rowTicks } from '../src/renderers/native/chrome/ticks';
-import { allotSideStrips, sideStripsWidth, widestSideStrip, SIDE_STRIPS_MAX_SHARE } from '../src/renderers/native/sideStrips';
+import { allotSideStrips, sideStripEdgeX, sideStripsWidth, widestColumn, SIDE_STRIPS_MAX_SHARE } from '../src/renderers/native/sideStrips';
 
 describe('sharing out the room beside the price scale', () => {
     it('lays the strips side by side in the order asked, in whole pixels', () => {
         const slots = allotSideStrips([{ layer: 'a', width: 60.4 }, { layer: 'b', width: 100 }], 1200);
-        expect(slots).toEqual([{ layer: 'a', x: 0, width: 60 }, { layer: 'b', x: 60, width: 100 }]);
+        expect(slots).toEqual([{ layer: 'a', x: 0, width: 60, columns: [60] }, { layer: 'b', x: 60, width: 100, columns: [100] }]);
         expect(sideStripsWidth(slots)).toBe(160);
     });
 
     it('takes no width that is not a positive number, and no room for none', () => {
         const slots = allotSideStrips([{ layer: 'a', width: 0 }, { layer: 'b', width: -20 }, { layer: 'c', width: NaN }, { layer: 'd', width: Infinity }, { layer: 'e', width: 40 }], 1200);
-        expect(slots).toEqual([{ layer: 'e', x: 0, width: 40 }]);
+        expect(slots).toEqual([{ layer: 'e', x: 0, width: 40, columns: [40] }]);
         expect(sideStripsWidth([])).toBe(0);
     });
 
     it('shrinks all of them alike rather than let them take more than their share of the plot', () => {
         const slots = allotSideStrips([{ layer: 'a', width: 200 }, { layer: 'b', width: 100 }], 300);
         expect(SIDE_STRIPS_MAX_SHARE * 300).toBe(100);
-        expect(slots).toEqual([{ layer: 'a', x: 0, width: 66 }, { layer: 'b', x: 66, width: 33 }]);
+        expect(slots).toEqual([{ layer: 'a', x: 0, width: 66, columns: [66] }, { layer: 'b', x: 66, width: 33, columns: [33] }]);
         expect(allotSideStrips([{ layer: 'a', width: 200 }], -5)).toEqual([]);
+    });
+
+    it('lists the columns of a strip that has several, and finds the left edge of each', () => {
+        const slots = allotSideStrips([{ layer: 'a', width: 50 }, { layer: 'b', width: [60, 0, 80.4] }, { layer: 'c', width: [] }, { layer: 'd', width: [0, NaN] }], 1200);
+        // A column that asks for nothing keeps its place in the list: the next ones keep their number.
+        expect(slots).toEqual([{ layer: 'a', x: 0, width: 50, columns: [50] }, { layer: 'b', x: 50, width: 140, columns: [60, 0, 80] }]);
+        expect([0, 1, 2].map((c) => sideStripEdgeX(slots[1]!, c))).toEqual([50, 110, 110]);
+        expect(allotSideStrips([{ layer: 'a', width: [200, 100] }], 300)[0]).toMatchObject({ width: 99, columns: [66, 33] });
+    });
+
+    it('lets a column grow into what the others leave', () => {
+        const slots = allotSideStrips([{ layer: 'a', width: [50, 60] }, { layer: 'b', width: 40 }], 900); // 300 to share
+        expect(widestColumn(slots, { layer: 'a', column: 0 }, 900)).toBe(200);
+        expect(widestColumn(slots, { layer: 'a', column: 1 }, 900)).toBe(210);
+        expect(widestColumn(slots, { layer: 'b', column: 0 }, 900)).toBe(190);
+        expect(widestColumn(slots, { layer: 'a', column: 0 }, 90)).toBe(0);
     });
 });
 
@@ -214,7 +230,7 @@ describe('resizing a strip by its edge', () => {
             width: () => width,
             render: () => undefined,
             resize: (w: number, done: boolean) => void (calls.push([w, done]), (width = Math.max(40, Math.min(500, w)))),
-            resetWidth: vi.fn(() => void (width = 100)),
+            resetWidth: vi.fn((_column: number) => void (width = 100)),
         };
         return { strip, calls };
     };
@@ -249,8 +265,6 @@ describe('resizing a strip by its edge', () => {
         const room = Math.floor((1200 - 64) * SIDE_STRIPS_MAX_SHARE);
         expect(calls[0]).toEqual([room - 80, false]);
         expect(r.coords.width).toBe(1200 - 64 - room);
-        expect(widestSideStrip([{ layer: 'a', x: 0, width: 50 }, { layer: 'b', x: 50, width: 60 }], 'a', 300)).toBe(40);
-        expect(widestSideStrip([{ layer: 'b', x: 0, width: 160 }], 'a', 300)).toBe(0);
     });
 
     it('reports nothing for a press that never moved, and nothing below zero', () => {
@@ -268,12 +282,46 @@ describe('resizing a strip by its edge', () => {
         const { r, pane } = harness({ fixed: { width: () => 60, render: () => undefined }, a: resizable(100).strip });
         r.paintData();
         const first = r.coords.width + 64;
-        const at = (x: number, y = 300, touch = false): string | null => r.stripEdgeAt(x, y, touch)?.def.id ?? null;
+        const at = (x: number, y = 300, touch = false): string | null => r.stripEdgeAt(x, y, touch)?.layer.def.id ?? null;
         expect(at(first)).toBeNull(); // a strip of a fixed width
         expect([at(first + 56), at(first + 64), at(first + 66)]).toEqual(['a', 'a', null]);
         expect([at(first + 50), at(first + 50, 300, true)]).toEqual([null, 'a']);
         pane.bounds = { top: 0, height: 200 };
         expect(at(first + 60)).toBeNull(); // under its pane
+    });
+
+    it('resizes the column to the right of the edge, and no other', () => {
+        const widths = [60, 90];
+        const calls: Array<[number, boolean, number]> = [];
+        const reset = vi.fn();
+        const given: Array<readonly number[]> = [];
+        const { r } = harness({ a: { width: () => widths, render: (_ctx, args) => void given.push(args.columns), resize: (w, done, column) => void (calls.push([w, done, column]), (widths[column] = w)), resetWidth: reset } });
+        r.paintData();
+        expect(r.coords.width).toBe(1136 - 150);
+        const first = r.coords.width + 64;
+        // The line between the columns: the second widens, the first keeps its width and moves over.
+        drag(r, first + 60, -30);
+        expect(calls).toEqual([[120, false, 1], [120, true, 1]]);
+        expect(widths).toEqual([60, 120]);
+        expect(r.coords.width).toBe(1136 - 180);
+        // The line beside the price scale: the first alone.
+        calls.length = 0;
+        drag(r, r.coords.width + 64, 15);
+        expect(calls).toEqual([[45, false, 0], [45, true, 0]]);
+        expect(widths).toEqual([45, 120]);
+        expect(given[given.length - 1]).toEqual([45, 120]);
+        // Each edge lights up where it stands, and is double-clicked for its own column.
+        const edge = r.coords.width + 64;
+        r.handlePointerMove(edge + 46, 300);
+        expect(r.stripEdgeShown()).toMatchObject({ x: edge + 45 });
+        r.resetStripWidth(edge + 45, 300, false);
+        r.resetStripWidth(edge, 300, false);
+        expect(reset.mock.calls).toEqual([[1], [0]]);
+        // Two edges a finger could mean: the nearer one.
+        widths[0] = 10;
+        r.paintData();
+        const close = r.coords.width + 64;
+        expect([r.stripEdgeAt(close + 3, 300, true).column, r.stripEdgeAt(close + 8, 300, true).column]).toEqual([0, 1]);
     });
 
     it('asks for the strip\'s own width on a double-click, and lights the edge under the pointer or in hand', () => {
@@ -294,6 +342,7 @@ describe('resizing a strip by its edge', () => {
         r.resetStripWidth(edge - 40, 300, false);
         r.paintData();
         expect(strip.resetWidth).toHaveBeenCalledTimes(1);
+        expect(strip.resetWidth).toHaveBeenCalledWith(0);
         expect(r.coords.width).toBe(1036);
         r.handlePointerMove(null, null);
         expect(r.stripEdgeShown()).toBeNull();
