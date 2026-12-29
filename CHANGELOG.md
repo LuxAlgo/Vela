@@ -16,12 +16,12 @@ All notable changes to Vela, newest first.
 
 - **Panels and lists open next to their button in docking and grid layouts.** In a layout that positions its panels with CSS transforms or containment, a color picker, a select list or a plugin's panel could open far from its button, or out of sight.
 - **Help tips in settings show in full.** The tip of an ⓘ mark was cut off at the edge of the chart when the dialog reached past it.
+- **Resizing the chart no longer ends a drawing edit.** Any change in the chart's size used to close an open drawing's toolbar and settings, and end an inline text edit. On a phone, the on-screen keyboard resizes the chart, so the settings could close before anything was typed. They now stay open, and move back into view if the new size leaves them out of it.
 
 ## [0.11.8]
 
 ### Fixed
 
-- **A resize no longer ends a drawing edit.** Any change in the chart's size used to close an open drawing's quick toolbar and settings panel, and end an inline text edit. On a phone, focusing a field in the panel opens the on-screen keyboard, the keyboard resizes the chart, and the panel closed before anything could be typed. The same happened on desktop when the window was resized or the host called `chart.resize()`. The toolbar, the panel and the text editor now stay open, and the toolbar and panel are moved back inside the chart if the new size leaves them outside it.
 - **A heatmap draws the last bar before the market closes.** On a chart of trading sessions, the column of a day's last bar (and of Friday's, on daily bars) was placed by the clock, as a sliver of the way to the next session, so that bar looked empty. It now takes the whole bar. What was recorded while the market was closed takes no room on such a chart.
 
 ## [0.11.7]

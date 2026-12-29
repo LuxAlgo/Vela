@@ -107,6 +107,17 @@ describe('a chart resize during a drawing edit', () => {
         expect(document.activeElement).toBe(field);
     });
 
+    it('closes the edit when the new size switches between the desktop and mobile layouts', () => {
+        const { ctrl, overlayHost } = mount();
+        const line = createDrawing('hline', { id: 'h', paneId: 'price', anchors: [{ time: 50, price: 50 }] })!;
+        ctrl.syncDrawings([line.serialize()]);
+        ctrl.openSettings('h');
+        ctrl.setLayoutMode('desktop'); // the one it is in
+        expect(overlayHost.querySelector('.vela-dpop')).not.toBeNull();
+        ctrl.setLayoutMode('mobile');
+        expect(overlayHost.querySelector('.vela-dpop')).toBeNull();
+    });
+
     it('keeps an inline text edit open, with what was typed', () => {
         const { ctrl, overlayHost } = mount();
         const label = createDrawing('text', { id: 't', paneId: 'price', anchors: [{ time: 50, price: 50 }] })!;

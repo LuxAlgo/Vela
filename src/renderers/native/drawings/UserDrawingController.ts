@@ -399,7 +399,13 @@ export class UserDrawingController implements IDrawingsRendererPort {
      *  shell's own drawer picks tools instead) and releases its gutter; flipping back
      *  to desktop restores whatever `showToolbar` last asked for. */
     setLayoutMode(mode: 'mobile' | 'desktop'): void {
-        this.mobileLayout = mode === 'mobile';
+        const mobile = mode === 'mobile';
+        if (mobile !== this.mobileLayout) {
+            // The other layout presents an edit differently, so what is open closes with this one.
+            this.finishTextEditor(true);
+            this.popup.close();
+        }
+        this.mobileLayout = mobile;
         this.toolbar.setVisible(this.toolbarVisible && !this.mobileLayout);
         this.syncToolbarGutter();
     }

@@ -393,6 +393,38 @@ describe('the drawing settings panel', () => {
         expect(openIn(() => null)).toBe(plot);
     });
 
+    describe('when the chart is resized', () => {
+        const at = async (panelBox: DOMRect, page: DOMRect): Promise<CSSStyleDeclaration> => {
+            const plot = document.createElement('div');
+            document.body.append(plot);
+            const popup = new DrawingSettingsPopup(plot, DARK_THEME, { chartBarMs: () => 5 * 60_000, timeZone: () => 'UTC' });
+            popup.open([make('trendline')], { x: 0, y: 0, w: 10, h: 10 }, chart(make('trendline')).actions);
+            popup.openPanel();
+            await settled();
+            const panel = document.querySelector<HTMLElement>('.vela-dsp')!;
+            Object.assign(panel.style, { position: 'absolute', left: `${panelBox.left}px`, top: `${panelBox.top}px` });
+            Object.defineProperty(panel, 'offsetLeft', { value: panelBox.left });
+            Object.defineProperty(panel, 'offsetTop', { value: panelBox.top });
+            panel.getBoundingClientRect = () => panelBox;
+            panel.closest<HTMLElement>('.vela-dialog-positioner')!.getBoundingClientRect = () => page;
+            plot.getBoundingClientRect = () => new DOMRect(0, 0, 300, 150); // smaller than the panel
+            popup.keepInView();
+            const style = { ...{ left: panel.style.left, top: panel.style.top, maxHeight: panel.style.maxHeight } } as CSSStyleDeclaration;
+            popup.destroy();
+            return style;
+        };
+
+        it('leaves the panel where it is while the page still holds it, however small the chart', async () => {
+            const s = await at(new DOMRect(400, 100, 360, 300), new DOMRect(0, 0, 1000, 600));
+            expect([s.left, s.top, s.maxHeight]).toEqual(['400px', '100px', '']);
+        });
+
+        it('moves it back into a page that got smaller, and caps it there', async () => {
+            const s = await at(new DOMRect(400, 100, 360, 300), new DOMRect(0, 0, 600, 250));
+            expect([s.left, s.top, s.maxHeight]).toEqual(['236px', '4px', '242px']);
+        });
+    });
+
     describe('where the panel opens', () => {
         /** A 1000 × 600 page showing the chart at `plot`, with the toolbar's box at `bar` on the page
          *  and the panel measuring 360 × 360. */
