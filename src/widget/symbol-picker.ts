@@ -387,6 +387,9 @@ export class SymbolPicker {
             if (e.key === 'ArrowDown') this.moveHighlight(1);
             else if (e.key === 'ArrowUp') this.moveHighlight(-1);
             else if (e.key === 'Enter') {
+                // The pick closes the dialog, which gives focus back to the button that opened it: left to
+                // go on, this same key press would click it and open the dialog again.
+                e.preventDefault();
                 const pick = this.rows[this.highlighted];
                 if (pick) this.pick(pick);
                 return;
