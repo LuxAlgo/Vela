@@ -16,6 +16,7 @@ All notable changes to Vela, newest first.
 
 - **Panels and lists open next to their button in docking and grid layouts.** In a layout that positions its panels with CSS transforms or containment, a color picker, a select list or a plugin's panel could open far from its button, or out of sight.
 - **Help tips in settings show in full.** The tip of an ⓘ mark was cut off at the edge of the chart when the dialog reached past it.
+- **Resizing the chart no longer ends a drawing edit.** Any change in the chart's size used to close an open drawing's toolbar and settings, and end an inline text edit. On a phone, the on-screen keyboard resizes the chart, so the settings could close before anything was typed. They now stay open, and move back into view if the new size leaves them out of it.
 
 ## [0.11.8]
 

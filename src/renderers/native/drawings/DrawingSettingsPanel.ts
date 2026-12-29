@@ -467,6 +467,30 @@ export class DrawingSettingsPanel {
         p.style.bottom = side === 'above' ? `${H - bar.y + gap}px` : '';
     }
 
+    /** The chart was resized: nudge a panel hung off the toolbar back inside its layer, which
+     *  spans the page, keeping any offset it was dragged by. The chart's own bounds don't hold
+     *  it: the panel reaches past a small chart from the start. A panel the layout places itself
+     *  (on mobile) is left to its CSS. */
+    keepInView(): void {
+        const p = this.ui?.panel;
+        if (!this.ui || !p || p.style.position !== 'absolute') return;
+        const page = this.ui.positioner.getBoundingClientRect();
+        if (page.width === 0 || page.height === 0) return; // hidden with its chart
+        const edge = 4;
+        const room = page.height - edge * 2;
+        const r = p.getBoundingClientRect();
+        if (r.height > room) p.style.maxHeight = `${room}px`;
+        const h = Math.min(r.height, room);
+        const dx = Math.max(page.left + edge, Math.min(r.left, page.right - r.width - edge)) - r.left;
+        const dy = Math.max(page.top + edge, Math.min(r.top, page.bottom - h - edge)) - r.top;
+        if (dx === 0 && dy === 0) return;
+        // offsetLeft/offsetTop leave out a drag's transform, so moving the base by the overflow
+        // moves what is on screen by the same amount.
+        p.style.left = `${p.offsetLeft + dx}px`;
+        p.style.top = `${p.offsetTop + dy}px`;
+        p.style.bottom = '';
+    }
+
     close(): void {
         this.menu?.hide();
         this.menu = null;
