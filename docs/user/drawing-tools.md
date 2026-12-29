@@ -77,6 +77,9 @@ to the settings panel — an alert on the line, for example — and its own rows
 menu and to the chart's right-click menu over a drawing (see `registerDrawingAction` in the
 [plugin SDK](../contributing/plugin-sdk.md#drawing-actions--registerdrawingaction)).
 
+The popup stays inside the chart. On a chart too narrow for one row, such as a phone in portrait,
+it wraps onto a second row, and the gear, lock, delete and `⋮` buttons wrap together.
+
 **The settings panel.** The popup's **gear**, or a double-click on the drawing, opens the full
 settings panel, laid out the same way for every tool:
 
