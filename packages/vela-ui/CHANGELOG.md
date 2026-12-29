@@ -23,6 +23,12 @@ uses the kit, are in [Vela's changelog](../../CHANGELOG.md).
 - **On the phone layout, a dialog of a small shell on a wide page opens as a card.** It fills the
   shell, as before, when the shell is most of the screen.
 
+### Fixed
+
+- **A new toast never replaces one that has a number as its `id`.** `toast('Second')` after
+  `toast('Mine', { id: 1 })` could take the same number and overwrite the first toast. It now
+  gets an id that no toast on the page uses.
+
 ## [0.4.7]
 
 ### Added
