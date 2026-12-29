@@ -39,6 +39,12 @@ export function allotSideStrips<T>(asked: ReadonlyArray<SideStripRequest<T>>, ro
     return slots;
 }
 
+/** The widest `layer` can be while the others keep their slots: what a drag of its edge stops at. */
+export function widestSideStrip<T>(slots: ReadonlyArray<SideStripSlot<T>>, layer: T, room: number): number {
+    const others = slots.reduce((sum, s) => (s.layer === layer ? sum : sum + s.width), 0);
+    return Math.max(0, Math.floor(room * SIDE_STRIPS_MAX_SHARE) - others);
+}
+
 /** The width the slots take together. */
 export function sideStripsWidth(slots: ReadonlyArray<SideStripSlot<unknown>>): number {
     const last = slots[slots.length - 1];

@@ -106,6 +106,16 @@ export interface LayerSideStrip {
      * chart background is already behind it.
      */
     render(ctx: CanvasRenderingContext2D, args: SideStripArgs): void;
+    /**
+     * Lets the user resize the strip by dragging its left edge. Called as the drag goes with
+     * the width it asks for (whole CSS px, no more than the chart can give), and once more
+     * with `done` when it is let go: the time to save it. Answer by returning that width, or
+     * the nearest one that suits the content, from `width`. Absent: the edge is not a handle.
+     */
+    resize?(width: number, done: boolean): void;
+    /** The left edge was double-clicked (or double-tapped): go back to a width of the layer's
+     *  choosing. Only for a strip with `resize`. */
+    resetWidth?(): void;
 }
 
 /** One live layer instance (per mounted renderer). */

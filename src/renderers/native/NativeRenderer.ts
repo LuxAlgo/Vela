@@ -101,7 +101,7 @@ import { type ChartConfig, CHART_CONFIG_VERSION, factoryResetConfig, followTheme
 import { BackdropRenderer } from './backdrop/BackdropRenderer';
 import { VolumeRenderer, VOLUME_PANE_FILL_FRAC } from './volume/VolumeRenderer';
 import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type RendererLayerDefinition, type RendererLayerInstance, type BasePaintingModulation } from './layers';
-import { allotSideStrips, sideStripsWidth, type SideStripRequest, type SideStripSlot } from './sideStrips';
+import { allotSideStrips, sideStripsWidth, widestSideStrip, type SideStripRequest, type SideStripSlot } from './sideStrips';
 import { stackLayers } from './core/layerStacking';
 import { layerAbove, layerBelow, loweredZ, priceStack, raisedZ, untie, type StackEntry } from './core/overlayStack';
 import { applyAttributionMarkTheme, attributionMarkColor, createAttributionMark, createCustomMark } from './chrome/AttributionMark';
@@ -173,6 +173,10 @@ const KEY_ZOOM_STEP = 0.2;
 // Pixel half-thickness of a pane separator's hover/drag hit zone (the visible line is 1px;
 // this widens it to a comfortable ~8px grab target on either side).
 const SEPARATOR_HIT_PX = 4;
+/** The same for the edge of a side strip, which stands upright beside the price scale: a finger
+ *  gets more, as it cannot be shown the line first. */
+const STRIP_EDGE_HIT_PX = 4;
+const STRIP_EDGE_TOUCH_PX = 12;
 
 /**
  * The from-scratch "native" renderer (canvas2d backend in P0/P1/P2; hand-rolled
@@ -422,6 +426,9 @@ export class NativeRenderer implements IChartRenderer {
     private stripCanvas: HTMLCanvasElement | null = null;
     /** The pointer over the strips: `x` from the first strip's left edge. */
     private stripPointer: { x: number; y: number } | null = null;
+    /** The strip whose edge is under the pointer, and the one being dragged. */
+    private stripEdgeHover: ExtLayer | null = null;
+    private stripDrag: { layer: ExtLayer; from: number; width: number | null } | null = null;
     private paneControls: PaneControls | null = null; // per-pane hover button cluster (top-right)
     private axisScaleButtons: AxisScaleButtons | null = null; // A/L hover buttons at the bottom of each pane's price scale
     private readonly paneActionCbs = new Set<(a: PaneAction) => void>();
@@ -1857,6 +1864,11 @@ export class NativeRenderer implements IChartRenderer {
             paneResizeBy: (dy) => this.paneResizeBy(dy),
             endPaneResize: () => this.endPaneResize(),
             resetPaneSize: (y) => this.resetPaneSize(y),
+            stripEdgeAt: (x, y, touch) => this.stripEdgeAt(x, y, touch) !== null,
+            beginStripResize: (x, y, touch) => this.beginStripResize(x, y, touch),
+            stripResizeBy: (dx) => this.stripResizeBy(dx),
+            endStripResize: () => this.endStripResize(),
+            resetStripWidth: (x, y, touch) => this.resetStripWidth(x, y, touch),
             resetView: () => this.resetView(),
             // User drawings claim a gesture before pan when armed / over a drawing.
             drawingsClaim: (x, y) => this.userDrawings?.claim(x, y) ?? false,
@@ -3337,6 +3349,7 @@ export class NativeRenderer implements IChartRenderer {
             this.hoverSeparatorY = null;
             this.lastPointer = null;
             this.stripPointer = null;
+            this.stripEdgeHover = null;
             // A touch release also lands here (no resting pointer): a fan a tap opened must survive it.
             if (this.marksExpandedBy === 'hover') this.setMarksExpanded(null);
             this.setMarkHover(null);
@@ -3351,6 +3364,7 @@ export class NativeRenderer implements IChartRenderer {
         this.lastPointer = inData ? { x, y } : null;
         const stripX = x - this.coords.width - this.scalesW;
         this.stripPointer = this.sideStripsW > 0 && stripX >= 0 && y >= 0 && y <= this.coords.height ? { x: stripX, y } : null;
+        this.stripEdgeHover = this.stripEdgeAt(x, y, false);
         // The separator spans data + gutter, so its hover highlight tracks the full width (not just
         // the data area) — the divider stays a visible, grabbable handle over the scale too.
         this.hoverSeparatorY = x >= 0 && y >= 0 && y <= this.coords.height ? this.separatorHoverY(y) : null;
@@ -3994,7 +4008,7 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Repaint the L2 crosshair canvas and keep the `.vela-shade-right` element on the veil it painted. */
     private renderCrosshairLayer(): void {
-        this.crosshairLayer.render(this.scene, this.coords, this.theme, this.hoverSeparatorY, this.externalCrossPx());
+        this.crosshairLayer.render(this.scene, this.coords, this.theme, this.hoverSeparatorY, this.externalCrossPx(), this.stripEdgeShown());
         this.syncShadeRight();
     }
 
@@ -4144,6 +4158,64 @@ export class NativeRenderer implements IChartRenderer {
         if (!ctx) return;
         beginPlotFrame(ctx, this.coords.dpr);
         ctx.clearRect(0, 0, canvas.width / this.coords.dpr, canvas.height / this.coords.dpr);
+    }
+
+    // ── resizing a strip (drag its left edge) ──
+
+    /** The strip whose draggable edge is at (x,y), or null. The nearest one, where two are close. */
+    private stripEdgeAt(x: number, y: number, touch: boolean): ExtLayer | null {
+        const reach = touch ? STRIP_EDGE_TOUCH_PX : STRIP_EDGE_HIT_PX;
+        const at = x - this.coords.width - this.scalesW;
+        let best: ExtLayer | null = null;
+        let nearest = Infinity;
+        for (const { layer, x: edge } of this.sideStrips) {
+            const far = Math.abs(at - edge);
+            if (!layer.instance.sideStrip?.resize || far > reach || far >= nearest) continue;
+            const bounds = (this.layerPane(layer) ?? this.scene.panes.get(PRICE_PANE_ID))?.bounds;
+            if (!bounds || y < bounds.top || y > bounds.top + bounds.height) continue;
+            best = layer;
+            nearest = far;
+        }
+        return best;
+    }
+
+    private beginStripResize(x: number, y: number, touch: boolean): void {
+        const layer = this.stripEdgeAt(x, y, touch);
+        const slot = this.sideStrips.find((s) => s.layer === layer);
+        this.stripDrag = layer && slot ? { layer, from: slot.width, width: null } : null;
+    }
+
+    /** The strips end at the chart's right edge, so pulling an edge left makes its strip wider. */
+    private stripResizeBy(dxTotal: number): void {
+        const drag = this.stripDrag;
+        if (!drag) return;
+        const widest = widestSideStrip(this.sideStrips, drag.layer, this.plotCssWidth - this.scalesW);
+        const width = Math.round(Math.max(0, Math.min(widest, drag.from - dxTotal)));
+        if (width === drag.width) return;
+        drag.width = width;
+        drag.layer.instance.sideStrip?.resize?.(width, false);
+        this.scheduler?.invalidate(InvalidateLevel.Light);
+    }
+
+    /** Let go: the layer hears the width once more, to keep it. Nothing for a press that never moved. */
+    private endStripResize(): void {
+        const drag = this.stripDrag;
+        this.stripDrag = null;
+        if (drag?.width != null) drag.layer.instance.sideStrip?.resize?.(drag.width, true);
+        this.scheduler?.invalidate(InvalidateLevel.Light);
+    }
+
+    private resetStripWidth(x: number, y: number, touch: boolean): void {
+        this.stripEdgeAt(x, y, touch)?.instance.sideStrip?.resetWidth?.();
+        this.scheduler?.invalidate(InvalidateLevel.Light);
+    }
+
+    /** Where to show the edge being dragged, else the one under the pointer, as a handle. */
+    private stripEdgeShown(): { x: number; top: number; height: number } | null {
+        const layer = this.stripDrag?.layer ?? this.stripEdgeHover;
+        const slot = layer ? this.sideStrips.find((s) => s.layer === layer) : undefined;
+        const bounds = layer && slot ? (this.layerPane(layer) ?? this.scene.panes.get(PRICE_PANE_ID))?.bounds : undefined;
+        return slot && bounds ? { x: this.coords.width + this.scalesW + slot.x, top: bounds.top, height: bounds.height } : null;
     }
 
     /** The pointer as the strip of `l` sees it, or null when it is elsewhere. */
