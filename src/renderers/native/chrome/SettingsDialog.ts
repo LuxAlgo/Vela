@@ -34,6 +34,7 @@ import {
 } from '@luxalgo/vela-ui/field';
 import { priceStyleIds, hasOwnCandlePaint } from '../core/chartConfig';
 import { chromeHint } from '../../shared/chrome-tooltip';
+import { applyDialogTokens } from '../../shared/theme-tokens';
 import {
     filterHiddenHostRows,
     filterHiddenRows,
@@ -474,7 +475,6 @@ export class SettingsDialog {
             // machine locks pointer events on the whole body, killing the chart, the
             // legend, and the body-portaled popovers (color picker, select lists).
             modal: false,
-            contained: true,
             align: 'top',
             draggable: !mobile,
             flush: true,
@@ -496,7 +496,8 @@ export class SettingsDialog {
             onOpenChange: (open) => { if (!open && this.ui === ui) this.close(); },
         });
         if (mobile) ui.positioner.classList.add('vela-sd-mobile');
-        ui.positioner.style.paddingTop = mobile ? '0' : '8vh';
+        else ui.positioner.style.paddingTop = '8vh';
+        applyDialogTokens([ui.backdrop, ui.positioner], this.container, this.theme);
 
         this.root = ui.positioner;
         this.ui = ui;

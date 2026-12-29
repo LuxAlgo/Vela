@@ -190,8 +190,8 @@ export interface CellDeps {
     watermark: boolean;
     /** Geometry backend for cells under the current layout (the WebGL budget policy). */
     nativeBackend: NativeBackend;
-    /** Where the renderer mounts its MODAL dialogs (chart/indicator settings) — the
-     *  workspace root, so dialogs center over the whole grid instead of one cell. */
+    /** Where the renderer mounts its dialogs (chart, indicator and drawing settings): the
+     *  workspace root, so they stack above every cell. */
     dialogHost: HTMLElement;
     /** Default symbol picker wired onto every cell's renderer for `input.symbol` controls
      *  (a host attachment can still override it via `chart.renderer.setSymbolPicker`). */
@@ -451,8 +451,7 @@ export class ChartCell {
         // in-chart mark; the workspace mounts the single grid-level mark that satisfies
         // the NOTICE's equivalent-visible-attribution requirement.
         this.inner.renderer.set('attribution', false);
-        // Modal dialogs (chart settings, indicator settings) escape the cell's
-        // overflow clip and center over the whole grid.
+        // The settings dialogs mount on the root, above the cells beside this one.
         this.inner.renderer.set('dialogHost', deps.dialogHost);
         if (deps.symbolPicker) this.inner.renderer.setSymbolPicker(deps.symbolPicker);
         // Contributed legend-row actions — the row resolves on THIS cell's chart; the

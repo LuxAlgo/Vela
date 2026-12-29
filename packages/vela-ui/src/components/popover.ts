@@ -14,6 +14,7 @@ import { announceSurface } from '../lib/surface-events';
 import { holdForExit, type SurfaceExit } from '../lib/surface-exit';
 import { ensureUIHost, floatingLayerHost } from '../lib/theme';
 import { insetRect, intersectRects, placePopover, viewportRect, type Align, type CollisionBoundary, type PlacementProps, type Rect, type Side } from '../lib/placement';
+import { layerHost, raiseIfOffPlace } from '../lib/page-layer';
 
 export type { Align, CollisionBoundary, PlacementProps, Side } from '../lib/placement';
 export type PopoverAlign = Align;
@@ -153,6 +154,8 @@ export class Popover {
     readonly el: HTMLElement;
     readonly trigger: HTMLElement;
     private readonly host: HTMLElement;
+    /** Where the shell is mounted: the dialog its trigger sits in, else `host`. */
+    private mount: HTMLElement;
     private readonly ctrl: PopoverController;
     private readonly boundary: PopoverBoundary;
     private readonly theme?: ChartTheme;
@@ -175,6 +178,7 @@ export class Popover {
         // No explicit host: portal to the trigger's `.vela-ui` (app-theme tokens) rather
         // than <body>. Explicit hosts (drawing chrome, mark popups) keep their own tokens.
         this.host = opts.host ?? floatingLayerHost(opts.trigger, doc.body);
+        this.mount = this.host;
         this.inheritsTokens = !opts.host && this.host !== doc.body;
         this.ctrl = popoverController(opts);
         this.boundary = opts.collisionBoundary ?? opts.boundary ?? 'viewport';
@@ -231,7 +235,9 @@ export class Popover {
             this.el.style.opacity = '0';
             this.el.style.pointerEvents = '';
         }
-        this.host.appendChild(this.el);
+        this.el.removeAttribute('popover');
+        this.mount = layerHost(this.trigger, this.host);
+        this.mount.appendChild(this.el);
         this.shown = true;
         showing.popover = this;
         this.place();
@@ -343,7 +349,7 @@ export class Popover {
         if (this.ctrl.matchWidth) {
             this.el.style.minWidth = `${Math.round(Math.max(this.el.offsetWidth, ar.width))}px`;
         }
-        const origin = this.ctrl.position === 'absolute' ? this.host.getBoundingClientRect() : { left: 0, top: 0 };
+        const origin = this.ctrl.position === 'absolute' ? this.mount.getBoundingClientRect() : { left: 0, top: 0 };
         const pos = placePopover({
             trigger: toRect(ar),
             pop: { width: this.el.offsetWidth, height: this.el.offsetHeight },
@@ -358,6 +364,7 @@ export class Popover {
         });
         this.el.style.left = `${pos.left}px`;
         this.el.style.top = `${pos.top}px`;
+        if (this.ctrl.position === 'fixed') raiseIfOffPlace(this.el, pos.left, pos.top);
         this.el.dataset.side = pos.side;
         this.el.dataset.align = this.ctrl.align;
     }

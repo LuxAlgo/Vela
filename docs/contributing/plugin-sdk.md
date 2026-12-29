@@ -675,7 +675,9 @@ Two rules keep actions portable:
   mount-time symbol that way).
 - **Kit components get `ctx.host`.** Mounting a `Dialog`/`DropdownMenu`/`Tooltip` without an
   explicit host portals it to `<body>`, outside the theme's CSS variables (invisible
-  backgrounds). Pass `host: ctx.host`.
+  backgrounds). Pass `host: ctx.host`. A `Dialog` then opens over the whole page, however small
+  the chart is (leave `contained` out), and a menu, list or tooltip opened from a dialog mounts
+  in that dialog's layer on its own.
 
 ### Right-click menu actions
 

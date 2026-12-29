@@ -694,6 +694,20 @@ layout only: on the [mobile layout](#mobile) the one bar is how the chart is dri
 Docked strips a plugin added stay where they are: the plugin that owns one decides, and
 follows full screen through [`ctx.fullscreen`](../contributing/plugin-sdk.md#full-screen--ctxfullscreen).
 
+### Dialogs
+
+Every dialog opens over the page, not inside the chart it came from: the symbol search, the
+indicator picker, chart, indicator and drawing settings, and any dialog a plugin builds with the
+kit. A chart in a small panel shows them whole, and each one still acts on the chart that opened
+it. There is nothing to set up, including when several workspaces share a page.
+
+- **Panels that clip their content are fine.** If something around the chart would cut a dialog
+  off or cover it (`overflow`, a `transform`, `contain`, a panel stacked above), the dialog moves
+  to the browser's top layer. While it is there, nothing on your page can stack above it, a modal
+  of yours included. `chart.renderer.closeDialogs()` closes the chart and indicator settings.
+- **On the [mobile layout](#mobile)**, a dialog fills the shell when the shell is most of the
+  screen. In a small panel of a wide page it opens as a phone-sized card over the page.
+
 ### Following menus and panels
 
 Every menu, popover, dialog, drawer and side panel announces itself with a DOM event on its
@@ -864,7 +878,8 @@ What changes on mobile:
   and shows a floating pill over the chart — the armed tool's icon, the magnet cycle,
   stay-in-drawing-mode, the eraser, and ✕ to disarm. Favorites keep working (stars in
   the sheet), so a radial-wheel-style picker built on them keeps its data.
-- **Dialogs go full-screen** — symbol search, the indicator picker, indicator settings,
+- **Dialogs go full-screen** (as a card when the chart is only a small part of a wide page,
+  see [Dialogs](#dialogs)) — symbol search, the indicator picker, indicator settings,
   and chart settings, where the section rail sits behind a burger button, a section's
   group list becomes scrollable tabs at the top, and instance strips scroll sideways.
 - **Side panels** (data window, object tree, contributed) open over the chart instead

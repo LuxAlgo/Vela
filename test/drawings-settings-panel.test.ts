@@ -377,31 +377,47 @@ describe('the drawing settings panel', () => {
         popup.destroy();
     });
 
+    it('mounts in the element the dialogs were given, else in the chart', () => {
+        const plot = document.createElement('div');
+        const page = document.createElement('div');
+        document.body.append(plot, page);
+        const openIn = (dialogHost: () => HTMLElement | null): HTMLElement => {
+            const popup = new DrawingSettingsPopup(plot, DARK_THEME, { chartBarMs: () => 5 * 60_000, timeZone: () => 'UTC', dialogHost });
+            popup.open([make('trendline')], { x: 0, y: 0, w: 10, h: 10 }, chart(make('trendline')).actions);
+            popup.openPanel();
+            const host = document.querySelector('.vela-dsp')!.closest('.vela-dialog-positioner')!.parentElement!;
+            popup.destroy();
+            return host;
+        };
+        expect(openIn(() => page)).toBe(page);
+        expect(openIn(() => null)).toBe(plot);
+    });
+
     describe('where the panel opens', () => {
-        /** A 1000 × 600 chart with the toolbar's box at `bar` and the panel measuring 360 × 360. */
-        function laidOut(bar: { x: number; y: number }) {
+        /** A 1000 × 600 page showing the chart at `plot`, with the toolbar's box at `bar` on the page
+         *  and the panel measuring 360 × 360. */
+        function laidOut(bar: { x: number; y: number }, plot: { x: number; y: number }) {
             const restore: Array<() => void> = [];
             const stub = (proto: object, key: string, get: (el: HTMLElement) => number): void => {
                 const prev = Object.getOwnPropertyDescriptor(proto, key);
                 Object.defineProperty(proto, key, { configurable: true, get() { return get(this as HTMLElement); } });
                 restore.push(() => (prev ? Object.defineProperty(proto, key, prev) : delete (proto as Record<string, unknown>)[key]));
             };
-            const isHost = (el: HTMLElement): boolean => el.dataset.host != null;
-            stub(HTMLElement.prototype, 'clientWidth', (el) => (isHost(el) ? 1000 : 0));
-            stub(HTMLElement.prototype, 'clientHeight', (el) => (isHost(el) ? 600 : 0));
             stub(HTMLElement.prototype, 'offsetWidth', (el) => (el.classList.contains('vela-dsp') ? 360 : 0));
             stub(HTMLElement.prototype, 'offsetHeight', (el) => (el.classList.contains('vela-dsp') ? 360 : 0));
             const rect = Element.prototype.getBoundingClientRect;
             Element.prototype.getBoundingClientRect = function (this: Element) {
                 if (this.classList.contains('vela-dpop')) return { left: bar.x, top: bar.y, width: 330, height: 40, right: bar.x + 330, bottom: bar.y + 40, x: bar.x, y: bar.y } as DOMRect;
+                if (this.classList.contains('vela-dialog-positioner')) return new DOMRect(0, 0, 1000, 600);
+                if ((this as HTMLElement).dataset.host != null) return new DOMRect(plot.x, plot.y, 300, 200);
                 return rect.call(this);
             };
             restore.push(() => (Element.prototype.getBoundingClientRect = rect));
             return () => restore.forEach((fn) => fn());
         }
 
-        async function openAt(bar: { x: number; y: number }, drawing: { x: number; y: number; w: number; h: number }) {
-            const undo = laidOut(bar);
+        async function openAt(bar: { x: number; y: number }, drawing: { x: number; y: number; w: number; h: number }, plot = { x: 0, y: 0 }) {
+            const undo = laidOut(bar, plot);
             try {
                 const host = document.createElement('div');
                 host.dataset.host = '';
@@ -429,7 +445,13 @@ describe('the drawing settings panel', () => {
             expect(at).toEqual({ left: '300px', top: '', bottom: '188px' });
         });
 
-        it('stays inside the chart when the toolbar is near its right edge', async () => {
+        it('reaches past a small chart, beside the toolbar all the same', async () => {
+            // The drawing's box is in the chart's own space, the toolbar's on the page.
+            const at = await openAt({ x: 420, y: 110 }, { x: 40, y: 90, w: 200, h: 40 }, { x: 400, y: 100 });
+            expect(at).toEqual({ left: '420px', top: '158px', bottom: '' });
+        });
+
+        it('stays inside the page when the toolbar is near its right edge', async () => {
             const at = await openAt({ x: 900, y: 20 }, { x: 800, y: 120, w: 150, h: 80 });
             expect(at.left).toBe('636px');
         });

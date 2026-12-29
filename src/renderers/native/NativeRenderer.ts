@@ -717,10 +717,10 @@ export class NativeRenderer implements IChartRenderer {
                 this.rebuildAttribution();
                 return; // own DOM, no repaint needed
             case 'dialogHost':
-                // Where MODAL dialogs mount (chart settings, indicator settings). A
-                // multi-chart shell passes its root so dialogs center over the whole
-                // grid instead of clipping inside one cell. Runtime-only, never part
-                // of the cosmetic config template.
+                // The element the dialogs mount in (chart, indicator and drawing settings);
+                // they show over the page from there. A multi-chart shell passes its root:
+                // in a cell they would stack under the cells beside it. Runtime-only, never
+                // part of the cosmetic config template.
                 this.dialogHost = value instanceof HTMLElement ? value : null;
                 this.settingsDialog?.close();
                 this.settingsDialog = null; // recreated lazily against the new host
@@ -1928,6 +1928,7 @@ export class NativeRenderer implements IChartRenderer {
             chartBarMs: () => this.coords.barInterval,
             timeZone: () => this.scene.timezone,
             priceDecimals: () => (this.scene.priceMintick ? tickDecimals(this.scene.priceMintick) : null),
+            dialogHost: () => this.dialogHost,
             snap: (pt, paneId, mode, cursorPx) => this.snapToCandle(pt, paneId, mode, cursorPx),
             setSnapMode: (mode) => this.setSnapMode(mode),
             setToolbarGutter: (px) => this.setToolbarGutter(px),

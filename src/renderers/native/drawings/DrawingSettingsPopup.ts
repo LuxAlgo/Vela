@@ -263,6 +263,7 @@ export class DrawingSettingsPopup {
             chartBarMs: this.chartBarMs,
             timeZone: env.timeZone ?? (() => 'UTC'),
             priceDecimals: env.priceDecimals ?? (() => null),
+            ...(env.dialogHost ? { dialogHost: env.dialogHost } : {}),
             ...(env.i18n ? { i18n: env.i18n } : {}),
         });
     }

@@ -249,6 +249,10 @@ drives (`setChecked`, `setValue`) without reporting.
   list portaled to the body still has the theme. A component built before its trigger is in
   the DOM needs an explicit `host`: the `closest()` fallback portals to the body, outside the
   theme.
+- **Resolve that mount as the layer opens, through `layerHost(trigger, host)`**
+  (`@luxalgo/vela-ui/page-layer`). A dialog spans the page, and moves to the browser's top layer
+  when the page would clip or cover it, so what opens from a dialog has to mount in it: anywhere
+  else it shows underneath. Zag-positioned layers also pass `boundary: () => layerBounds(mount)`.
 - Keyboard-facing components report open and close through an `onOpenChange` option, so a
   host can scope its keyboard shortcuts while they are open.
 - A component that opens and closes a surface **announces it** with `announceSurface`
