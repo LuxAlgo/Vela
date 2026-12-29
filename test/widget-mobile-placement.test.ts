@@ -105,4 +105,33 @@ describe('mobile placement', () => {
         expect(rows).toEqual(['Chart type', 'Layout', 'Replay', 'Data window', 'Tool']);
         drawer.destroy();
     });
+
+    it('an action of the menu runs once the menu is closing: a sheet it opens stays open', () => {
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const order: string[] = [];
+        const drawer = new MoreDrawer({
+            host,
+            canUndo: () => false,
+            canRedo: () => false,
+            priceStyles: () => [],
+            priceStyle: () => 'candles',
+            onPriceStyle: () => {},
+            panels: () => [],
+            onTogglePanel: () => {},
+            primaryActions: () => [],
+            actions: () => [{ label: 'Tool', run: () => order.push('run') }],
+        });
+        const sheet = (drawer as unknown as { drawer: { hide(): void } }).drawer;
+        const hide = sheet.hide.bind(sheet);
+        sheet.hide = () => {
+            order.push('hide');
+            hide();
+        };
+        drawer.open();
+        order.length = 0;
+        [...document.querySelectorAll<HTMLElement>('.vela-md-row')].find((e) => e.textContent?.includes('Tool'))!.click();
+        expect(order).toEqual(['hide', 'run']);
+        drawer.destroy();
+    });
 });
