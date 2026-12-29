@@ -2,6 +2,17 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Changed
+
+- **Dialogs open over the page instead of inside their chart.** Chart, indicator and drawing settings were held inside the chart or the workspace they came from, so in a small panel part of the dialog, buttons included, was cut off. They now show whole wherever the chart sits, like the symbol search and the indicator picker, and those two no longer get cut off by docking and grid layouts either. Each dialog still acts on the chart that opened it. On the mobile layout, a dialog of a small chart on a wide page opens as a phone-sized card.
+
+### Fixed
+
+- **Panels and lists open next to their button in docking and grid layouts.** In a layout that positions its panels with CSS transforms or containment, a color picker, a select list or a plugin's panel could open far from its button, or out of sight.
+- **Help tips in settings show in full.** The tip of an ⓘ mark was cut off at the edge of the chart when the dialog reached past it.
+
 ## [0.11.8]
 
 ### Fixed

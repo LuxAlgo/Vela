@@ -3,6 +3,24 @@
 All notable changes to `@luxalgo/vela-ui`, newest first. Vela's own changes, including how it
 uses the kit, are in [Vela's changelog](../../CHANGELOG.md).
 
+## [Unreleased]
+
+### Added
+
+- **`layerHost` in `@luxalgo/vela-ui/page-layer`.** It tells a component of your own where to mount
+  what it opens: in the dialog its trigger sits in, else in the host you give it.
+
+### Changed
+
+- **A dialog shows whole wherever its host sits.** When something on the page would clip or cover
+  it (a docking panel, a transformed parent, a panel stacked above), it moves to the browser's top
+  layer until it closes. What opens from a dialog (lists, menus, color pickers, tooltips) now mounts
+  in that dialog. `contained` still keeps a dialog inside its host.
+- **A popover opens next to its trigger in a docking or transformed panel.** It was laid out against
+  the panel instead of the page, and could land out of sight.
+- **On the phone layout, a dialog of a small shell on a wide page opens as a card.** It fills the
+  shell, as before, when the shell is most of the screen.
+
 ## [0.4.7]
 
 ### Added

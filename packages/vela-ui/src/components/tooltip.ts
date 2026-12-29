@@ -9,6 +9,7 @@ import { h } from '../lib/h';
 import { t } from '../lib/t';
 import { nextUid, normalizeProps, runMachine, spreadProps, type HandleOf } from '../lib/zag';
 import { splitPlacement, zagPositioning, type PlacementProps } from '../lib/placement';
+import { layerBounds, layerHost } from '../lib/page-layer';
 
 export interface TooltipControllerOptions extends PlacementProps {
     /** @deprecated Use `side` and `align`. */
@@ -118,16 +119,25 @@ export class Tooltip {
         injectStyles(doc);
         this.content = h('div', { className: 'vela-tooltip', slot: tooltipDef.slot('content') });
         this.positioner = h('div', { className: 'vela-ui-layer', slot: tooltipDef.slot('positioner') }, this.content);
-        resolveHost(trigger, opts.host).appendChild(this.positioner);
+        const host = resolveHost(trigger, opts.host);
+        host.appendChild(this.positioner);
         this.setContent(opts.content);
 
         const ctrl = tooltipController(opts);
+        if (!ctrl.props.positioning?.boundary) {
+            ctrl.props.positioning = { ...ctrl.props.positioning, boundary: () => layerBounds(layerHost(trigger, host)) };
+        }
         // Scope every spread by this machine's id so several kit components can share a
         // node (e.g. tooltip + menu on one button) without wiping each other's listeners.
         const mid = String(ctrl.props.id);
         if (opts.triggerId) trigger.id = opts.triggerId;
         this.handle = runMachine(ctrl.machine, ctrl.props, (service) => {
             const api = ctrl.connect(service);
+            const mount = layerHost(trigger, host);
+            if (api.open && this.positioner.parentNode !== mount) {
+                mount.appendChild(this.positioner);
+                api.reposition();
+            }
             spreadProps(trigger, api.getTriggerProps(), mid);
             spreadProps(this.positioner, api.getPositionerProps(), mid);
             spreadProps(this.content, api.getContentProps(), mid);

@@ -79,6 +79,8 @@ export interface UserDrawingDeps {
     /** Decimals of the symbol's price increment, or null when unknown — point prices in the
      *  settings panel are shown to it. */
     priceDecimals?(): number | null;
+    /** The element the settings panel mounts in (the `dialogHost` feature). Null or absent: the plot. */
+    dialogHost?(): HTMLElement | null;
     /** Snap a data point to the nearest candle (time + OHLC), per magnet `mode` + the cursor pixel. */
     snap(point: DrawingPoint, paneId: string, mode: SnapMode, cursorPx?: { x: number; y: number }): DrawingPoint;
     /** Set the sticky magnet mode (driven by the toolbar's 3-state button). */
@@ -204,6 +206,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
             chartBarMs: () => deps.chartBarMs(),
             timeZone: () => deps.timeZone?.() ?? 'UTC',
             priceDecimals: () => deps.priceDecimals?.() ?? null,
+            dialogHost: () => deps.dialogHost?.() ?? null,
             i18n: () => this.i18n(),
         });
         this.toolbar = new DrawingToolbar(
