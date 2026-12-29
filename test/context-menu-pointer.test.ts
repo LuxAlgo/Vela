@@ -205,6 +205,24 @@ describe('ChartContextMenu — the pointer on the action context', () => {
     });
 });
 
+describe('ChartContextMenu: where the price scale starts', () => {
+    /** Whether a right-click at `x` (of 800 px) opens the price scale's menu, the one that offers to invert it. */
+    const opensScaleMenu = (host: ReturnType<typeof fakeHost>, x: number): boolean => {
+        host.fire('contextmenu', { clientX: x, clientY: 100 });
+        const { items } = menus[menus.length - 1]!;
+        return items.some((item) => item.id === 'invert');
+    };
+
+    it('is where the chart says it does, extra scales and side strips included', () => {
+        const { host } = setup();
+        expect(opensScaleMenu(host, 700)).toBe(false); // nothing published: the one scale's width
+        expect(opensScaleMenu(host, 760)).toBe(true);
+        Object.assign(host, { ownerDocument: { defaultView: { getComputedStyle: () => ({ getPropertyValue: (name: string) => (name === '--vela-scale-gutter' ? '192px' : '') }) } } });
+        expect(opensScaleMenu(host, 700)).toBe(true);
+        expect(opensScaleMenu(host, 600)).toBe(false);
+    });
+});
+
 describe('ChartContextMenu: the actions of the drawing under the pointer', () => {
     const doc = (id: string, type: string, price = 100): SerializedDrawing => ({ id, type, paneId: 'price', anchors: [{ time: 0, price }] }) as unknown as SerializedDrawing;
 

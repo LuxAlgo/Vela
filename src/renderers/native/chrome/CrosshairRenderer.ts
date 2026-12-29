@@ -38,8 +38,9 @@ export class CrosshairRenderer {
 
     /** Clear the cursor canvas and (re)draw the crosshair lines + axis chips. The optional
      *  `separatorHoverY` highlights the draggable pane separator under the cursor;
+     *  `stripEdge` does the same for the edge of a side strip;
      *  `external` is a SYNCED ghost crosshair (another chart's pointer, pixel-resolved). */
-    render(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, separatorHoverY: number | null = null, external: { x: number; y: number | null; time: number; price?: number | null; line?: boolean } | null = null): void {
+    render(scene: SceneGraph, coords: CoordinateSystem, theme: VelaTheme, separatorHoverY: number | null = null, external: { x: number; y: number | null; time: number; price?: number | null; line?: boolean } | null = null, stripEdge: { x: number; top: number; height: number } | null = null): void {
         this.shade = null;
         const canvas = this.canvas;
         if (!canvas) return;
@@ -48,7 +49,7 @@ export class CrosshairRenderer {
         const dataW = coords.width;
         const dataH = coords.height;
         const hasLocal = ch !== null && ch.x >= 0 && ch.x <= dataW && ch.y >= 0 && ch.y <= dataH;
-        const willPaint = separatorHoverY !== null || external !== null || hasLocal;
+        const willPaint = separatorHoverY !== null || stripEdge !== null || external !== null || hasLocal;
         if (!willPaint && !this.painted) return;
 
         const ctx = this.ctx ?? (this.ctx = canvas.getContext('2d'));
@@ -66,6 +67,8 @@ export class CrosshairRenderer {
         // Pane-separator hover affordance — drawn before the crosshair-presence guard so it
         // shows even while a resize drag has the crosshair sitting right on the boundary.
         if (separatorHoverY !== null) this.drawSeparatorHover(ctx, canvas.width / dpr, theme, separatorHoverY);
+
+        if (stripEdge !== null) this.drawStripEdgeHover(ctx, theme, stripEdge);
 
         // External (synced) ghost — drawn dimmer and FIRST, so a real local pointer
         // paints over it, and drawn regardless of the local-crosshair presence guard.
@@ -219,6 +222,17 @@ export class CrosshairRenderer {
         ctx.fillRect(0, yy - 4, fullW, 8);
         ctx.globalAlpha = 0.55;
         ctx.fillRect(0, yy - 1, fullW, 2);
+        ctx.globalAlpha = 1;
+    }
+
+    /** {@link drawSeparatorHover}, upright: the hovered (or dragged) edge of a side strip. */
+    private drawStripEdgeHover(ctx: CanvasRenderingContext2D, theme: VelaTheme, edge: { x: number; top: number; height: number }): void {
+        const xx = Math.round(edge.x);
+        ctx.fillStyle = theme.textColor;
+        ctx.globalAlpha = 0.1;
+        ctx.fillRect(xx - 4, edge.top, 8, edge.height);
+        ctx.globalAlpha = 0.55;
+        ctx.fillRect(xx - 1, edge.top, 2, edge.height);
         ctx.globalAlpha = 1;
     }
 

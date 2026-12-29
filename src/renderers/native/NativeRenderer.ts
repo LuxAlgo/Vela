@@ -65,7 +65,7 @@ import { AxisScaleButtons, type AxisScaleView } from './chrome/AxisScaleButtons'
 import { NATIVE_CAPABILITIES, supportsWebGL2 } from './capabilities';
 import { WebGL2Backend } from './backend/WebGL2Backend';
 import { CoordinateSystem, type PaneBounds, type PriceScale } from './core/CoordinateSystem';
-import { pinPlotCanvas } from './core/plotDirection';
+import { beginPlotFrame, pinPlotCanvas } from './core/plotDirection';
 import { Scheduler, InvalidateLevel, repaintsData, repaintsChrome } from './core/Scheduler';
 import { Animator, EaseSetting, easeToward } from './core/Animator';
 import { InputController } from './core/InputController';
@@ -101,6 +101,7 @@ import { type ChartConfig, CHART_CONFIG_VERSION, factoryResetConfig, followTheme
 import { BackdropRenderer } from './backdrop/BackdropRenderer';
 import { VolumeRenderer, VOLUME_PANE_FILL_FRAC } from './volume/VolumeRenderer';
 import { rendererLayers, foldBaseModulation, type RendererLayerArgs, type RendererLayerDefinition, type RendererLayerInstance, type BasePaintingModulation } from './layers';
+import { allotSideStrips, sideStripEdgeX, sideStripsWidth, widestColumn, type SideStripEdge, type SideStripRequest, type SideStripSlot } from './sideStrips';
 import { stackLayers } from './core/layerStacking';
 import { layerAbove, layerBelow, loweredZ, priceStack, raisedZ, untie, type StackEntry } from './core/overlayStack';
 import { applyAttributionMarkTheme, attributionMarkColor, createAttributionMark, createCustomMark } from './chrome/AttributionMark';
@@ -172,6 +173,10 @@ const KEY_ZOOM_STEP = 0.2;
 // Pixel half-thickness of a pane separator's hover/drag hit zone (the visible line is 1px;
 // this widens it to a comfortable ~8px grab target on either side).
 const SEPARATOR_HIT_PX = 4;
+/** The same for the edge of a side strip, which stands upright beside the price scale: a finger
+ *  gets more, as it cannot be shown the line first. */
+const STRIP_EDGE_HIT_PX = 4;
+const STRIP_EDGE_TOUCH_PX = 12;
 
 /**
  * The from-scratch "native" renderer (canvas2d backend in P0/P1/P2; hand-rolled
@@ -410,7 +415,20 @@ export class NativeRenderer implements IChartRenderer {
 
     // ── pane management (merge / reorder / collapse / maximize) ──
     private maximizedPaneId: string | null = null; // pane filling the plot (others hidden), or null
-    private rightAxisW = RIGHT_AXIS_W; // total right-gutter width (master column + merged-scale columns)
+    private rightAxisW = RIGHT_AXIS_W; // total right-gutter width (the price scales, then the layers' side strips)
+    private scalesW = RIGHT_AXIS_W; // the price scales' part of it (master column + merged-scale columns)
+    /** The strips SDK layers keep right of the price scales, as last laid out. */
+    private sideStrips: SideStripSlot<ExtLayer>[] = [];
+    private sideStripsW = 0;
+    /** The strips changed the data area this frame: the new visible range is told once it is painted. */
+    private stripsMoved = false;
+    /** One canvas for every strip, exactly as large as the room they take. */
+    private stripCanvas: HTMLCanvasElement | null = null;
+    /** The pointer over the strips: `x` from the first strip's left edge. */
+    private stripPointer: { x: number; y: number } | null = null;
+    /** The strip edge under the pointer, and the one being dragged. */
+    private stripEdgeHover: SideStripEdge<ExtLayer> | null = null;
+    private stripDrag: { edge: SideStripEdge<ExtLayer>; from: number; width: number | null } | null = null;
     private paneControls: PaneControls | null = null; // per-pane hover button cluster (top-right)
     private axisScaleButtons: AxisScaleButtons | null = null; // A/L hover buttons at the bottom of each pane's price scale
     private readonly paneActionCbs = new Set<(a: PaneAction) => void>();
@@ -1274,7 +1292,7 @@ export class NativeRenderer implements IChartRenderer {
         Object.assign(btn.style, {
             position: 'absolute',
             bottom: `${TIME_AXIS_H + 10}px`,
-            right: `${RIGHT_AXIS_W + 10}px`,
+            right: `${this.rightAxisW + 10}px`,
             zIndex: '6',
             width: '26px',
             height: '26px',
@@ -1520,6 +1538,8 @@ export class NativeRenderer implements IChartRenderer {
         for (const canvas of [...this.canvasPile(), this.chromeCanvas, this.drawingsCanvas]) {
             if (canvas && canvas.width > 0 && canvas.height > 0) ctx.drawImage(canvas, 0, 0);
         }
+        const strips = this.stripCanvas;
+        if (strips && strips.width > 0 && strips.height > 0) ctx.drawImage(strips, out.width - strips.width, 0);
         if (frame) {
             for (const lg of this.plot?.querySelectorAll('[data-vela-pane]') ?? []) rasterizeOverlay(ctx, lg, frame);
             for (const el of hostMarked) {
@@ -1748,6 +1768,10 @@ export class NativeRenderer implements IChartRenderer {
         // which hands gestures to the drawings layer via the region-claim seam.
         this.drawingsCanvas = this.createPlotCanvas({ minSize: 0 });
 
+        // The layers' side strips, right of the price scales: over the gutter background the
+        // chrome paints. Unbacked until a layer asks for one (see `syncSideStrips`).
+        this.stripCanvas = this.createPlotCanvas({ minSize: 0 });
+
         // L2 cursor: the crosshair, repainted alone on the cheap Cursor tier.
         this.cursorCanvas = this.createPlotCanvas();
 
@@ -1788,7 +1812,7 @@ export class NativeRenderer implements IChartRenderer {
         }));
         const below = this.extLayers.filter((l) => l.def.placement === 'below-data').map((l) => l.canvas);
         const above = this.extLayers.filter((l) => l.def.placement !== 'below-data').map((l) => l.canvas);
-        this.plot.append(this.backdropCanvas, ...below, this.dataCanvas, this.volumeCanvas, this.vpvrCanvas, ...above, this.chromeCanvas, this.drawingsCanvas, this.shadeRightEl, this.cursorCanvas, this.overlayRoot);
+        this.plot.append(this.backdropCanvas, ...below, this.dataCanvas, this.volumeCanvas, this.vpvrCanvas, ...above, this.chromeCanvas, this.drawingsCanvas, this.stripCanvas, this.shadeRightEl, this.cursorCanvas, this.overlayRoot);
         this.layerOrderSig = ''; // recomputed on the first data frame (owned layers follow their indicator's z)
         this.wrapper.appendChild(this.plot);
         this.factoryConfig = this.getConfig();
@@ -1840,6 +1864,11 @@ export class NativeRenderer implements IChartRenderer {
             paneResizeBy: (dy) => this.paneResizeBy(dy),
             endPaneResize: () => this.endPaneResize(),
             resetPaneSize: (y) => this.resetPaneSize(y),
+            stripEdgeAt: (x, y, touch) => this.stripEdgeAt(x, y, touch) !== null,
+            beginStripResize: (x, y, touch) => this.beginStripResize(x, y, touch),
+            stripResizeBy: (dx) => this.stripResizeBy(dx),
+            endStripResize: () => this.endStripResize(),
+            resetStripWidth: (x, y, touch) => this.resetStripWidth(x, y, touch),
             resetView: () => this.resetView(),
             // User drawings claim a gesture before pan when armed / over a drawing.
             drawingsClaim: (x, y) => this.userDrawings?.claim(x, y) ?? false,
@@ -2335,6 +2364,7 @@ export class NativeRenderer implements IChartRenderer {
             this.releaseCanvas(this.vpvrCanvas, 0);
             this.releaseCanvas(this.chromeCanvas, 1);
             this.releaseCanvas(this.drawingsCanvas, 0);
+            this.releaseCanvas(this.stripCanvas, 0);
             this.releaseCanvas(this.cursorCanvas, 1);
             for (const l of this.extLayers) this.releaseCanvas(l.canvas, 0);
             return;
@@ -2421,6 +2451,11 @@ export class NativeRenderer implements IChartRenderer {
         this.releaseCanvas(this.vpvrCanvas);
         this.releaseCanvas(this.chromeCanvas);
         this.releaseCanvas(this.drawingsCanvas);
+        this.releaseCanvas(this.stripCanvas);
+        this.stripCanvas = null;
+        this.sideStrips = [];
+        this.sideStripsW = 0;
+        this.rightAxisW = this.scalesW;
         this.releaseCanvas(this.cursorCanvas);
         this.shadeRightEl?.remove();
         this.shadeRightEl = null;
@@ -2710,11 +2745,12 @@ export class NativeRenderer implements IChartRenderer {
         return max;
     }
 
-    /** Recompute the right-gutter width (master column + one per merged scale). Re-sizes on change. */
+    /** Recompute the price scales' width (master column + one per merged scale). Re-sizes on change. */
     private refreshAxisWidth(): boolean {
         const w = RIGHT_AXIS_W + AXIS_COL_W * this.maxOwnScaleColumns();
-        if (w === this.rightAxisW) return false;
-        this.rightAxisW = w;
+        if (w === this.scalesW) return false;
+        this.scalesW = w;
+        this.rightAxisW = w + this.sideStripsW;
         this.publishGutters();
         if (this.coords.width > 0) this.syncSize();
         return true;
@@ -3312,6 +3348,8 @@ export class NativeRenderer implements IChartRenderer {
             this.scene.crosshair = null;
             this.hoverSeparatorY = null;
             this.lastPointer = null;
+            this.stripPointer = null;
+            this.stripEdgeHover = null;
             // A touch release also lands here (no resting pointer): a fan a tap opened must survive it.
             if (this.marksExpandedBy === 'hover') this.setMarksExpanded(null);
             this.setMarkHover(null);
@@ -3324,6 +3362,9 @@ export class NativeRenderer implements IChartRenderer {
         const inData = x >= 0 && y >= 0 && x <= this.coords.width && y <= this.coords.height;
         this.scene.crosshair = inData ? { x, y } : null;
         this.lastPointer = inData ? { x, y } : null;
+        const stripX = x - this.coords.width - this.scalesW;
+        this.stripPointer = this.sideStripsW > 0 && stripX >= 0 && y >= 0 && y <= this.coords.height ? { x: stripX, y } : null;
+        this.stripEdgeHover = this.stripEdgeAt(x, y, false);
         // The separator spans data + gutter, so its hover highlight tracks the full width (not just
         // the data area) — the divider stays a visible, grabbable handle over the scale too.
         this.hoverSeparatorY = x >= 0 && y >= 0 && y <= this.coords.height ? this.separatorHoverY(y) : null;
@@ -3967,7 +4008,7 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Repaint the L2 crosshair canvas and keep the `.vela-shade-right` element on the veil it painted. */
     private renderCrosshairLayer(): void {
-        this.crosshairLayer.render(this.scene, this.coords, this.theme, this.hoverSeparatorY, this.externalCrossPx());
+        this.crosshairLayer.render(this.scene, this.coords, this.theme, this.hoverSeparatorY, this.externalCrossPx(), this.stripEdgeShown());
         this.syncShadeRight();
     }
 
@@ -4007,8 +4048,191 @@ export class NativeRenderer implements IChartRenderer {
             this.ensureCanvasBacked(l.canvas);
             l.wasActive = true;
             l.instance.render(args);
+            this.paintSideStrip(l, args);
             if (this.animZoom.on && l.instance.animating?.()) this.animator.start();
         }
+    }
+
+    // ── the layers' side strips ──
+
+    /**
+     * Ask the layers what they want beside the price scale, and narrow the data area to it.
+     * Runs at the top of a data frame, before anything reads the coordinates, so every way a
+     * strip can come and go (data, settings, an indicator hidden, moved or removed, a pane
+     * collapsed) is covered without a call site of its own. Free while no layer has a strip.
+     */
+    private syncSideStrips(): void {
+        const asked: SideStripRequest<ExtLayer>[] = [];
+        for (const l of this.extLayers) {
+            const strip = l.instance.sideStrip;
+            const on = strip ? this.layerTakingPart(l) : null;
+            if (strip && on) asked.push({ layer: l, width: strip.width(on.args) });
+        }
+        if (asked.length === 0 && this.sideStripsW === 0) return;
+        this.sideStrips = allotSideStrips(asked, this.plotCssWidth - this.scalesW);
+        const width = sideStripsWidth(this.sideStrips);
+        if (width === this.sideStripsW) return;
+        this.sideStripsW = width;
+        this.rightAxisW = this.scalesW + width;
+        this.publishGutters();
+        this.coords.setSize(Math.max(1, this.plotCssWidth - this.rightAxisW), this.coords.height, this.coords.dpr);
+        this.placeStripCanvas();
+        // As in syncSize: what the pointer was over is no longer under it.
+        this.scene.crosshair = null;
+        this.lastPointer = null;
+        this.stripPointer = null;
+        this.layoutPanes();
+        this.userDrawings?.onResize();
+        this.computeScales(); // other bars are in view now
+        this.stripsMoved = true;
+    }
+
+    /**
+     * Ask the layers what rows they lay out on their panes: the price ticks follow them. After
+     * the scales of the frame are settled (a layer picks its rows by how tall they come out),
+     * and before the gridlines and the labels, which both read it off the pane.
+     */
+    private syncPriceSteps(): void {
+        for (const pane of this.scene.panes.values()) pane.priceStep = undefined;
+        for (const l of this.extLayers) {
+            if (!l.instance.priceStep) continue;
+            const on = this.layerTakingPart(l);
+            const step = on ? l.instance.priceStep(on.args) : null;
+            if (on && step !== null && Number.isFinite(step) && step > 0) on.pane.priceStep = Math.max(on.pane.priceStep ?? 0, step);
+        }
+    }
+
+    /** The pane and the args of a layer this frame, or null for one that paints nothing on it. */
+    private layerTakingPart(l: ExtLayer): { pane: PaneNode; args: RendererLayerArgs } | null {
+        const pane = this.layerPane(l) ?? this.scene.panes.get(PRICE_PANE_ID);
+        if (!pane || pane.collapsed || pane.bounds.height <= 0 || this.layerHiddenWithCandles(l) || this.layerGateActive(l) === false) return null;
+        const args = this.extLayerArgs(l, pane.scale, pane.bounds, typeof performance !== 'undefined' ? performance.now() : Date.now());
+        return l.instance.hasContent && !l.instance.hasContent(args) ? null : { pane, args };
+    }
+
+    /** Lay the strips' canvas over the room they take, on the device-pixel grid of the pile. */
+    private placeStripCanvas(): void {
+        const canvas = this.stripCanvas;
+        if (!canvas) return;
+        const dpr = this.coords.dpr;
+        const width = this.sideStripsW > 0 ? Math.min(this.plotBackingWidth, Math.round(this.sideStripsW * dpr)) : 0;
+        if (width <= 0) {
+            this.releaseCanvas(canvas, 0);
+            return;
+        }
+        if (canvas.width !== width || canvas.height !== this.plotBackingHeight) {
+            canvas.width = width;
+            canvas.height = this.plotBackingHeight;
+        }
+        // From the left, like the rest of the pile: the plot's right edge may fall inside a device pixel.
+        Object.assign(canvas.style, {
+            right: 'auto',
+            left: `${(this.plotBackingWidth - width) / dpr}px`,
+            width: `${width / dpr}px`,
+            height: `${this.plotCssHeight}px`,
+        });
+    }
+
+    /** Repaint one layer's strip, cleared first. Nothing for a layer without one. */
+    private paintSideStrip(l: ExtLayer, args: RendererLayerArgs): void {
+        const strip = l.instance.sideStrip;
+        const slot = strip ? this.sideStrips.find((s) => s.layer === l) : undefined;
+        const ctx = slot ? this.stripCanvas?.getContext('2d') : null;
+        if (!strip || !slot || !ctx) return;
+        beginPlotFrame(ctx, args.coords.dpr);
+        ctx.save();
+        ctx.translate(slot.x, 0);
+        ctx.beginPath();
+        ctx.rect(0, args.bounds.top, slot.width, args.bounds.height);
+        ctx.clip();
+        ctx.clearRect(0, args.bounds.top, slot.width, args.bounds.height);
+        strip.render(ctx, { ...args, width: slot.width, columns: slot.columns });
+        ctx.restore();
+    }
+
+    /** Wipe every strip: a data frame repaints them all, and a pane may have moved since the last. */
+    private clearSideStrips(): void {
+        const canvas = this.stripCanvas;
+        if (this.sideStripsW <= 0 || !canvas) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        beginPlotFrame(ctx, this.coords.dpr);
+        ctx.clearRect(0, 0, canvas.width / this.coords.dpr, canvas.height / this.coords.dpr);
+    }
+
+    // ── resizing a strip (drag the left edge of a column) ──
+
+    /** The bounds of the pane a layer's strip stands beside. */
+    private stripBounds(layer: ExtLayer): PaneBounds | undefined {
+        return (this.layerPane(layer) ?? this.scene.panes.get(PRICE_PANE_ID))?.bounds;
+    }
+
+    /** The draggable edge at (x,y), or null. The nearest one, where two are close. */
+    private stripEdgeAt(x: number, y: number, touch: boolean): SideStripEdge<ExtLayer> | null {
+        const reach = touch ? STRIP_EDGE_TOUCH_PX : STRIP_EDGE_HIT_PX;
+        const at = x - this.coords.width - this.scalesW;
+        let best: SideStripEdge<ExtLayer> | null = null;
+        let nearest = Infinity;
+        for (const slot of this.sideStrips) {
+            const bounds = slot.layer.instance.sideStrip?.resize ? this.stripBounds(slot.layer) : undefined;
+            if (!bounds || y < bounds.top || y > bounds.top + bounds.height) continue;
+            slot.columns.forEach((width, column) => {
+                const far = Math.abs(at - sideStripEdgeX(slot, column));
+                if (width <= 0 || far > reach || far >= nearest) return;
+                best = { layer: slot.layer, column };
+                nearest = far;
+            });
+        }
+        return best;
+    }
+
+    private beginStripResize(x: number, y: number, touch: boolean): void {
+        const edge = this.stripEdgeAt(x, y, touch);
+        const from = edge ? this.sideStrips.find((s) => s.layer === edge.layer)?.columns[edge.column] : undefined;
+        this.stripDrag = edge && from !== undefined ? { edge, from, width: null } : null;
+    }
+
+    /** What is right of an edge ends at the chart's right side or at the next column, which stay
+     *  put: pulling the edge left makes its column wider. */
+    private stripResizeBy(dxTotal: number): void {
+        const drag = this.stripDrag;
+        if (!drag) return;
+        const widest = widestColumn(this.sideStrips, drag.edge, this.plotCssWidth - this.scalesW);
+        const width = Math.round(Math.max(0, Math.min(widest, drag.from - dxTotal)));
+        if (width === drag.width) return;
+        drag.width = width;
+        drag.edge.layer.instance.sideStrip?.resize?.(width, false, drag.edge.column);
+        this.scheduler?.invalidate(InvalidateLevel.Light);
+    }
+
+    /** Let go: the layer hears the width once more, to keep it. Nothing for a press that never moved. */
+    private endStripResize(): void {
+        const drag = this.stripDrag;
+        this.stripDrag = null;
+        if (drag?.width != null) drag.edge.layer.instance.sideStrip?.resize?.(drag.width, true, drag.edge.column);
+        this.scheduler?.invalidate(InvalidateLevel.Light);
+    }
+
+    private resetStripWidth(x: number, y: number, touch: boolean): void {
+        const edge = this.stripEdgeAt(x, y, touch);
+        if (edge) edge.layer.instance.sideStrip?.resetWidth?.(edge.column);
+        this.scheduler?.invalidate(InvalidateLevel.Light);
+    }
+
+    /** Where to show the edge being dragged, else the one under the pointer, as a handle. */
+    private stripEdgeShown(): { x: number; top: number; height: number } | null {
+        const edge = this.stripDrag?.edge ?? this.stripEdgeHover;
+        const slot = edge ? this.sideStrips.find((s) => s.layer === edge.layer) : undefined;
+        const bounds = edge && slot && edge.column < slot.columns.length ? this.stripBounds(edge.layer) : undefined;
+        return edge && slot && bounds ? { x: this.coords.width + this.scalesW + sideStripEdgeX(slot, edge.column), top: bounds.top, height: bounds.height } : null;
+    }
+
+    /** The pointer as the strip of `l` sees it, or null when it is elsewhere. */
+    private stripCursorOf(l: ExtLayer): { x: number; y: number } | null {
+        const at = this.stripPointer;
+        const slot = at ? this.sideStrips.find((s) => s.layer === l) : undefined;
+        if (!at || !slot || at.x < slot.x || at.x >= slot.x + slot.width) return null;
+        return { x: at.x - slot.x, y: at.y };
     }
 
     /** One frame's args for an SDK renderer layer (shared by the data + cursor paint paths).
@@ -4027,6 +4251,7 @@ export class NativeRenderer implements IChartRenderer {
             priceStyle: this.scene.priceStyle,
             nowMs,
             cursor: this.lastPointer,
+            stripCursor: this.stripCursorOf(l),
             i18n: this.i18n ?? englishTranslator(),
         };
     }
@@ -4038,7 +4263,10 @@ export class NativeRenderer implements IChartRenderer {
         // pane move) is covered without its own call site. No-op when unchanged.
         this.syncLayerCanvasOrder();
         this.syncLegendOrder(); // catches any path that moved a key without its own call
+        this.syncSideStrips(); // before anything reads the coordinates: a strip narrows the data area
         this.stampScaleInvert(); // flip axes (if inverted) before any layer reads pane.scale
+        this.syncPriceSteps();
+        this.clearSideStrips();
         this.backend.modelAlpha = this.modelAlpha;
         this.backend.candleBodyAlpha = this.candleBodyAlpha;
         this.backend.candleStructureAlpha = this.candleStructureAlpha;
@@ -4126,6 +4354,7 @@ export class NativeRenderer implements IChartRenderer {
                 this.ensureCanvasBacked(l.canvas);
                 l.wasActive = true;
                 l.instance.render(args);
+                this.paintSideStrip(l, args);
                 // Any mounted layer may dim/slim the base painting (chart type or overlay)
                 // — folded this same frame, applied below before the backend paints. Only
                 // layers ON the price pane get a say: one moved to its own pane no longer
@@ -4163,6 +4392,11 @@ export class NativeRenderer implements IChartRenderer {
 
         if (easeLive && liveActual) this.bars[li] = liveActual; // restore the true forming bar
         this.paintedData = true; // scales are real from here on — the chrome-only tier may run
+        if (this.stripsMoved) {
+            // A strip came, went or changed width: other bars are in view.
+            this.stripsMoved = false;
+            this.emitViewportChange();
+        }
     }
 
     /** Build the data→pixel projector user drawings resolve their anchors through. */
@@ -5060,12 +5294,13 @@ export class NativeRenderer implements IChartRenderer {
 
     /** Publish the gutters on the mount container as `--vela-toolbar-gutter` (left,
      *  drawings toolbar) and `--vela-scale-gutter` (right, the full price-scale width
-     *  incl. merged own-scale columns), so host overlays sharing that container (a
+     *  incl. merged own-scale columns and the layers' side strips), so host overlays sharing that container (a
      *  status line, a watermark, a custom legend) can anchor to the plot's edges
      *  without reaching into the renderer's DOM. */
     private publishGutters(): void {
         this.mountContainer?.style.setProperty('--vela-toolbar-gutter', `${this.toolbarGutter}px`);
         this.mountContainer?.style.setProperty('--vela-scale-gutter', `${this.rightAxisW}px`);
+        if (this.settingsButton) this.settingsButton.style.right = `${this.rightAxisW + 10}px`;
     }
 
     /** Publish the price pane's vertical insets as `--vela-price-pane-top` /
@@ -5204,6 +5439,7 @@ export class NativeRenderer implements IChartRenderer {
         // data area drives the coordinate transform so series sit clear of them.
         const shown = this.getVisibleRange();
         this.coords.setSize(Math.max(1, pw - this.rightAxisW), Math.max(1, ph - TIME_AXIS_H), dpr);
+        this.placeStripCanvas();
         // Geometry changed — the retained crosshair {x,y} now points at the wrong
         // bar/price, so drop it (LWC hides the crosshair until the next move).
         this.scene.crosshair = null;

@@ -31,6 +31,38 @@ export function priceTicks(min: number, max: number, target = 6): number[] {
     return out;
 }
 
+/** The least distance between two labels of a price scale that follows rows, px. */
+const ROW_LABEL_PX = 24;
+
+/** Whether a logarithmic window is wide enough (about a decade) for ticks by decade. */
+const spansDecades = (scale: { min: number; max: number; log?: boolean }): boolean => !!scale.log && Math.log10(scale.max) - Math.log10(scale.min) >= 1.1;
+
+/**
+ * Ticks on the edges of rows `step` tall in price, counted from zero: every edge, or one in
+ * 2, 5, 10… where they are too close together to label. Null when no such tick would be of
+ * use (a step that is no positive number, or taller than the window), so the caller keeps
+ * its round numbers.
+ */
+export function rowTicks(scale: { min: number; max: number; log?: boolean }, heightPx: number, step: number): number[] | null {
+    const min = Math.min(scale.min, scale.max);
+    const max = Math.max(scale.min, scale.max);
+    if (!(step > 0) || !Number.isFinite(step) || !(max > min) || !Number.isFinite(max - min) || !(heightPx > 0)) return null;
+    // On a logarithmic scale rows are thinnest at the top of the window.
+    const px = scale.log && min > 0 ? (heightPx * step) / (max * Math.log(max / min)) : (heightPx * step) / (max - min);
+    let every = 0;
+    for (let decade = 1; every === 0 && decade <= 1e12; decade *= 10) {
+        every = [1, 2, 5].map((unit) => unit * decade).find((n) => n * px >= ROW_LABEL_PX) ?? 0;
+    }
+    if (every === 0) return null;
+    const stride = every * step;
+    const near = 1e-9 * (max / stride); // an edge the window ends on is in it, whatever the division leaves
+    const first = Math.ceil(min / stride - near);
+    const last = Math.floor(max / stride + near);
+    if (!(last >= first)) return null;
+    // Multiplied, never added up, and cleared of the digits the multiplication leaves.
+    return Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * stride).toPrecision(12)));
+}
+
 /** Decimals to show for a price, derived from the tick step magnitude. */
 export function priceDecimals(min: number, max: number, target = 6): number {
     if (!(max > min)) return 2;
@@ -133,7 +165,8 @@ export function formatCompactValue(v: number, fmt: ResolvedFormatters = ENGLISH_
  * percent/indexed (the affine price↔percent map keeps the geometry identical to a linear
  * price axis). `format:'volume'` abbreviates the labels (K/M/B) — used for a volume-only pane.
  * `format:'none'` yields no ticks at all — an unscaled pane (content not value-mapped) draws
- * neither labels nor the gridlines that would ride them.
+ * neither labels nor the gridlines that would ride them. `priceStep` puts absolute prices on
+ * the edges of the rows a layer lays out ({@link rowTicks}) instead of round numbers.
  */
 export function paneAxisTicks(
     scale: { min: number; max: number; log?: boolean },
@@ -142,6 +175,7 @@ export function paneAxisTicks(
     mintick?: number,
     format?: 'volume' | 'none',
     fmt: ResolvedFormatters = ENGLISH_FORMAT,
+    priceStep?: number,
 ): Array<{ price: number; label: string }> {
     if (format === 'none') return [];
     if (pct) {
@@ -160,7 +194,8 @@ export function paneAxisTicks(
     if (format === 'volume') {
         return paneTicks(scale, heightPx).map((price) => ({ price, label: formatCompactValue(price, fmt) }));
     }
-    return paneTicks(scale, heightPx).map((price) => ({ price, label: formatPriceLabel(scale, heightPx, price, mintick, fmt) }));
+    const rows = priceStep !== undefined && !spansDecades(scale) ? rowTicks(scale, heightPx, priceStep) : null;
+    return (rows ?? paneTicks(scale, heightPx)).map((price) => ({ price, label: formatPriceLabel(scale, heightPx, price, mintick, fmt) }));
 }
 
 /** Format a single price for an axis chip in the pane's mode (percent / indexed vs absolute; a
@@ -196,7 +231,7 @@ export function formatPriceLabel(
     fmt: ResolvedFormatters = ENGLISH_FORMAT,
     surface: FormatSurface = 'priceAxis',
 ): string {
-    const wideLog = scale.log && Math.log10(scale.max) - Math.log10(scale.min) >= 1.1;
+    const wideLog = spansDecades(scale);
     const valueD = wideLog ? valueDecimals(value) : 0;
     const decimals = wideLog ? (valueD === 0 ? 2 : valueD) : axisDecimals(scale, heightPx, mintick);
     return fmt.price(value, { decimals, mintick, mode: 'price', surface });

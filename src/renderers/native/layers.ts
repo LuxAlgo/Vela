@@ -38,6 +38,10 @@ export interface RendererLayerArgs {
      *  that hover-test set `repaintOnCursor` on their definition so pointer moves repaint
      *  them (only data-tier frames repaint layers otherwise). */
     cursor: { x: number; y: number } | null;
+    /** The pointer over this layer's own side strip ({@link RendererLayerInstance.sideStrip}):
+     *  `x` from the strip's left edge, `y` as in `cursor`. Null or absent anywhere else. A
+     *  layer with `repaintOnCursor` is repainted, canvas and strip, as the pointer moves. */
+    stripCursor?: { x: number; y: number } | null;
     /** The chart's translator: `i18n.t(msg(...))` for text a layer paints, and
      *  `i18n.format` for its numbers and dates, in the chart's locale. */
     i18n: Translator;
@@ -75,6 +79,51 @@ function minOpt(a: number | undefined, b: number | undefined): number | undefine
     return Math.min(a, b);
 }
 
+/** What a side strip is painted with ({@link LayerSideStrip.render}). */
+export interface SideStripArgs extends RendererLayerArgs {
+    /** The strip's width, CSS px: the one asked for, or less on a chart too narrow for it. */
+    width: number;
+    /** The width of each of its columns, left to right, as {@link LayerSideStrip.width} listed
+     *  them. One entry for a strip that asked for a single width. */
+    columns: readonly number[];
+}
+
+/**
+ * A strip of its own a layer keeps to the right of the price scale, beside the prices of
+ * the pane the layer paints on: a column of figures, a profile, a meter. The data area
+ * narrows to make room, so a strip never covers a bar. Strips of several layers sit side by
+ * side, and together take at most a third of the plot.
+ */
+export interface LayerSideStrip {
+    /**
+     * The width wanted now, CSS px; 0 for no strip. A strip of several columns lists the width
+     * of each, left to right, and each can then be resized on its own. Asked on every data frame the layer
+     * takes part in (see {@link RendererLayerInstance.hasContent}). Answer from the layer's
+     * data or settings, never from `coords.width`: the answer changes it. Keep the width
+     * while data is loading, or the chart moves when the data lands.
+     */
+    width(args: RendererLayerArgs): number | readonly number[];
+    /**
+     * Paint the strip, after `render`. The context is cleared, one unit is one CSS pixel,
+     * `x` runs from 0 at the strip's left edge to `args.width`, and `y` is the plot's, so
+     * `coords.priceToY` lines up with the price scale. Painting is clipped to the pane. The
+     * chart background is already behind it.
+     */
+    render(ctx: CanvasRenderingContext2D, args: SideStripArgs): void;
+    /**
+     * Lets the user resize the strip by dragging the left edge of a column: it is the column
+     * to the right of the edge that changes, `column` counting from 0, and the others keep
+     * their width. Called as the drag goes with the width it asks for (whole CSS px, no more
+     * than the chart can give), and once more with `done` when it is let go: the time to save
+     * it. Answer by returning that width, or the nearest one that suits the content, from
+     * `width`. Absent: no edge is a handle.
+     */
+    resize?(width: number, done: boolean, column: number): void;
+    /** The left edge of a column was double-clicked (or double-tapped): go back to a width of
+     *  the layer's choosing. Only for a strip with `resize`. */
+    resetWidth?(column: number): void;
+}
+
 /** One live layer instance (per mounted renderer). */
 export interface RendererLayerInstance {
     /** The renderer created (and owns) this transparent canvas — keep the reference, paint into it. */
@@ -100,6 +149,18 @@ export interface RendererLayerInstance {
      * move that repaints a `repaintOnCursor` layer repaints no base, and does not ask.
      */
     modulateBase?(args: RendererLayerArgs): BasePaintingModulation | null;
+    /**
+     * The height, in price, of the rows this layer lays its content on (a ladder of figures,
+     * a table by price), or null for none. The price labels and the horizontal gridlines of
+     * its pane then sit on whole multiples of it, counted from zero, so every one of them is
+     * the edge of a row. Rows too close together for a label each get one every 2, 5, 10….
+     * Asked on every data frame, like {@link LayerSideStrip.width}; when several layers of a
+     * pane answer, the largest is used. Ignored where the scale does not read in plain prices
+     * (percent, indexed, a logarithmic one over a decade or more).
+     */
+    priceStep?(args: RendererLayerArgs): number | null;
+    /** A strip beside the price scale this layer paints too (see {@link LayerSideStrip}). */
+    readonly sideStrip?: LayerSideStrip;
     /** The renderer unmounted — release everything (the canvas itself is removed by the renderer). */
     destroy?(): void;
 }

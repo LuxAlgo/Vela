@@ -54,6 +54,16 @@ export interface InputControllerDeps {
     endPaneResize?(): void;
     /** Double-click a sub-pane separator → restore the two adjacent panes to an even split. */
     resetPaneSize(y: number): void;
+    /** True when (x,y) sits on the draggable edge of a side strip. `touch` widens the zone to a finger. */
+    stripEdgeAt?(x: number, y: number, touch: boolean): boolean;
+    /** Grab the side-strip edge at (x,y). */
+    beginStripResize?(x: number, y: number, touch: boolean): void;
+    /** Resize the grabbed strip by the TOTAL pixel drag (left ⇒ wider). */
+    stripResizeBy?(dxTotal: number): void;
+    /** The strip edge was released. */
+    endStripResize?(): void;
+    /** Double-click a side-strip edge → the strip goes back to a width of its own. */
+    resetStripWidth?(x: number, y: number, touch: boolean): void;
     /** Double-click the time axis → fit the view to content (same as keyboard `0`). */
     resetView(): void;
     /** Touch long-press on the price or time axis strip (the mobile substitute for a
@@ -110,8 +120,9 @@ const TOUCH_SLOP = 8;
 // release (not the latched mid-gesture travel) means an out-and-back wobble stays a tap.
 const TOUCH_TAP_SLOP = 14;
 // Two clean taps this close together (time and space) are a double-tap — the touch
-// dblclick. The browser never synthesizes dblclick here (the controller owns the touch
-// stream via touch-action:none), so the pairing is detected by hand. 350ms matches the
+// dblclick. Not every browser synthesizes one here (the controller owns the touch stream
+// via touch-action:none), so the pairing is detected by hand, and the dblclick of a browser
+// that does is dropped (see `tapPairedAt`). 350ms matches the
 // platform double-tap windows; 300 was tight enough to drop casual pairs.
 const DOUBLE_TAP_MS = 350;
 const DOUBLE_TAP_SLOP = 30;
@@ -128,10 +139,11 @@ const WHEEL_ZOOM_K = 0.004;
 const WHEEL_PRICE_DRAG_PX = 0.25;
 
 /** Which strip a gesture started over — the data plot, the right price axis, the bottom
- *  time axis, a sub-pane separator (drag to resize the panes above/below it), or one of
+ *  time axis, a sub-pane separator (drag to resize the panes above/below it), the edge of a
+ *  side strip (drag to resize it), or one of
  *  the touch-only modes: a two-finger pinch, long-press crosshair inspection, or a
  *  long-press that opened an axis sheet (no further drag for that gesture). */
-type DragRegion = 'data' | 'price' | 'time' | 'separator' | 'drawing' | 'pinch' | 'crosshair' | 'axis-sheet';
+type DragRegion = 'data' | 'price' | 'time' | 'separator' | 'strip-edge' | 'drawing' | 'pinch' | 'crosshair' | 'axis-sheet';
 
 /**
  * The logical bar + its pixel that a wheel-zoom keeps pinned. `right` (the default)
@@ -258,6 +270,9 @@ export class InputController {
     private lastTapT = 0;
     private lastTapX = 0;
     private lastTapY = 0;
+    // When a pair of taps last acted. The browser may follow it with a dblclick of its own,
+    // which would act again: what toggles would end up where it began.
+    private tapPairedAt = -Infinity;
     // Whether the last two primary presses were claimed by the drawings layer. A double-click
     // is the last press plus the one before it; a tool-driven click pair must never fall through
     // to the pane maximize toggle, even when the tool disarmed itself between the two clicks
@@ -373,9 +388,10 @@ export class InputController {
      *  separator (only when `paneResize`). A separator spans the FULL width (data area + right
      *  scale gutter), so it's checked first and wins over the price-axis strip where they cross —
      *  keeping the divider grabbable all the way across the scale. */
-    regionAt(x: number, y: number): DragRegion {
+    regionAt(x: number, y: number, touch = false): DragRegion {
         const c = this.deps.getCoords();
         if (this.paneResize && y <= c.height && this.deps.paneSeparatorAt(y)) return 'separator';
+        if (this.deps.stripEdgeAt?.(x, y, touch)) return 'strip-edge';
         if (this.axisDrag) {
             if (x > c.width && y <= c.height) return 'price'; // right price-axis strip
             if (y > c.height && x <= c.width) return 'time'; // bottom time-axis strip
@@ -464,11 +480,12 @@ export class InputController {
         this.deps.apply(vp);
         this.startRightOffset = vp.rightOffset;
         this.startBarSpacing = vp.barSpacing;
-        this.region = this.regionAt(x, y);
+        this.region = this.regionAt(x, y, e.pointerType === 'touch');
         this.verticalPan = false;
         this.freePending = false;
         if (this.region === 'price') this.deps.beginPriceScale(x, y);
         else if (this.region === 'separator') this.deps.beginPaneResize(y);
+        else if (this.region === 'strip-edge') this.deps.beginStripResize?.(x, y, e.pointerType === 'touch');
         else if (this.region === 'data') {
             this.verticalPan = this.deps.beginPricePan(y);
             this.freePending = !this.verticalPan && freeMatch;
@@ -588,6 +605,10 @@ export class InputController {
             } else if (this.region === 'separator') {
                 if (Math.abs(y - this.startY) > slop) this.moved = true;
                 this.deps.paneResizeBy(y - this.startY);
+            } else if (this.region === 'strip-edge') {
+                if (Math.abs(x - this.startX) > slop) this.moved = true;
+                // Not before it is a drag: the presses of a double-click must not nudge the width.
+                if (this.moved) this.deps.stripResizeBy?.(x - this.startX);
             } else if (this.region === 'time') {
                 if (Math.abs(x - this.startX) > slop) this.moved = true;
                 // Pin the right edge (keep rightOffset): logicalToX(rightEdge) == width for
@@ -628,7 +649,7 @@ export class InputController {
             // draggable axis-strip cursors.
             const drawCursor = this.deps.drawingsCursor?.(x, y);
             const r = this.regionAt(x, y);
-            this.el.style.cursor = drawCursor ?? (r === 'price' ? 'ns-resize' : r === 'time' ? 'ew-resize' : r === 'separator' ? 'row-resize' : '');
+            this.el.style.cursor = drawCursor ?? (r === 'price' ? 'ns-resize' : r === 'time' ? 'ew-resize' : r === 'separator' ? 'row-resize' : r === 'strip-edge' ? 'col-resize' : '');
             // Forward hover moves so the drawings layer can advance a placing ghost
             // (placing is click-based, so the cursor follow happens with no button down).
             if (this.drawings) this.deps.drawingsPointerMove?.(x, y, this.snapMode(e), e.shiftKey, e.ctrlKey || e.metaKey);
@@ -683,6 +704,8 @@ export class InputController {
             this.deps.drawingsPointerUp?.(x, y, this.snapMode(e));
         } else if (this.dragging && this.region === 'separator') {
             this.deps.endPaneResize?.();
+        } else if (this.dragging && this.region === 'strip-edge') {
+            this.deps.endStripResize?.();
         } else if (tapRelease && this.region === 'data' && e.button === 0) {
             this.deps.onClick(x, y);
         } else if (this.dragging && this.region === 'data' && wasTouch) {
@@ -695,7 +718,7 @@ export class InputController {
             }
         }
         // A clean touch release is a tap — feed the double-tap pairing (touch has no
-        // native dblclick here). Checked before endGesture clears the flags.
+        // dependable dblclick here). Checked before endGesture clears the flags.
         const wasTap = wasTouch && tapRelease;
         this.endGesture(e);
         // A finger leaves no resting cursor behind — clear the crosshair a pan/tap drew.
@@ -708,11 +731,12 @@ export class InputController {
     private registerTap(t: number, x: number, y: number): void {
         const paired = this.lastTapT > 0 && t - this.lastTapT <= DOUBLE_TAP_MS && Math.hypot(x - this.lastTapX, y - this.lastTapY) <= DOUBLE_TAP_SLOP;
         if (paired) {
+            this.tapPairedAt = t;
             this.lastTapT = 0; // a triple tap starts a fresh pair, not two doubles
             // Route by the FIRST tap: that one was aimed; the second is the sloppier
             // confirmation and can drift onto a neighboring region (a separator band,
             // an axis strip) and mis-route the pair.
-            this.doubleActivate(this.lastTapX, this.lastTapY);
+            this.doubleActivate(this.lastTapX, this.lastTapY, true);
             return;
         }
         this.lastTapT = t;
@@ -742,8 +766,9 @@ export class InputController {
     /** Drop the gesture in flight where it is: no click, no fling, no stuck `dragging`. */
     private abandonGesture(e: PointerEvent, touch: boolean): void {
         if (this.region === 'drawing' && !Number.isNaN(this.cursorX)) this.deps.drawingsPointerUp?.(this.cursorX, this.cursorY, this.snapMode(e));
-        // A cancelled separator drag keeps the sizes it reached, so it still reports them.
+        // A cancelled separator or strip-edge drag keeps the size it reached, so it still reports it.
         if (this.region === 'separator') this.deps.endPaneResize?.();
+        if (this.region === 'strip-edge') this.deps.endStripResize?.();
         if (this.region === 'crosshair' || touch) this.deps.onPointerMove(null, null);
         this.endGesture(e);
     }
@@ -777,16 +802,18 @@ export class InputController {
     };
 
     private readonly onDblClick = (e: MouseEvent): void => {
+        if (e.timeStamp - this.tapPairedAt < DOUBLE_TAP_MS) return;
         const { x, y } = this.local(e);
         this.doubleActivate(x, y);
     };
 
     /** Shared double-click / double-tap routing, by the region under the point. */
-    private doubleActivate(x: number, y: number): void {
+    private doubleActivate(x: number, y: number, touch = false): void {
         // A drawing double-click opens its settings — suppress the view/scale reset.
         if (this.drawings && this.deps.drawingsDblClick?.(x, y)) return;
-        const region = this.regionAt(x, y);
+        const region = this.regionAt(x, y, touch);
         if (region === 'price') this.deps.resetPriceScale(x, y);
+        else if (region === 'strip-edge') this.deps.resetStripWidth?.(x, y, touch);
         else if (region === 'separator') this.deps.resetPaneSize(y);
         else if (region === 'time') this.deps.resetView(); // fit-to-content on the time axis
         else if (this.lastPressDrawing || this.prevPressDrawing) return; // drawing interaction, not a pane gesture
@@ -801,7 +828,8 @@ export class InputController {
         // axis drag: scroll down expands the span (zoom out), scroll up compresses it
         // (zoom in). Each notch is an independent micro-drag (grab, rescale, release),
         // so consecutive notches compound from the live window.
-        if (this.regionAt(x, y) === 'price' && e.deltaY !== 0) {
+        const over = this.regionAt(x, y);
+        if ((over === 'price' || (over === 'strip-edge' && this.axisDrag)) && e.deltaY !== 0) {
             this.deps.beginPriceScale(x, y);
             this.deps.priceScaleBy(e.deltaY * WHEEL_PRICE_DRAG_PX);
             return;

@@ -103,6 +103,10 @@ export interface PaneNode {
      *  fractions of the pane's height, drawn instead of price ticks). Recomputed per
      *  autoscale pass alongside {@link axisFormat}. */
     axisBands?: PaneAxisBand[];
+    /** The height, in price, of the rows a renderer layer lays out on this pane: its price
+     *  ticks sit on whole multiples of it. Asked of the layers on every data frame.
+     *  Undefined ⇒ the ticks are round numbers. */
+    priceStep?: number;
     /** This STUDY pane's own axis mode — `'price'` (absolute) or `'percent'` (change vs its
      *  own `percentBaseline`). The PRICE pane instead follows the scene-level `scaleMode`
      *  (persisted chart setting), so every pane's scale is independent. Undefined ⇒ `'price'`. */
