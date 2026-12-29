@@ -55,4 +55,49 @@ describe('captureVantageContext', () => {
 
         expect(source[0]!.close).toBe(2);
     });
+
+    it('copies nested market and chart snapshots', () => {
+        const market = { symbol: 'TEST', timeframe: 'D', offline: false };
+        const replay = { active: false, playing: false, cursorTime: null, remaining: 0, nextTime: null, intervalMs: 1000 };
+        const facts = { mintick: 0.01, volume: true, ohlc: true };
+        const drawing = [{
+            id: 'd1',
+            type: 'hline',
+            paneId: 'pane',
+            anchors: [{ time: 1000, price: 10 }],
+            style: {},
+            locked: false,
+            visible: true,
+            zIndex: 1,
+            createdAt: 1000,
+        }];
+        const chart = {
+            bars: () => [],
+            market,
+            data: { resolve: () => null },
+            symbolFacts: () => facts,
+            getVisibleRange: () => ({ from: 1000, to: 2000 }),
+            replay: { state: replay },
+            indicators: () => [],
+            drawings: { all: () => drawing },
+            inspect: () => ({
+                indicators: [],
+                totals: { panes: 1, series: 0, fills: 0, backgrounds: 0, priceLines: 0, lines: 0, boxes: 0, labels: 0, polylines: 0, linefills: 0, tables: 0, barColors: 0, trades: 0, forcedOverlay: 0 },
+            }),
+            renderer: { dataWindowReadout: () => ({ date: '2026-01-01', time: '12:00', ohlc: null, groups: [] }) },
+        } as unknown as Vela;
+
+        const snapshot = captureVantageContext(chart);
+        snapshot.market.symbol = 'MUTATED';
+        snapshot.replay.remaining = 99;
+        snapshot.symbolFacts!.mintick = 1;
+        snapshot.visibleRange!.from = 9999;
+        snapshot.drawings[0]!.anchors[0]!.price = 999;
+        snapshot.dataWindow!.date = 'MUTATED';
+
+        expect(market.symbol).toBe('TEST');
+        expect(replay.remaining).toBe(0);
+        expect(facts.mintick).toBe(0.01);
+        expect(drawing[0]!.anchors[0]!.price).toBe(10);
+    });
 });

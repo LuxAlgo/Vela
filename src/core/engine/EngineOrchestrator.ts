@@ -783,7 +783,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
      *  applied: callers receive the provider-neutral OHLCV source. */
     chartBars(limit?: number): OHLCV[] {
         const bars = this.rawBars.map((bar) => ({ ...bar }));
-        return limit === undefined ? bars : bars.slice(-Math.max(0, limit));
+        if (limit === undefined || limit === Infinity) return bars;
+        if (!Number.isFinite(limit) || limit <= 0) return [];
+        return bars.slice(-Math.floor(limit));
     }
 
     /**

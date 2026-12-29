@@ -23,4 +23,25 @@ describe('validateVantageBars', () => {
             expect.arrayContaining(['invalid-ohlc', 'out-of-order', 'duplicate-time']),
         );
     });
+
+    it('accepts sequenced bars with the same timestamp', () => {
+        const result = validateVantageBars([
+            { time: 1000, seq: 1, open: 10, high: 12, low: 9, close: 11 },
+            { time: 1000, seq: 2, open: 11, high: 13, low: 10, close: 12 },
+        ]);
+        expect(result.valid).toBe(true);
+        expect(result.issues).toEqual([]);
+    });
+
+    it('rejects duplicate and descending sequence identities', () => {
+        const result = validateVantageBars([
+            { time: 1000, seq: 2, open: 10, high: 12, low: 9, close: 11 },
+            { time: 1000, seq: 2, open: 11, high: 13, low: 10, close: 12 },
+            { time: 1000, seq: 1, open: 12, high: 14, low: 11, close: 13 },
+        ]);
+        expect(result.valid).toBe(false);
+        expect(result.issues.map((issue) => issue.code)).toEqual(
+            expect.arrayContaining(['duplicate-time', 'out-of-order']),
+        );
+    });
 });

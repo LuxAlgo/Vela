@@ -4,6 +4,7 @@ import type { VantageDataIssue, VantageDataValidation } from './types';
 export function validateVantageBars(bars: readonly OHLCV[]): VantageDataValidation {
     const issues: VantageDataIssue[] = [];
     const seen = new Set<number>();
+    const seenSequences = new Set<string>();
     let closedBars = 0;
 
     bars.forEach((bar, index) => {
@@ -15,11 +16,24 @@ export function validateVantageBars(bars: readonly OHLCV[]): VantageDataValidati
         } else if (bar.high < bar.low || bar.high < bar.open || bar.high < bar.close || bar.low > bar.open || bar.low > bar.close) {
             issues.push({ code: 'invalid-ohlc', index, message: 'The bar violates basic OHLC relationships.' });
         }
-        if (seen.has(bar.time)) {
+        const identity = `${bar.time}:${bar.seq ?? ''}`;
+        if (bar.seq === undefined && seen.has(bar.time)) {
             issues.push({ code: 'duplicate-time', index, message: 'More than one bar opens at the same timestamp.' });
         }
+        if (bar.seq !== undefined && seenSequences.has(identity)) {
+            issues.push({ code: 'duplicate-time', index, message: 'More than one bar uses the same timestamp and sequence.' });
+        }
         seen.add(bar.time);
-        if (index > 0 && bar.time <= bars[index - 1]!.time) {
+        seenSequences.add(identity);
+        const previous = index > 0 ? bars[index - 1]! : null;
+        const outOfTime = previous !== null && (
+            bar.time < previous.time ||
+            (bar.time === previous.time &&
+                bar.seq !== undefined &&
+                previous.seq !== undefined &&
+                bar.seq <= previous.seq)
+        );
+        if (outOfTime) {
             issues.push({ code: 'out-of-order', index, message: 'Bars are not strictly ordered by open time.' });
         }
         closedBars += 1;
