@@ -198,13 +198,14 @@ create: () => ({
     mount(canvas) { /* … */ },
     render(args) { /* the layer's own canvas, over the bars, as ever */ },
     sideStrip: {
-        width: ({ data }) => (data ? 72 : 0),      // CSS px wanted now; 0 = no strip
+        width: ({ data }) => (data ? 72 : 0),      // CSS px wanted now; 0 = no strip.
+                                                   // [72, 90] for a strip of two columns
         render(ctx, { data, coords, scale, bounds, width, theme, stripCursor }) {
             // x: 0 at the strip's left edge to `width`. y: the plot's, as on the canvas:
             //   coords.priceToY(price, scale, bounds) lines up with the price scale.
         },
-        resize(width, done) { /* optional: the user dragged its edge */ },
-        resetWidth() { /* optional: they double-clicked it */ },
+        resize(width, done, column) { /* optional: the user dragged an edge */ },
+        resetWidth(column) { /* optional: they double-clicked it */ },
     },
 }),
 ```
@@ -215,17 +216,19 @@ create: () => ({
   changes. Keep the width while data is loading, so the chart does not move when it lands.
 - **`render`** gets a cleared context, clipped to the strip and the pane, over the chart's
   background. `args.width` is the width asked for, or less on a narrow chart: strips share
-  at most a third of the plot, and shrink alike when they ask for more.
+  at most a third of the plot, and shrink alike when they ask for more. `args.columns` has
+  the width given to each column, for a strip that listed several.
 - **`args.stripCursor`** is the pointer over the layer's own strip, `x` from its left edge
   (`args.cursor` is null there). It is in the args of the layer's `render` too, so a card
   that does not fit in the strip can be painted on the canvas beside it. Pointer moves
   repaint the strip when the definition sets `repaintOnCursor`.
-- **`resize(width, done)`** makes the strip's left edge a handle: the pointer over it turns
-  into a resize arrow and the line lights up. It is called as the drag goes with the width
-  asked for, which never exceeds what the chart can give, and once more with `done` when the
-  edge is let go. Return that width from `width`, held to what suits the content, and save it
-  when `done`. **`resetWidth()`** is the double-click on the edge. Leave both out for a strip
-  of a fixed width.
+- **`resize(width, done, column)`** makes the left edge of each column a handle: the pointer
+  over it turns into a resize arrow and the line lights up. An edge resizes the column to its
+  right, `column` counting from 0, and the others keep their width. It is called as the drag
+  goes with the width asked for, which never exceeds what the chart can give, and once more
+  with `done` when the edge is let go. Return that width from `width`, held to what suits the
+  content, and save it when `done`. **`resetWidth(column)`** is the double-click on the edge.
+  Leave both out for a strip of a fixed width.
 - **`priceStep(args)`** (instance, beside `sideStrip`) is the height, in price, of the rows
   the layer lays out. The price labels and the horizontal gridlines of its pane then sit on
   the edges of those rows, counted from zero, instead of on round numbers: with rows of 0.4

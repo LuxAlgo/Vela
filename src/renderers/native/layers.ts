@@ -83,6 +83,9 @@ function minOpt(a: number | undefined, b: number | undefined): number | undefine
 export interface SideStripArgs extends RendererLayerArgs {
     /** The strip's width, CSS px: the one asked for, or less on a chart too narrow for it. */
     width: number;
+    /** The width of each of its columns, left to right, as {@link LayerSideStrip.width} listed
+     *  them. One entry for a strip that asked for a single width. */
+    columns: readonly number[];
 }
 
 /**
@@ -93,12 +96,13 @@ export interface SideStripArgs extends RendererLayerArgs {
  */
 export interface LayerSideStrip {
     /**
-     * The width wanted now, CSS px; 0 for no strip. Asked on every data frame the layer
+     * The width wanted now, CSS px; 0 for no strip. A strip of several columns lists the width
+     * of each, left to right, and each can then be resized on its own. Asked on every data frame the layer
      * takes part in (see {@link RendererLayerInstance.hasContent}). Answer from the layer's
      * data or settings, never from `coords.width`: the answer changes it. Keep the width
      * while data is loading, or the chart moves when the data lands.
      */
-    width(args: RendererLayerArgs): number;
+    width(args: RendererLayerArgs): number | readonly number[];
     /**
      * Paint the strip, after `render`. The context is cleared, one unit is one CSS pixel,
      * `x` runs from 0 at the strip's left edge to `args.width`, and `y` is the plot's, so
@@ -107,15 +111,17 @@ export interface LayerSideStrip {
      */
     render(ctx: CanvasRenderingContext2D, args: SideStripArgs): void;
     /**
-     * Lets the user resize the strip by dragging its left edge. Called as the drag goes with
-     * the width it asks for (whole CSS px, no more than the chart can give), and once more
-     * with `done` when it is let go: the time to save it. Answer by returning that width, or
-     * the nearest one that suits the content, from `width`. Absent: the edge is not a handle.
+     * Lets the user resize the strip by dragging the left edge of a column: it is the column
+     * to the right of the edge that changes, `column` counting from 0, and the others keep
+     * their width. Called as the drag goes with the width it asks for (whole CSS px, no more
+     * than the chart can give), and once more with `done` when it is let go: the time to save
+     * it. Answer by returning that width, or the nearest one that suits the content, from
+     * `width`. Absent: no edge is a handle.
      */
-    resize?(width: number, done: boolean): void;
-    /** The left edge was double-clicked (or double-tapped): go back to a width of the layer's
-     *  choosing. Only for a strip with `resize`. */
-    resetWidth?(): void;
+    resize?(width: number, done: boolean, column: number): void;
+    /** The left edge of a column was double-clicked (or double-tapped): go back to a width of
+     *  the layer's choosing. Only for a strip with `resize`. */
+    resetWidth?(column: number): void;
 }
 
 /** One live layer instance (per mounted renderer). */
