@@ -2,6 +2,26 @@
 
 All notable changes to Vela, newest first.
 
+## [0.11.9]
+
+### Added
+
+- **Put the topbar, the drawing toolbar or the bottom bar in your own layout.** The new `barHosts` option of `VelaWorkspace` mounts any of the three in an element of your page, such as the tab row of a docking layout, and the charts take the room it leaves. `ws.setBarHost('topbar', element)` moves a bar while the chart runs, and `null` brings it back. It stays the same bar: your composition, plugin buttons, shortcuts, theme and language go along, and its menus open over the page. Plugins reach the topbar with `ctx.topbar.element()`.
+
+### Changed
+
+- **Dialogs open over the page instead of inside their chart.** Chart, indicator and drawing settings were held inside the chart or the workspace they came from, so in a small panel part of the dialog, buttons included, was cut off. They now show whole wherever the chart sits, like the symbol search and the indicator picker, and those two no longer get cut off by docking and grid layouts either. Each dialog still acts on the chart that opened it. On the mobile layout, a dialog of a small chart on a wide page opens as a phone-sized card.
+
+### Fixed
+
+- **Panels and lists open next to their button in docking and grid layouts.** In a layout that positions its panels with CSS transforms or containment, a color picker, a select list or a plugin's panel could open far from its button, or out of sight.
+- **Help tips in settings show in full.** The tip of an ⓘ mark was cut off at the edge of the chart when the dialog reached past it.
+- **Resizing the chart no longer ends a drawing edit.** Any change in the chart's size used to close an open drawing's toolbar and settings, and end an inline text edit. On a phone, the on-screen keyboard resizes the chart, so the settings could close before anything was typed. They now stay open, and move back into view if the new size leaves them out of it.
+- **A reloaded layout keeps every indicator on its side of the candles.** Where an indicator sits over or under the candles was saved under an id that each load hands out anew, so after a reload a heatmap could take another one's place and cover the candles. The place is now saved with the indicator itself (`z` on its entry of the chart's `indicators.natives`). Layouts saved before open with their indicators in their default places.
+- **An action of the phone's menu can open a sheet.** The menu ran the action, then closed, and closed the sheet with it.
+- **Picking a symbol with Enter closes the search.** The key press that picked the symbol went on to the button that focus returned to, and opened the search again.
+- **A resized chart tells its visible range.** Making the chart wider brings older bars into view, and nothing was announced: an indicator that loads what is on screen left them empty until the next pan or zoom.
+
 ## [0.11.8]
 
 ### Fixed

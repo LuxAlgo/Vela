@@ -14,6 +14,7 @@ import { injectStyles as injectSheet } from '../lib/styles';
 import { announceSurface } from '../lib/surface-events';
 import { holdForExit, type SurfaceExit } from '../lib/surface-exit';
 import { nextUid, normalizeProps, runMachine, spreadProps, type HandleOf } from '../lib/zag';
+import { lowerLayers, phoneFill, raiseIfHeldBack } from '../lib/page-layer';
 import { closeOpenPopovers, eventDismissedPopover, isPopoverOpen } from './popover';
 
 export interface DialogControllerOptions {
@@ -71,7 +72,8 @@ export interface DialogOptions extends DialogControllerOptions {
     dimBackdrop?: boolean;
     /** Vertical placement of the card. Default `top` (current 10vh pad). */
     align?: 'top' | 'center';
-    /** Pin the overlay to `host` (absolute) instead of the viewport (fixed). */
+    /** Pin the overlay to `host` (absolute) instead of the viewport (fixed). A contained dialog
+     *  is no larger than its host: leave it out for one that must show whole from a small panel. */
     contained?: boolean;
     /** Footer pinned below the scrollable body. */
     footer?: Node | ((el: HTMLElement) => void);
@@ -95,7 +97,7 @@ export type DialogProps = DialogOptions;
 const CLOSE = msg('ui.dialog.close', 'Close');
 
 const injectStyles = defineStyles(
-    'vela-ui-dialog-5',
+    'vela-ui-dialog-6',
     css`
         @layer vela.ui {
             [data-slot='dialog-backdrop'] {
@@ -111,7 +113,7 @@ const injectStyles = defineStyles(
                 &[data-contained] {
                     position: absolute;
                 }
-                &:is([data-layout='mobile'] *) {
+                &:is([data-layout='mobile'] *):not([data-fill='screen'], [data-fill='card']) {
                     position: absolute;
                 }
             }
@@ -121,11 +123,16 @@ const injectStyles = defineStyles(
                 display: flex;
                 align-items: flex-start;
                 justify-content: center;
-                padding-top: 10vh;
+                padding: 10vh 0 0;
                 z-index: ${t.z.dialog};
 
                 &[data-contained] {
                     position: absolute;
+                }
+                /* What opened from the dialog mounts beside its panel (layerHost). The machine turns
+                   the pointer off on a non-modal dialog's layer, for its panel alone to turn back on. */
+                & > :not([data-slot='dialog-content']) {
+                    pointer-events: auto;
                 }
                 &[data-align='center'] {
                     align-items: center;
@@ -138,6 +145,15 @@ const injectStyles = defineStyles(
                     position: absolute;
                     padding: 0;
                     align-items: stretch;
+                }
+                /* A shell that is only a part of the page (phoneFill in page-layer.ts): the screen
+                   on a phone, a phone-sized card on a page with room for one. */
+                &[data-fill='screen']:is([data-layout='mobile'] *) {
+                    position: fixed;
+                }
+                &[data-fill='card']:is([data-layout='mobile'] *) {
+                    position: fixed;
+                    padding: max(24px, calc(50vh - 340px)) max(24px, calc(50vw - 220px));
                 }
             }
             [data-slot='dialog-header'] {
@@ -263,6 +279,10 @@ const injectStyles = defineStyles(
                     flex: 1 1 auto;
                     border: none;
                     border-radius: 0;
+                }
+                &:is([data-fill='card'] > *):is([data-layout='mobile'] *) {
+                    border: 1px solid ${t.border.strong};
+                    border-radius: ${dialogDef.vars.radius};
                 }
             }
             @keyframes vela-dialog-in {
@@ -439,6 +459,7 @@ export class Dialog {
                     host.append(this.backdrop, this.positioner);
                 }
                 this.setShown(true);
+                if (!this.wasOpen) this.spreadOverPage();
             } else if (closing) {
                 this.holdExit();
             } else if (!this.exit) {
@@ -459,6 +480,20 @@ export class Dialog {
     private setShown(shown: boolean): void {
         this.backdrop.style.display = shown ? '' : 'none';
         this.positioner.style.display = shown ? '' : 'none';
+        if (!shown) lowerLayers([this.backdrop, this.positioner]);
+    }
+
+    /** Open over the page, whatever the chart sits in. A contained dialog stays in its host. */
+    private spreadOverPage(): void {
+        if (this.positioner.dataset.contained !== undefined) return;
+        const layers = [this.backdrop, this.positioner];
+        const phone = this.positioner.closest<HTMLElement>('[data-layout="mobile"]');
+        const fill = phone && phoneFill(phone);
+        for (const el of layers) {
+            if (fill) el.dataset.fill = fill;
+            else delete el.dataset.fill;
+        }
+        if (fill !== 'shell') raiseIfHeldBack(layers, this.panel);
     }
 
     /** Keep the just-closed dialog up through its exit animation, then hide it — or

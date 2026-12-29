@@ -86,6 +86,8 @@ import {
 } from './layouts';
 import { SplitterLayer, evenTracks } from './splitters';
 import { compositeLayoutScreenshot, tilesFromCellRects, triggerPngDownload, type LayoutShotTile } from './screenshot';
+import { layerHost } from '@luxalgo/vela-ui/page-layer';
+import { BarOutposts, type WorkspaceBar } from './bar-outposts';
 import { injectChromeStyles } from '../ui/chromeStyles';
 import { css } from '@luxalgo/vela-ui/css';
 import { t } from '@luxalgo/vela-ui/t';
@@ -121,6 +123,11 @@ export interface VelaWorkspaceOptions extends Omit<VelaOptions, 'height'>, VelaS
      *  cell (per-cell in-chart bars stay hidden either way; a `drawings` object still
      *  configures tools/persistence per cell). Default true. */
     drawingToolbar?: boolean;
+    /** Mount a bar in an element of the page instead of in the shell: `topbar`,
+     *  `drawingToolbar` or `bottombar`, each an element or a selector. The bar keeps acting on
+     *  this workspace, in its theme and language, and the charts take the room it left. Change
+     *  it at runtime with `ws.setBarHost(bar, host)`. */
+    barHosts?: Partial<Record<WorkspaceBar, HTMLElement | string>>;
     /** Sync links between cells: per kind, `true` = all cells, or a `{cellId: group}`
      *  record (only same-group cells follow each other). `crosshair` mirrors the
      *  pointer time as ghost crosshairs on the followers (also toggleable from the
@@ -208,7 +215,7 @@ const CSS = css`@layer vela.chrome {
 [data-vela-regions] > .vela-ws-column { grid-area: 1 / 3 / 6 / 4; position: relative; display: flex; min-height: 0; }
 [data-vela-regions] > .vela-ws-edge { grid-area: 1 / 4 / 6 / 5; position: relative; display: flex; min-height: 0; }
 /* The sidebar hosts the panel toggles on the desktop layout; the topbar's group steps aside. */
-.vela-workspace[data-vela-sidebar]:not([data-layout='mobile']) .vela-widget-panels { display: none; }
+:is(.vela-workspace, .vela-ws-outpost)[data-vela-sidebar]:not([data-layout='mobile']) .vela-widget-panels { display: none; }
 /* Covering, the strip takes the area (the chart column and the drawing toolbar) whatever
    height it set itself while docked. */
 [data-vela-regions] > [data-vela-cover] { grid-area: 1 / 1 / 5 / 3; z-index: 30; min-height: 0; min-width: 0; height: auto !important; max-height: none !important; align-self: stretch; }
@@ -535,6 +542,7 @@ export class VelaWorkspace {
     private readonly topbarItems: TopbarItems = {
         isVisible: (id) => this.topbarVisible(id),
         setVisible: (id, visible) => this.setTopbarItemVisible(id, visible),
+        element: () => this.topbar.el,
     };
     private dockView: PanelDockView | null = null;
     /** The right-edge toolbar (`sidebar` option), or null when the shell has none. */
@@ -581,6 +589,8 @@ export class VelaWorkspace {
     /** Explicit workspace-level suspend state (`ws.suspend()` / `ws.resume()`). */
     private suspendedFlag = false;
     private readonly onRootKeydown = (ev: KeyboardEvent): void => this.routeTyping(ev);
+    /** The bars mounted elsewhere on the page. */
+    private readonly outposts: BarOutposts;
     /** Follows the shell's surfaces as they open and close. Side panels are left out: Esc
      *  does not close them. */
     private readonly onSurface = (ev: Event): void => {
@@ -597,7 +607,7 @@ export class VelaWorkspace {
         if (!this.fullscreenOn || ev.key !== 'Escape' || ev.repeat || ev.defaultPrevented) return;
         const target = ev.target as Node | null;
         // Focus in the shell, or nowhere at all. A key typed elsewhere on the page is the page's.
-        if (target !== this.root.ownerDocument.body && !(target && this.root.contains(target))) return;
+        if (target !== this.root.ownerDocument.body && !this.owns(target)) return;
         if (!this.escapeIsSpent(ev)) this.setFullscreen(false);
     };
     /** The `symbolMenuFromKey` option: a bare letter opens symbol search. */
@@ -675,6 +685,15 @@ export class VelaWorkspace {
         this.root.className = 'vela-workspace';
         ensureUIHost(this.root, resolveTheme(opts.theme));
         this.applyRootAttributes();
+        this.outposts = new BarOutposts({
+            root: this.root,
+            theme: () => resolveTheme(this.opts.theme),
+            onKeydown: (ev) => {
+                this.keymap.handleKeydown(ev);
+                this.onRootKeydown(ev);
+            },
+            onSurface: this.onSurface,
+        });
 
         // ONE shared feed: providers registered once; every cell's `chart.data` operates
         // on the same registry, symbol index, and closed-bar cache.
@@ -1047,6 +1066,7 @@ export class VelaWorkspace {
         } else {
             this.manifestSettled = true; // nothing will ever resolve — settled empty from the start
         }
+        for (const [bar, host] of Object.entries(opts.barHosts ?? {})) if (host) this.setBarHost(bar as WorkspaceBar, host);
         this.mountAttachments();
         this.projectDrawToolbar(); // the context the actions' gates read exists from here
         this.sidebar?.activate();
@@ -1197,6 +1217,7 @@ export class VelaWorkspace {
         const patch = typeof next === 'string' ? { locale: next } : pickLocalization(next);
         this.localeState.update(patch);
         this.applyRootAttributes();
+        this.outposts.sync();
         for (const cell of this.cellsById.values()) {
             cell.chart.setLocale(patch);
             cell.relocalize();
@@ -1593,6 +1614,7 @@ export class VelaWorkspace {
         const t = resolveTheme(theme);
         this.opts.theme = theme;
         ensureUIHost(this.root, t); // token re-write re-skins all token-driven chrome in place
+        this.outposts.sync();
         this.drawToolbar?.setTheme(t);
         if (this.attributionMark) applyAttributionMarkTheme(this.attributionMark, t.background);
         // Each cell's own `setTheme` no-ops once the theme already matches, so the
@@ -1699,7 +1721,7 @@ export class VelaWorkspace {
         if (on) {
             // Focus inside the shell may sit on a button about to hide with its bar, and keys
             // only reach the keymap from inside the shell. Focus elsewhere on the page stays.
-            const focusInside = this.root.contains(doc.activeElement);
+            const focusInside = this.owns(doc.activeElement);
             this.root.dataset.fullscreen = '1';
             this.fullscreenPanel = this.dock.openId;
             if (this.fullscreenPanel) this.dock.toggle(this.fullscreenPanel, false);
@@ -1717,6 +1739,32 @@ export class VelaWorkspace {
         this.events.emit('fullscreen:changed', { on });
     }
 
+    /** Whether `node` is part of this shell, in its root or in a bar mounted elsewhere. */
+    private owns(node: Node | null): boolean {
+        return node !== null && (this.root.contains(node) || this.outposts.contains(node));
+    }
+
+    /**
+     * Mount a bar in `host`, an element or a selector anywhere on the page, or bring it back to
+     * its place in the shell with `null`. The bar moves as it is: what a plugin added to it,
+     * its state and its menus go along, and it can move again at any time. Its theme, language
+     * and layout mode stay the shell's, so on the mobile layout a bar the mobile chrome replaces
+     * is hidden there too. Does nothing for a bar this workspace was built without.
+     */
+    setBarHost(bar: WorkspaceBar, host: HTMLElement | string | null): void {
+        if (this.destroyed) return;
+        const el = { topbar: this.topbar.el, drawingToolbar: this.toolbarHost, bottombar: this.bottombar?.el ?? null }[bar];
+        if (!el) return;
+        if (host === null) {
+            this.outposts.recall(bar);
+            this.placeToolbar(); // the shell may have changed its layout meanwhile
+            return;
+        }
+        const target = typeof host === 'string' ? this.root.ownerDocument.querySelector<HTMLElement>(host) : host;
+        if (target) this.outposts.send(bar, el, target);
+        else console.warn(`[vela] setBarHost: no element matches "${String(host)}", the ${bar} stays where it is`);
+    }
+
     /** The key and the topbar button. Entering says how to leave: the button hides with its bar. */
     private toggleFullscreen(): void {
         const on = !this.fullscreenOn;
@@ -1731,7 +1779,7 @@ export class VelaWorkspace {
         // its. One AROUND the shell is the page showing the charts in it, and takes nothing.
         const target = ev.target as Partial<Element> | null;
         const holder = typeof target?.closest === 'function' ? target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') : null;
-        if (holder && holder !== this.root && this.root.contains(holder)) return true;
+        if (holder && holder !== this.root && this.owns(holder)) return true;
         // A surface destroyed while open never announced its close.
         for (const el of this.openSurfaces) if (!el.isConnected) this.openSurfaces.delete(el);
         if (this.openSurfaces.size > 0) return true;
@@ -1902,6 +1950,7 @@ export class VelaWorkspace {
         this.shortcutsHelp?.destroy();
         this.toastHost.destroy();
         this.toaster.destroy();
+        this.outposts.destroy();
         this.alertsMenu?.destroy();
         this.glider.stop();
         sharedBarStore.retain(new Set(), this); // release OUR declaration only — other shells on the page keep theirs
@@ -3206,6 +3255,7 @@ export class VelaWorkspace {
      *  change). Close the open surfaces — a desktop card must not linger over the
      *  mobile chrome (and vice versa) — and re-present every cell's own chrome. */
     private onLayoutModeChange(mode: LayoutMode): void {
+        this.outposts.sync();
         if (mode === 'mobile') this.setFullscreen(false); // a touch layout has no key to leave with
         this.symbolPicker.close();
         this.comparePicker?.close();
@@ -3427,7 +3477,7 @@ export class VelaWorkspace {
               }))
             : [{ id: 'none', label: this.t(TEXT.noAlerts), disabled: true }];
         this.alertsMenu = new DropdownMenu({
-            host: this.root,
+            host: layerHost(anchor, this.root),
             items,
             onSelect: (id) => {
                 const alert = this.alerts[Number(id)];

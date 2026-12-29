@@ -1,3 +1,4 @@
+import { layerHost } from '@luxalgo/vela-ui/page-layer';
 import type { VelaTheme } from '../../../core/options';
 import type { DrawingTypeKey, SnapMode } from '../../../core/drawings';
 import type { ToolbarDefinition, ToolGroup, ToolSection } from '../../../core/drawings';
@@ -537,10 +538,11 @@ export class DrawingToolbar {
         // The flyout is hosted OUTSIDE the bar root (it must escape its overflow), so it
         // carries its own copy of the tokens.
         applyChromeTokens(fly, t);
-        this.host.appendChild(fly);
+        const host = layerHost(cell, this.host);
+        host.appendChild(fly);
         const r = cell.getBoundingClientRect();
         const rootR = this.root.getBoundingClientRect();
-        const hostR = this.host.getBoundingClientRect();
+        const hostR = host.getBoundingClientRect();
         const top = r.top - hostR.top;
         fly.style.left = `${rootR.right - hostR.left + FLYOUT_GAP}px`;
         fly.style.top = `${top}px`;

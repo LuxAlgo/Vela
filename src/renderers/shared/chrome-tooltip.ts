@@ -4,6 +4,7 @@
 // the tip carries its own tokens (`applyChromeTokens`) like the rest of the in-chart
 // chrome. Native `title` tooltips are banned here for the same reason they are banned on
 // the widget chrome: they look foreign and cannot be themed.
+import { layerHost } from '@luxalgo/vela-ui/page-layer';
 import type { VelaTheme } from '../../core/options';
 import { iconAt } from '../../core/icons';
 import { applyChromeTokens } from './theme-tokens';
@@ -57,10 +58,13 @@ export function attachChromeTooltip(anchor: HTMLElement, opts: ChromeTooltipOpti
             'font:var(--vela-font-size-md) var(--vela-font);' +
             (opts.wrap ? 'max-width:260px;' : 'white-space:nowrap;');
         applyChromeTokens(tip, opts.theme());
-        opts.host.appendChild(tip);
+        // Inside a dialog the tip belongs to its layer, which spans the page: in the plot it
+        // would be clipped as soon as the dialog reaches past the chart.
+        const host = layerHost(anchor, opts.host);
+        host.appendChild(tip);
 
         const a = anchor.getBoundingClientRect();
-        const h = opts.host.getBoundingClientRect();
+        const h = host.getBoundingClientRect();
         if (opts.placement === 'right') {
             tip.style.left = `${a.right - h.left + 8}px`;
             tip.style.top = `${a.top - h.top + (a.height - tip.offsetHeight) / 2}px`;

@@ -8,6 +8,7 @@
 // rather than a kit Menu: it mixes a canvas and switch rows, which is beyond the menu
 // machine's item model. The host element provides the theme tokens (the panel portals
 // inside it, same as the menu positioner).
+import { layerHost } from '@luxalgo/vela-ui/page-layer';
 import { msg } from '../core/i18n/message';
 import { textOf } from '../core/i18n/text';
 import type { MessageLike, Translator } from '../core/i18n/types';
@@ -328,7 +329,9 @@ export class LayoutPicker {
         this.relabel();
         this.refresh();
         this.layer.style.display = '';
-        this.position();
+        const mount = layerHost(this.opts.trigger, this.opts.host);
+        if (this.layer.parentNode !== mount) mount.appendChild(this.layer);
+        this.position(mount);
         this.opts.trigger.setAttribute('aria-expanded', 'true');
         this.doc.addEventListener('pointerdown', this.onDocPointerDown, true);
         this.doc.addEventListener('keydown', this.onDocKeydown, true);
@@ -443,8 +446,8 @@ export class LayoutPicker {
     }
 
     /** Anchor under the trigger, clamped to the host's right edge. */
-    private position(): void {
-        const hostRect = this.opts.host.getBoundingClientRect();
+    private position(mount: HTMLElement): void {
+        const hostRect = mount.getBoundingClientRect();
         const trigRect = this.opts.trigger.getBoundingClientRect();
         let left = trigRect.left - hostRect.left;
         // The kit menus' positioning gutter, so every topbar dropdown clears the bar alike.

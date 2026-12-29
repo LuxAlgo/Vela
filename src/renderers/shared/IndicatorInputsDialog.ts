@@ -5,7 +5,7 @@ import { msg, withValues } from '../../core/i18n/message';
 import { textOf } from '../../core/i18n/text';
 import { isDarkColor } from '../../core/color';
 import { iconAt } from '../../core/icons';
-import { applyChromeTokens } from './theme-tokens';
+import { applyChromeTokens, applyDialogTokens } from './theme-tokens';
 import { openTemplatesMenu, templatesTrigger, TEMPLATES_MENU_TEXT } from './IndicatorTemplatesMenu';
 import { captureValues } from '../../core/IndicatorPresetsControl';
 import { presetValuesFor, type IndicatorPresetValues, type IndicatorPresetsUi } from '../../core/indicator-presets';
@@ -166,7 +166,6 @@ export class IndicatorInputsDialog {
             // Non-modal: live-edit dialog — a modal machine locks pointer events on the
             // whole body, killing the chart and the body-portaled popovers.
             modal: false,
-            contained: true,
             align: 'center',
             draggable: !this.host.mobile(),
             flush: true,
@@ -185,6 +184,7 @@ export class IndicatorInputsDialog {
             // the replacement dialog.
             onOpenChange: (open) => { if (!open && this.uiDialog === ui) this.close(); },
         });
+        applyDialogTokens([ui.backdrop, ui.positioner], host, t);
         applyChromeTokens(ui.panel, t);
         ui.panel.style.colorScheme = this.isDarkTheme() ? 'dark' : 'light';
         this.dialogTips.push(attachChromeTooltip(ui.panel.querySelector('.vela-dialog-close') as HTMLElement, {

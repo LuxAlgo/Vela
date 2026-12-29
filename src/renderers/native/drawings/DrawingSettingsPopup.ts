@@ -263,6 +263,7 @@ export class DrawingSettingsPopup {
             chartBarMs: this.chartBarMs,
             timeZone: env.timeZone ?? (() => 'UTC'),
             priceDecimals: env.priceDecimals ?? (() => null),
+            ...(env.dialogHost ? { dialogHost: env.dialogHost } : {}),
             ...(env.i18n ? { i18n: env.i18n } : {}),
         });
     }
@@ -323,6 +324,12 @@ export class DrawingSettingsPopup {
         const r = this.el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) return null;
         return { x: r.left - host.left, y: r.top - host.top, w: r.width, h: r.height };
+    }
+
+    /** The chart was resized: keep the toolbar and the panel open, nudged back into view. */
+    keepInView(): void {
+        this.reposition();
+        this.panel.keepInView();
     }
 
     /** The drawings changed under the panel (a drag, an undo) — let it re-read them. */

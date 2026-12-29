@@ -717,10 +717,10 @@ export class NativeRenderer implements IChartRenderer {
                 this.rebuildAttribution();
                 return; // own DOM, no repaint needed
             case 'dialogHost':
-                // Where MODAL dialogs mount (chart settings, indicator settings). A
-                // multi-chart shell passes its root so dialogs center over the whole
-                // grid instead of clipping inside one cell. Runtime-only, never part
-                // of the cosmetic config template.
+                // The element the dialogs mount in (chart, indicator and drawing settings);
+                // they show over the page from there. A multi-chart shell passes its root:
+                // in a cell they would stack under the cells beside it. Runtime-only, never
+                // part of the cosmetic config template.
                 this.dialogHost = value instanceof HTMLElement ? value : null;
                 this.settingsDialog?.close();
                 this.settingsDialog = null; // recreated lazily against the new host
@@ -1928,6 +1928,7 @@ export class NativeRenderer implements IChartRenderer {
             chartBarMs: () => this.coords.barInterval,
             timeZone: () => this.scene.timezone,
             priceDecimals: () => (this.scene.priceMintick ? tickDecimals(this.scene.priceMintick) : null),
+            dialogHost: () => this.dialogHost,
             snap: (pt, paneId, mode, cursorPx) => this.snapToCandle(pt, paneId, mode, cursorPx),
             setSnapMode: (mode) => this.setSnapMode(mode),
             setToolbarGutter: (px) => this.setToolbarGutter(px),
@@ -5201,12 +5202,13 @@ export class NativeRenderer implements IChartRenderer {
         size(this.cursorCanvas);
         // Reserve strips for the price axis (right) + time axis (bottom); the
         // data area drives the coordinate transform so series sit clear of them.
+        const shown = this.getVisibleRange();
         this.coords.setSize(Math.max(1, pw - this.rightAxisW), Math.max(1, ph - TIME_AXIS_H), dpr);
         // Geometry changed — the retained crosshair {x,y} now points at the wrong
         // bar/price, so drop it (LWC hides the crosshair until the next move).
         this.scene.crosshair = null;
         this.layoutPanes();
-        this.userDrawings?.onResize(); // dismiss the settings popup on a resize
+        this.userDrawings?.onResize(); // keep an open drawing edit in view
         if (!this.didInitialFit && this.coords.barCount > 0) {
             this.fitContent();
             this.didInitialFit = true;
@@ -5223,6 +5225,9 @@ export class NativeRenderer implements IChartRenderer {
         } else {
             this.scheduler.flushNow(InvalidateLevel.Full);
         }
+        // A wider chart shows more bars: what reads the visible range (a heatmap that loads its history) must hear of it.
+        const now = this.getVisibleRange();
+        if (now && (now.from !== shown?.from || now.to !== shown.to)) this.emitViewportChange();
     }
 
     private applyBackground(): void {

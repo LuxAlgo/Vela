@@ -18,6 +18,7 @@ import { holdForExit, type SurfaceExit } from '../lib/surface-exit';
 import { floatingLayerHost } from '../lib/theme';
 import { nextUid, normalizeProps, runMachine, spreadProps, type HandleOf } from '../lib/zag';
 import { splitPlacement, zagPositioning, type PlacementProps } from '../lib/placement';
+import { layerBounds, layerHost } from '../lib/page-layer';
 
 /** One menu entry. `id` is the selection value reported to `onSelect`. */
 export interface MenuItemDescriptor {
@@ -420,6 +421,8 @@ class Surface {
     private readonly mid: string;
     private readonly doc: Document;
     private readonly host: HTMLElement;
+    /** Where the list is mounted: the dialog it opened from, else `host`. */
+    private mount: HTMLElement;
     private readonly onSelect: (id: string) => void;
     private readonly onFavorite?: (id: string, on: boolean) => void;
     private readonly i18n: Translator | null;
@@ -439,10 +442,13 @@ class Surface {
     /** The list's exit animation after a close; a reopen cancels it. */
     private exit: SurfaceExit | null = null;
     private readonly opener: HTMLElement | null;
+    /** What `openAt` was asked over, when the menu has no opener of its own. */
+    private over: Element | null = null;
 
     constructor(doc: Document, opts: SurfaceOptions) {
         this.doc = doc;
         this.host = opts.host;
+        this.mount = opts.host;
         this.onSelect = opts.onSelect;
         this.onFavorite = opts.onFavorite;
         this.i18n = opts.i18n;
@@ -467,6 +473,7 @@ class Surface {
             onSelect: (id) => this.onSelect(id),
             getAnchorRect: () => this.anchorRect(),
             onOpenChange: (open) => {
+                if (open) this.moveToLayer();
                 // An anchor already there is the point this opening was asked at.
                 if (!open) this.pinnedAnchor = null;
                 else if (trigger && !this.pinnedAnchor) this.pin(trigger.getBoundingClientRect());
@@ -474,6 +481,9 @@ class Surface {
             },
             triggerId: opts.triggerId,
         });
+        if (!this.ctrl.props.positioning?.boundary) {
+            this.ctrl.props.positioning = { ...this.ctrl.props.positioning, boundary: () => layerBounds(this.mount) };
+        }
         if (opts.submenu) {
             // Zag lays a submenu against its row, which sits inside the parent list: push it out
             // past the list's edge (on whichever side it opens) so it never covers the parent,
@@ -520,9 +530,26 @@ class Surface {
         return this.ctrl.connect(this.handle.service);
     }
 
+    /** Mount in the dialog this level opens from, if any: it may have been built before its
+     *  opener was placed in one. */
+    private moveToLayer(): void {
+        const mount = layerHost(this.opener ?? this.over, this.host);
+        if (mount === this.mount) return;
+        const at = this.anchorRect(); // the anchor is held in the mount's space
+        this.mount = mount;
+        mount.appendChild(this.positioner);
+        if (at) this.pin(at);
+    }
+
+    /** Open over whatever shows at the middle of `rect` (viewport coordinates). */
+    lookUnder(rect: AnchorRect): void {
+        const root = this.host.getRootNode() as Document | ShadowRoot;
+        this.over = root.elementFromPoint?.(rect.x + rect.width / 2, rect.y + rect.height / 2) ?? null;
+    }
+
     /** Anchor this level to `rect`, given in viewport coordinates. */
     pin(rect: AnchorRect): void {
-        const origin = this.host.getBoundingClientRect();
+        const origin = this.mount.getBoundingClientRect();
         this.pinnedAnchor = { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height };
     }
 
@@ -530,7 +557,7 @@ class Surface {
     anchorRect(): AnchorRect | null {
         const anchor = this.pinnedAnchor;
         if (!anchor) return null;
-        const origin = this.host.getBoundingClientRect();
+        const origin = this.mount.getBoundingClientRect();
         return { x: origin.x + anchor.x, y: origin.y + anchor.y, width: anchor.width, height: anchor.height };
     }
 
@@ -772,6 +799,7 @@ export class DropdownMenu {
         // Read now: the caller's rectangle may be one it goes on changing.
         const rect: AnchorRect = typeof at === 'number' ? { x: at, y: clientY, width: 0, height: 0 } : { x: at.x, y: at.y, width: at.width, height: at.height };
         const api = this.api;
+        this.root.lookUnder(rect);
         // Queued, as the machine's own events are: a close still under way lands first, and
         // must not take this anchor with it.
         queueMicrotask(() => this.root.pin(rect));

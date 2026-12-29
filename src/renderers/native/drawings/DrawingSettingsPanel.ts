@@ -25,7 +25,7 @@ import {
     priceUnits,
     timeframeBandOf,
 } from '../../../core/drawings';
-import { applyChromeTokens } from '../../shared/theme-tokens';
+import { applyChromeTokens, applyDialogTokens } from '../../shared/theme-tokens';
 import { Dialog } from '@luxalgo/vela-ui/dialog';
 import { createButton } from '@luxalgo/vela-ui/button';
 import type { Popover } from '@luxalgo/vela-ui/popover';
@@ -38,6 +38,7 @@ import type { PopupAnchor, SettingsActions, SettingsPatch } from './DrawingSetti
 import { withKitTranslator } from '@luxalgo/vela-ui/kit-text';
 import { css } from '@luxalgo/vela-ui/css';
 import { disposeWithin } from '@luxalgo/vela-ui/dispose';
+import { SURFACE_OPEN_EVENT } from '@luxalgo/vela-ui/surface-events';
 import { t } from '@luxalgo/vela-ui/t';
 
 
@@ -130,6 +131,8 @@ export interface DrawingPanelEnv {
     timeZone(): string;
     /** Decimals of the symbol's price increment, or null when unknown. */
     priceDecimals(): number | null;
+    /** The element the panel mounts in. Null or absent: the chart's plot. */
+    dialogHost?(): HTMLElement | null;
     /** The chart's translator (labels, hints and menus read in its language). Absent: English. */
     i18n?(): Translator;
 }
@@ -160,7 +163,7 @@ type ShowMode = 'all' | 'intraday' | 'higher' | 'custom';
 const openFolds = new Map<string, Set<string>>();
 
 const STYLE_ID = 'vela-dsp-styles';
-const STYLE_REV = '4';
+const STYLE_REV = '5';
 
 const CHEVRON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 2.5 3.5 3.5-3.5 3.5"/></svg>';
 const CHEVRON_DOWN = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>';
@@ -185,7 +188,9 @@ function ensureStyles(): void {
 
 .vela-dsp-pass { pointer-events: none !important; }
 .vela-dialog.vela-dsp { pointer-events: auto; width: 360px; min-width: 0; max-width: calc(100% - 24px); max-height: calc(100% - 24px); font-size: 13px; }
-[data-layout='mobile'] .vela-dialog.vela-dsp { width: 100%; max-width: 100%; }
+.vela-dsp-pass:not([data-fill='card']) { padding: 0 12px; }
+.vela-dsp-pass[data-fill='card'] { align-items: center; }
+[data-layout='mobile'] .vela-dialog.vela-dsp { width: 100%; max-width: 100%; flex: 0 1 auto; }
 .vela-dsp .vela-dialog-header { padding: 8px 8px 8px 16px; gap: 6px; }
 .vela-dsp .vela-dialog-title { font-size: 15px; line-height: 22px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vela-dsp .vela-dialog-footer { padding: 10px 12px; display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid ${t.border}; }
@@ -354,12 +359,12 @@ export class DrawingSettingsPanel {
             this.close();
         };
         const i18n = this.env.i18n?.();
+        const host = this.env.dialogHost?.() ?? this.host;
         const ui = new Dialog({
-            host: this.host,
+            host,
             title: meta?.label ?? this.t(TEXT.settings),
             ...(i18n ? { i18n } : {}),
             modal: false,
-            contained: true,
             align: 'center',
             draggable: true,
             flush: true,
@@ -381,6 +386,7 @@ export class DrawingSettingsPanel {
                 if (!open) this.close();
             },
         });
+        applyDialogTokens([ui.backdrop, ui.positioner], host, this.theme);
         applyChromeTokens(ui.panel, this.theme);
         ui.backdrop.classList.add('vela-dsp-pass');
         ui.positioner.classList.add('vela-dsp-pass');
@@ -388,7 +394,6 @@ export class DrawingSettingsPanel {
         const hostW = this.host.clientWidth;
         const leftHalf = anchor != null && hostW > 0 && anchor.x + anchor.w / 2 < hostW / 2;
         ui.positioner.style.justifyContent = leftHalf ? 'flex-end' : 'flex-start';
-        ui.positioner.style.padding = '0 12px';
 
         const styleBtn = this.styleMenuButton(build);
         ui.titleEl.after(styleBtn.el);
@@ -411,30 +416,40 @@ export class DrawingSettingsPanel {
         };
         build.rebuild();
         ui.show();
-        if (toolbar) this.placeBeside(ui, toolbar, anchor);
+        if (!toolbar) return;
+        this.placeBeside(ui, toolbar, anchor);
+        // Again once it shows: a page that boxed the panel in may have had it raised out since.
+        ui.panel.addEventListener(SURFACE_OPEN_EVENT, () => this.placeBeside(ui, toolbar, anchor), { once: true });
     }
 
     /** Hang the panel off the quick toolbar, like a menu from its gear: on the toolbar's side away
      *  from the drawing when it fits there, else the side with more room (it scrolls inside), its
-     *  left edge in line with the toolbar's. Opening folds grow it away from the toolbar. On the
-     *  mobile layout the panel fills the shell instead. */
-    private placeBeside(ui: Dialog, bar: PopupAnchor, drawing: PopupAnchor | null): void {
+     *  left edge in line with the toolbar's. Opening folds grow it away from the toolbar. The
+     *  panel's layer spans the page, so it reaches past a small chart. On the mobile layout the
+     *  kit places it instead. */
+    private placeBeside(ui: Dialog, barInPlot: PopupAnchor, drawingInPlot: PopupAnchor | null): void {
         if (ui.positioner.closest('[data-layout="mobile"]')) return;
-        const W = this.host.clientWidth;
-        const H = this.host.clientHeight;
-        if (W === 0 || H === 0) return;
         const p = ui.panel;
         const gap = 8;
         const edge = 12;
         ui.positioner.style.padding = '0';
         p.style.position = 'absolute';
         p.style.margin = '0';
+        p.style.maxHeight = '';
         // The dialog shows itself a tick after `show()`; lay its layer out now to measure the panel.
         const shown = ui.positioner.style.display;
         ui.positioner.style.display = '';
+        const layer = ui.positioner.getBoundingClientRect();
         const w = p.offsetWidth;
         const h = p.offsetHeight;
         ui.positioner.style.display = shown;
+        const W = layer.width;
+        const H = layer.height;
+        if (W === 0 || H === 0) return;
+        const plot = this.host.getBoundingClientRect();
+        const inLayer = (a: PopupAnchor): PopupAnchor => ({ ...a, x: a.x + plot.left - layer.left, y: a.y + plot.top - layer.top });
+        const bar = inLayer(barInPlot);
+        const drawing = drawingInPlot && inLayer(drawingInPlot);
 
         const room = { above: bar.y - gap - edge, below: H - (bar.y + bar.h) - gap - edge };
         const awayAbove = drawing != null && drawing.y + drawing.h / 2 > bar.y + bar.h / 2;
@@ -442,13 +457,38 @@ export class DrawingSettingsPanel {
         const side = order.find((s) => room[s] >= h) ?? (room.above > room.below ? 'above' : 'below');
         p.style.left = `${Math.max(4, Math.min(bar.x, W - w - 4))}px`; // the toolbar's own side margin
         if (room[side] < MIN_ROOM) {
-            // Too little room either side (a short chart): over the toolbar, kept in view.
+            // Too little room either side (a short page): over the toolbar, kept in view.
+            p.style.bottom = '';
             p.style.top = `${Math.max(edge, Math.min(bar.y, H - h - edge))}px`;
             return;
         }
         p.style.maxHeight = `${room[side]}px`;
-        if (side === 'below') p.style.top = `${bar.y + bar.h + gap}px`;
-        else p.style.bottom = `${H - bar.y + gap}px`;
+        p.style.top = side === 'below' ? `${bar.y + bar.h + gap}px` : '';
+        p.style.bottom = side === 'above' ? `${H - bar.y + gap}px` : '';
+    }
+
+    /** The chart was resized: nudge a panel hung off the toolbar back inside its layer, which
+     *  spans the page, keeping any offset it was dragged by. The chart's own bounds don't hold
+     *  it: the panel reaches past a small chart from the start. A panel the layout places itself
+     *  (on mobile) is left to its CSS. */
+    keepInView(): void {
+        const p = this.ui?.panel;
+        if (!this.ui || !p || p.style.position !== 'absolute') return;
+        const page = this.ui.positioner.getBoundingClientRect();
+        if (page.width === 0 || page.height === 0) return; // hidden with its chart
+        const edge = 4;
+        const room = page.height - edge * 2;
+        const r = p.getBoundingClientRect();
+        if (r.height > room) p.style.maxHeight = `${room}px`;
+        const h = Math.min(r.height, room);
+        const dx = Math.max(page.left + edge, Math.min(r.left, page.right - r.width - edge)) - r.left;
+        const dy = Math.max(page.top + edge, Math.min(r.top, page.bottom - h - edge)) - r.top;
+        if (dx === 0 && dy === 0) return;
+        // offsetLeft/offsetTop leave out a drag's transform, so moving the base by the overflow
+        // moves what is on screen by the same amount.
+        p.style.left = `${p.offsetLeft + dx}px`;
+        p.style.top = `${p.offsetTop + dy}px`;
+        p.style.bottom = '';
     }
 
     close(): void {
@@ -1046,7 +1086,7 @@ export class DrawingSettingsPanel {
 
     private openStyleMenu(anchor: HTMLElement, b: Build, refresh: () => void, focusFirst: boolean): void {
         this.menu = openStyleMenu(anchor, {
-            host: this.host,
+            host: this.ui?.positioner ?? this.host,
             theme: this.theme,
             t: (m, values) => this.t(m, values),
             live: () => b.live(),

@@ -106,6 +106,7 @@ ws.maximizedCell;        //  the other cells keep everything; layout/state chang
 ws.setFullscreen(true);  // the charts take the whole shell: the bars hide (false brings them back),
 ws.fullscreen;           //  see Full screen
 ws.swapCells('btc', 'eth'); // the two cells trade SLOTS (arrangement only — cells untouched)
+ws.setBarHost('topbar', el); // a bar in an element of your page (null: back in the shell), see Bars in your own layout
 ws.on('cell:active' | 'layout:changed' | 'cell:maximized' | 'fullscreen:changed' | 'cell:created' | 'cell:destroyed' | 'cell:priceStyle' | 'state:changed' | 'locale:changed', cb);
 ```
 
@@ -529,6 +530,7 @@ silently reorder them).
 | `cells` | — | Per-cell overrides, keyed by FREE-FORM name = the cell's durable identity; declaration order fills the layout's slots (see above). |
 | `sync` | off | Initial sync links (see above). |
 | `drawingToolbar` | `true` | The one shared drawing toolbar (acts on the active cell). |
+| `barHosts` | — | Mount the topbar, the drawing toolbar or the bottom bar in elements of your page (see [Bars in your own layout](#bars-in-your-own-layout)). |
 | `maxWebglCells` | `8` | Above this many cells, every cell uses canvas2d (uniform look inside the browser's WebGL budget; `glow` unavailable there). |
 | `alertCap` | `50` | Alerts the topbar bell keeps (oldest drop beyond it). |
 
@@ -694,6 +696,20 @@ layout only: on the [mobile layout](#mobile) the one bar is how the chart is dri
 Docked strips a plugin added stay where they are: the plugin that owns one decides, and
 follows full screen through [`ctx.fullscreen`](../contributing/plugin-sdk.md#full-screen--ctxfullscreen).
 
+### Dialogs
+
+Every dialog opens over the page, not inside the chart it came from: the symbol search, the
+indicator picker, chart, indicator and drawing settings, and any dialog a plugin builds with the
+kit. A chart in a small panel shows them whole, and each one still acts on the chart that opened
+it. There is nothing to set up, including when several workspaces share a page.
+
+- **Panels that clip their content are fine.** If something around the chart would cut a dialog
+  off or cover it (`overflow`, a `transform`, `contain`, a panel stacked above), the dialog moves
+  to the browser's top layer. While it is there, nothing on your page can stack above it, a modal
+  of yours included. `chart.renderer.closeDialogs()` closes the chart and indicator settings.
+- **On the [mobile layout](#mobile)**, a dialog fills the shell when the shell is most of the
+  screen. In a small panel of a wide page it opens as a phone-sized card over the page.
+
 ### Following menus and panels
 
 Every menu, popover, dialog, drawer and side panel announces itself with a DOM event on its
@@ -814,6 +830,34 @@ pin your own action in its place (`right: ['actions', 'alerts', 'panels',
 'mytool.screenshot.open']`), and the contributed dropdown sits exactly where the
 built-in button was.
 
+## Bars in your own layout
+
+The topbar, the drawing toolbar and the bottom bar can each live in an element of your page
+instead of in the shell, for example in the tab row of a docking layout. The charts take the
+room the bar leaves.
+
+```ts
+const ws = new VelaWorkspace('#chart', {
+    layout: false,
+    barHosts: { topbar: '#tab-row-slot' }, // also: drawingToolbar, bottombar
+});
+
+ws.setBarHost('topbar', null);             // back to its place in the shell
+ws.setBarHost('topbar', '#tab-row-slot');  // and out again, at any time
+```
+
+- **It is the same bar.** Your [composition](#composing-the-topbar), the actions plugins added,
+  its state and its shortcuts go along, and it keeps acting on its own workspace.
+- **Its menus open over the page**, even from a row that hides its overflow.
+- **It follows the shell's theme, language and layout mode.** The bar has no background of its
+  own, so it takes your row's color.
+- **You size the slot.** The bar fills the element you give it: leave the width the topbar needs,
+  and a full height for the drawing toolbar.
+- **On the [mobile layout](#mobile)** the mobile bar replaces the topbar and the bottom bar, and the
+  drawing toolbar hides, wherever they are mounted. The layout follows the width of the chart, so
+  for charts in panels narrower than about 640px, set `layoutMode: 'desktop'` to keep the bars.
+- **Full screen** hides only the bars that are still in the shell.
+
 ## The sidebar
 
 `sidebar: true` adds a toolbar along the shell's right edge, beside the topbar, the charts
@@ -864,7 +908,8 @@ What changes on mobile:
   and shows a floating pill over the chart — the armed tool's icon, the magnet cycle,
   stay-in-drawing-mode, the eraser, and ✕ to disarm. Favorites keep working (stars in
   the sheet), so a radial-wheel-style picker built on them keeps its data.
-- **Dialogs go full-screen** — symbol search, the indicator picker, indicator settings,
+- **Dialogs go full-screen** (as a card when the chart is only a small part of a wide page,
+  see [Dialogs](#dialogs)) — symbol search, the indicator picker, indicator settings,
   and chart settings, where the section rail sits behind a burger button, a section's
   group list becomes scrollable tabs at the top, and instance strips scroll sideways.
 - **Side panels** (data window, object tree, contributed) open over the chart instead
