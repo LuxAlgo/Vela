@@ -203,6 +203,8 @@ create: () => ({
             // x: 0 at the strip's left edge to `width`. y: the plot's, as on the canvas:
             //   coords.priceToY(price, scale, bounds) lines up with the price scale.
         },
+        resize(width, done) { /* optional: the user dragged its edge */ },
+        resetWidth() { /* optional: they double-clicked it */ },
     },
 }),
 ```
@@ -218,6 +220,12 @@ create: () => ({
   (`args.cursor` is null there). It is in the args of the layer's `render` too, so a card
   that does not fit in the strip can be painted on the canvas beside it. Pointer moves
   repaint the strip when the definition sets `repaintOnCursor`.
+- **`resize(width, done)`** makes the strip's left edge a handle: the pointer over it turns
+  into a resize arrow and the line lights up. It is called as the drag goes with the width
+  asked for, which never exceeds what the chart can give, and once more with `done` when the
+  edge is let go. Return that width from `width`, held to what suits the content, and save it
+  when `done`. **`resetWidth()`** is the double-click on the edge. Leave both out for a strip
+  of a fixed width.
 - **`priceStep(args)`** (instance, beside `sideStrip`) is the height, in price, of the rows
   the layer lays out. The price labels and the horizontal gridlines of its pane then sit on
   the edges of those rows, counted from zero, instead of on round numbers: with rows of 0.4
@@ -225,8 +233,8 @@ create: () => ({
   without a strip too, for any layer that paints a table by price. A scale that reads in
   percent, or a logarithmic one over a decade or more, keeps its own labels, and a host's
   `priceAxis.ticks` function still has the last word.
-- Strips of several layers sit side by side. Dragging, scrolling and double-clicking on one
-  act on the price scale of its pane. Images of the chart include them.
+- Strips of several layers sit side by side. Dragging, scrolling and double-clicking inside
+  one act on the price scale of its pane. Images of the chart include them.
 
 ## Native indicators — `registerNativeIndicator`
 
