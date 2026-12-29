@@ -95,6 +95,7 @@ export interface InputControllerDeps {
     drawingsDblClick?(x: number, y: number): boolean;
     /** Clear a finished transient overlay (the ruler) — fired on any press / wheel before pan/zoom. */
     drawingsClearTransient?(): void;
+    getTargetBarSpacing?(): number;
 }
 
 const FLING_MIN_SPEED = 0.04; // px/ms below which a release is treated as a stop (no fling)
@@ -797,13 +798,16 @@ export class InputController {
         e.preventDefault();
         this.deps.drawingsClearTransient?.(); // a finished ruler vanishes on zoom/pan
         const { x, y } = this.local(e);
+        const modeScale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+        const dx = e.deltaX * modeScale;
+        const dy = e.deltaY * modeScale;
         // Over the right price-axis strip the wheel rescales THAT scale, like a slow
         // axis drag: scroll down expands the span (zoom out), scroll up compresses it
         // (zoom in). Each notch is an independent micro-drag (grab, rescale, release),
         // so consecutive notches compound from the live window.
-        if (this.regionAt(x, y) === 'price' && e.deltaY !== 0) {
+        if (this.regionAt(x, y) === 'price' && dy !== 0) {
             this.deps.beginPriceScale(x, y);
-            this.deps.priceScaleBy(e.deltaY * WHEEL_PRICE_DRAG_PX);
+            this.deps.priceScaleBy(dy * WHEEL_PRICE_DRAG_PX);
             return;
         }
         const coords = this.deps.getCoords();
@@ -811,7 +815,7 @@ export class InputController {
         // A horizontal-dominant gesture (trackpad two-finger swipe / tilt wheel) and
         // Shift+wheel pan through time instead of zooming — the renderer clamps the
         // applied viewport.
-        const pan = wheelPanDelta(e.deltaX, e.deltaY, e.shiftKey);
+        const pan = wheelPanDelta(dx, dy, e.shiftKey);
         if (pan != null) {
             this.deps.apply({ barSpacing: vp.barSpacing, rightOffset: wheelPanRightOffset(vp.rightOffset, pan, coords.pxPerBar()) });
             return;
@@ -820,7 +824,8 @@ export class InputController {
         const rightEdge = this.rightEdgeZoom && !(e.ctrlKey || e.metaKey);
         const anchor = wheelZoomAnchor(coords, x, rightEdge);
         // Smooth multiplicative zoom; scroll up (deltaY<0) zooms in.
-        const target = clampBarSpacing(vp.barSpacing * Math.exp(-e.deltaY * WHEEL_ZOOM_K));
+        const baseSpacing = this.deps.getTargetBarSpacing?.() ?? vp.barSpacing;
+        const target = clampBarSpacing(baseSpacing * Math.exp(-dy * WHEEL_ZOOM_K));
         this.deps.zoomTo(target, anchor.logical, anchor.x);
     };
 }

@@ -1817,6 +1817,7 @@ export class NativeRenderer implements IChartRenderer {
         this.targetBarSpacing = this.coords.getViewport().barSpacing;
         this.input = new InputController({
             getCoords: () => this.coords,
+            getTargetBarSpacing: () => this.targetBarSpacing,
             apply: (vp) => this.applyViewport(vp),
             zoomTo: (target, anchorLogical, anchorX) => this.zoomTo(target, anchorLogical, anchorX),
             fling: (v) => this.fling(v),
