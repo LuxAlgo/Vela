@@ -75,6 +75,11 @@
       "import": "./dist/workspace.js",
       "require": "./dist/workspace.cjs"
     },
+    "./vantage": {
+      "types": "./dist/vantage.d.ts",
+      "import": "./dist/vantage.js",
+      "require": "./dist/vantage.cjs"
+    },
     "./locales/*": {
       "types": "./dist/locales/*.d.ts",
       "import": "./dist/locales/*.js",

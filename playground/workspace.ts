@@ -12,6 +12,9 @@ import { BinanceProvider } from "../src/data/providers/binance";
 import { DemoEngine } from "./demo-engine";
 import { playgroundStorage } from "./persistence";
 import { addSampleMarks } from "./marks";
+import { registerVantageAiDemo } from "./vantage-ai";
+
+registerVantageAiDemo();
 
 const ws = new VelaWorkspace("#workspace", {
   layout: "4",

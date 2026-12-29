@@ -30,6 +30,7 @@ import { registerClassicIndicators } from './core/native-indicators/classics';
 import { registerCompare } from './core/native-indicators/compare';
 import { LocaleState, pickLocalization } from './core/i18n/translator';
 import type { LocalizationOptions, Translator } from './core/i18n/types';
+import type { OHLCV } from './core/model/ohlcv';
 
 const asError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)));
 
@@ -391,6 +392,15 @@ export class Vela {
      *  new bars land). Listen to `market:changed` for committed identity changes. */
     get market(): MarketSnapshot {
         return this.orchestrator.marketSnapshot();
+    }
+
+    /**
+     * Read a defensive copy of the chart's canonical provider-neutral OHLCV bars.
+     * Pass `limit` to retain only the newest bars. This is a read-only data surface;
+     * mutating the returned bars does not change the chart.
+     */
+    bars(limit?: number): OHLCV[] {
+        return this.orchestrator.chartBars(limit);
     }
 
     /** Resolves once the chart is painted and interactive. For a symbol-backed chart this

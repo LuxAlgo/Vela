@@ -778,6 +778,14 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         };
     }
 
+    /** A defensive copy of the canonical raw bar array for host applications and
+     *  deterministic analysis. Price-style transformations are intentionally not
+     *  applied: callers receive the provider-neutral OHLCV source. */
+    chartBars(limit?: number): OHLCV[] {
+        const bars = this.rawBars.map((bar) => ({ ...bar }));
+        return limit === undefined ? bars : bars.slice(-Math.max(0, limit));
+    }
+
     /**
      * Switch the chart's market IN PLACE — no destroy/recreate. The renderer stays
      * mounted (canvases, viewport policy, cosmetic config), panes and indicator records

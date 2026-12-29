@@ -20,6 +20,7 @@ export default defineConfig([
             ui: 'src/ui/index.ts',
             widget: 'src/widget/index.ts',
             workspace: 'src/workspace/index.ts',
+            vantage: 'src/vantage/index.ts',
 
             'providers/binance': 'src/data/providers/binance/index.ts',
             'providers/hyperliquid': 'src/data/providers/hyperliquid/index.ts',

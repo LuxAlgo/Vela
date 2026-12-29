@@ -175,3 +175,4 @@ export type { VisibleRangePreset } from './core/visible-range';
 
 // The plugin SDK surface (also available as the `vela/plugin` subpath).
 export * from './plugin';
+export * from './vantage';

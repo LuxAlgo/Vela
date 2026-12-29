@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **VANTAGE chart-context foundation.** Charts now expose defensive canonical bar snapshots, typed context capture, deterministic local market analysis, OHLC validation, and AI-owned support/resistance drawing previews. Drawing plans require explicit application and track only drawings they create.
+
 ## [0.11.8]
 
 ### Fixed
