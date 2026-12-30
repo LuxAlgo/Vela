@@ -1,6 +1,6 @@
 import './vantage.css';
 import { VantageWorkspaceManager } from './modules/workspace-manager';
-import { VantageAiAnalyst } from './modules/ai-analyst';
+import { VantageAiAnalyst, type VantageLayerState } from './modules/ai-analyst';
 import { VantageAnnotations } from './modules/annotations';
 import { fetchWatchlistTickers, VANTAGE_WATCHLIST } from './modules/trading-intelligence';
 
@@ -49,9 +49,24 @@ app.innerHTML = `
 const workspaceHost = document.querySelector<HTMLDivElement>('#workspace')!;
 const workspaceManager = new VantageWorkspaceManager(workspaceHost);
 const workspace = () => workspaceManager.workspace;
-const aiAnalyst = new VantageAiAnalyst(document.querySelector<HTMLDivElement>('#panel-body')!, workspace);
+const layers: VantageLayerState = { structure: false, liquidity: false, setup: false, ict: false };
 const annotations = new VantageAnnotations(workspace);
+const aiAnalyst = new VantageAiAnalyst(document.querySelector<HTMLDivElement>('#panel-body')!, workspace, {
+  layers,
+  onLayersChanged: () => applyLayers(),
+});
 (window as unknown as { __vantage: typeof workspaceManager }).__vantage = workspaceManager;
+
+/** Reconciles the chart's annotation layers with the analyst's toggles. */
+function applyLayers(): void {
+  const snapshot = aiAnalyst.snapshot;
+  if (!snapshot) return;
+  const plan = { structure: snapshot.structure, setup: snapshot.setup, ict: snapshot.ict };
+  (Object.keys(layers) as Array<keyof VantageLayerState>).forEach((layer) => {
+    if (layers[layer]) annotations.apply(layer, plan);
+    else annotations.clearLayer(layer);
+  });
+}
 
 const toolDefinitions = [
   ['cursor','⌖','cursor'],
@@ -78,6 +93,9 @@ tools.addEventListener('click', (event) => {
   document.querySelectorAll('.tool-button').forEach((item) => item.classList.remove('active'));
   if (button.dataset.action === 'clear') {
     workspaceManager.clearDrawings();
+    annotations.clear();
+    (Object.keys(layers) as Array<keyof VantageLayerState>).forEach((key) => { layers[key] = false; });
+    void aiAnalyst.render();
     return;
   }
   if (button.dataset.action === 'annotation') {
