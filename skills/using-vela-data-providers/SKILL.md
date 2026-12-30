@@ -107,11 +107,14 @@ export const exampleProvider: DataProvider = {
 1. **`time` is the bar's OPEN time in epoch milliseconds.** Not the close, not seconds. A
    source that stamps close times: subtract the bar's length (a daily bar opens at 00:00 UTC of
    its trading day).
-2. **Ascending and de-duplicated by `time`.** Normalize before returning.
-3. **The newest bar is the forming candle.** It changes as ticks arrive; a bar closes when you
-   emit the next, later `time`. There is no close event. Its close time lies in the future, so
-   page a close-stamped API from beyond now or you drop it. A source that confirms a candle's
-   final values after the next one opened can emit that candle again: it replaces the candle.
+2. **Sort and deduplicate by `time`.** For tick bars that share a chart `time`, supply increasing
+   sequence numbers and deduplicate by `(time, seq)`. If you assign distinct chart times, keep
+   the original opening time in `sourceTime` (epoch milliseconds). This field can repeat.
+3. **The newest bar is the forming candle.** It closes when you emit a later `time` or, for
+   tick bars, a higher `seq` at the same `time`. There is no close event. A time-based candle's
+   close time lies in the future, so page a close-stamped API from beyond now or you drop it.
+   If a source confirms a time-based candle's final values after the next one opens, emit
+   the closed candle again to replace it.
 4. **Answer the window asked for.** `range` is `{ from?, to?, limit?, session? }` in open
    times; `to` absent means now. `session` is `'regular'`, `'extended'` or `'all'` on a market
    with trading sessions (`'all'` only for a symbol that declares `session_all`). The cache asks again with a `from` that overlaps bars it holds:

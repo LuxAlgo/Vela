@@ -40,6 +40,16 @@ describe('heikin ashi transform', () => {
         }
     });
 
+    it('preserves sequence and source time across the one-to-one price transform', () => {
+        const first = { ...RAW[0]!, sourceTime: RAW[0]!.time, seq: 0 };
+        const next = { ...first, time: first.time + 1, seq: 1 };
+        // Providers can expose fields through non-enumerable accessors.
+        Object.defineProperty(next, 'sourceTime', { enumerable: false, get: () => first.time });
+        const ha = heikinAshiFull([first, next]);
+        expect(ha[0]).toMatchObject({ time: first.time, sourceTime: first.time, seq: 0 });
+        expect(ha[1]).toMatchObject({ time: next.time, sourceTime: first.time, seq: 1 });
+    });
+
     it('incremental derivation matches the full recompute (append + forming-bar replace)', () => {
         const ha = heikinAshiFull(RAW);
         // Append: next(raw[i], ha[i-1]) === full()[i]

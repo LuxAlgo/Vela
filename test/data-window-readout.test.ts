@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { NativeRenderer } from '../src/renderers/native/NativeRenderer';
 import { RendererControl } from '../src/core/RendererControl';
 import { dataWindowSections } from '../src/widget/data-window';
-import type { DataWindowReadout, IChartRenderer } from '../src/core/ports/IChartRenderer';
+import type { CrosshairEvent, DataWindowReadout, IChartRenderer } from '../src/core/ports/IChartRenderer';
 import type { OHLCV } from '../src/core/model/ohlcv';
 
 const HOUR = 3_600_000;
@@ -30,6 +30,28 @@ function makeRenderer(): { r: NativeRenderer; anyR: any } {
     anyR.introPlayed = true;
     return { r, anyR };
 }
+
+describe('NativeRenderer.onCrosshairMove', () => {
+    it('reports the source time and sequence of each hovered bar while keeping chart time', () => {
+        const { r, anyR } = makeRenderer();
+        const [first, second, plain] = bars([100, 100, 101], true);
+        const sourceTime = first!.time;
+        const input = [
+            { ...first!, sourceTime, seq: 0 },
+            { ...second!, time: sourceTime + 1, sourceTime, seq: 1 },
+            plain!,
+        ];
+        r.setBars(input, { variableDuration: true });
+        const events: CrosshairEvent[] = [];
+        r.onCrosshairMove((e) => events.push(e));
+        for (let i = 0; i < input.length; i++) anyR.handlePointerMove(anyR.coords.logicalToX(i), 50);
+        anyR.handlePointerMove(null, null);
+
+        expect(events.map((e) => e.time)).toEqual([sourceTime, sourceTime + 1, plain!.time, null]);
+        expect(events.map((e) => e.ohlc)).toStrictEqual([...input, null]);
+        expect(events[1]!.ohlc).not.toBe(input[1]);
+    });
+});
 
 describe('NativeRenderer.getDataWindowReadout', () => {
     it('is empty until there are bars', () => {

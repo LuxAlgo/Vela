@@ -44,10 +44,10 @@ A provider that implements only `getBars` is complete and correct — reachable 
 
 Every bar you return — from `getBars` or a live `onBar` — follows the same neutral shape and rules:
 
-- **Shape:** `{ time, open, high, low, close, volume? }`. `volume` is optional.
-- **`time` is the bar OPEN time, in epoch milliseconds.** Not the close time, not seconds.
-- **Sorted and de-duplicated by open-time**, ascending, no two bars sharing an open-time. Normalize before returning if your source can repeat or reorder.
-- **The newest bar is the forming, in-progress candle.** Its high/low/close move as ticks arrive; it's never cached as closed history. Signal "the bar closed" simply by emitting the next, larger open-time — there is no separate close event.
+- **Return `OHLCV` bars** with `{ time, open, high, low, close, volume?, seq?, sourceTime? }`.
+- **`time` is the bar's opening time on the chart**, in epoch milliseconds. If you assign distinct chart times to bars that open in the same millisecond, keep the original opening time in `sourceTime`, also in epoch milliseconds. Multiple bars can share a `sourceTime`. It never determines bar order.
+- **Sort bars by `time` and remove duplicates.** For tick bars that share a chart `time`, supply increasing sequence numbers (`seq`) and deduplicate by `(time, seq)`.
+- **The newest bar is the forming candle.** Keep its `time` and any `seq` and `sourceTime` unchanged as its prices and volume update. A later `time`, or a higher `seq` at the same `time` on a tick chart, opens the next bar. There is no separate close event.
 
 ### Failures: transient or permanent
 

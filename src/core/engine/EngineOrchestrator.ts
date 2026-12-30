@@ -3,7 +3,7 @@ import type { MarketDataFeed, BarRange, SymbolFacts, SymbolInfo } from '../ports
 import { tickDecimals } from '../format/numbers';
 import type { ScriptingEngine, ExecutionMarket, VisibleBarRange, BarsChangeReason, PreparedScript } from '../ports/ScriptingEngine';
 import type { Unsubscribe } from '../util/types';
-import { closedBarIndex, isSameBar, isNewerBar, sameBarValues, type OHLCV } from '../model/ohlcv';
+import { barTiming, closedBarIndex, isSameBar, isNewerBar, sameBarValues, type OHLCV } from '../model/ohlcv';
 import type { IndicatorModel } from '../model/indicator';
 import type { ValuePatch, SeriesValueDelta } from '../model/patch';
 import { isLineLikeSeries } from '../model/series';
@@ -1558,7 +1558,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 c = { ...c, high: Math.max(c.high, hi), low: Math.min(c.low, lo), close: t.price, volume: (c.volume ?? 0) + v };
             } else {
                 const open = t.open ?? t.price;
-                c = { time: f.bar.time, open, high: Math.max(open, hi), low: Math.min(open, lo), close: t.price, volume: v };
+                c = { ...barTiming(f.bar), open, high: Math.max(open, hi), low: Math.min(open, lo), close: t.price, volume: v };
             }
         }
         f.candle = c;

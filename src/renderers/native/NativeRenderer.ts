@@ -29,7 +29,7 @@ import { textOf } from '../../core/i18n/text';
 import type { MessageLike } from '../../core/i18n/types';
 import { ENGLISH_FORMAT } from '../../core/format/formatters';
 import type { FormatSurface } from '../../core/format/types';
-import { closedBarIndex, isSameBar, isNewerBar, type OHLCV } from '../../core/model/ohlcv';
+import { barTiming, closedBarIndex, isSameBar, isNewerBar, type OHLCV } from '../../core/model/ohlcv';
 import type { Millis } from '../../core/model/time';
 import { cleanQuote } from '../../core/model/quote';
 import type { VolumeLayerData, VpvrLayerData } from '../../core/model/volume-layers';
@@ -3395,7 +3395,7 @@ export class NativeRenderer implements IChartRenderer {
         }
         const bar = onBar ? this.bars[logical] : undefined;
         const ohlc: CrosshairOHLC | null = bar
-            ? { time: bar.time, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume }
+            ? { ...barTiming(bar), open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume }
             : null;
         this.hoverLogical = onBar ? logical : null;
         const onPane = inData && pane ? pane : null;

@@ -1,8 +1,14 @@
 import type { Millis } from './time';
 
-/** A single price bar. `time` is the bar's open time in epoch ms. */
+/** A single price bar. `time` is the bar's open time on the chart in epoch ms. */
 export interface OHLCV {
     time: Millis;
+    /**
+     * Original open time in epoch ms when the source assigns a separate chart time.
+     * May repeat across bars. Read `sourceTime ?? time` for the original time.
+     * Ordering and updates still use `time` and, when present, `seq`.
+     */
+    sourceTime?: Millis;
     open: number;
     high: number;
     low: number;
@@ -15,6 +21,16 @@ export interface OHLCV {
      * new bar in the same millisecond appends rather than overwriting the closed bar.
      */
     seq?: number;
+}
+
+type BarTiming = Pick<OHLCV, 'time' | 'sourceTime' | 'seq'>;
+
+/** Keep the source bar's timing without copying provider-specific fields into a derived bar. */
+export function barTiming({ time, sourceTime, seq }: OHLCV): BarTiming {
+    const timing: BarTiming = { time };
+    if (sourceTime !== undefined) timing.sourceTime = sourceTime;
+    if (seq !== undefined) timing.seq = seq;
+    return timing;
 }
 
 /** Whether `a` and `b` address the same bar slot (live refinement of the forming bar). */
@@ -50,7 +66,8 @@ export function closedBarIndex(bars: readonly OHLCV[], bar: OHLCV): number {
     return -1;
 }
 
-/** Whether two bars hold the same open time, prices and volume. */
+/** Whether two bars hold the same chart and source times, prices and volume. */
 export function sameBarValues(a: OHLCV, b: OHLCV): boolean {
-    return a.time === b.time && a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume;
+    return a.time === b.time && a.sourceTime === b.sourceTime
+        && a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume;
 }

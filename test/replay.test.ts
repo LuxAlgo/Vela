@@ -780,7 +780,9 @@ describe('chart.replay tick replay (setTicks)', () => {
     });
 
     it('stepUpdate() reveals one tick at a time, opening the next bar at its first', async () => {
-        const { chart, renderer } = make();
+        const { chart, renderer, feed } = make();
+        const identity = { sourceTime: feed.all[150]!.time - 1, seq: 150 };
+        Object.assign(feed.all[150]!, identity, { finalValue: 150 });
         await chart.ready();
         const from = renderer.bars[49]!.time;
         await chart.replay.start({ from });
@@ -790,11 +792,12 @@ describe('chart.replay tick replay (setTicks)', () => {
         const last = (): OHLCV => renderer.bars[renderer.bars.length - 1]!;
 
         expect(chart.replay.stepUpdate()).toBe(true);
-        expect(last()).toMatchObject({ time: from + HOUR, close: 150.5 });
+        expect(last()).toMatchObject({ ...identity, time: from + HOUR, close: 150.5 });
+        expect(last()).not.toHaveProperty('finalValue');
         chart.replay.stepUpdate();
-        expect(last()).toMatchObject({ time: from + HOUR, close: 149.5 });
+        expect(last()).toMatchObject({ ...identity, time: from + HOUR, close: 149.5 });
         chart.replay.stepUpdate(); // the last tick settles the bar
-        expect(last()).toEqual({ time: from + HOUR, open: 150, high: 151, low: 149, close: 150, volume: 1 });
+        expect(last()).toEqual({ ...identity, finalValue: 150, time: from + HOUR, open: 150, high: 151, low: 149, close: 150, volume: 1 });
         expect(steps).toEqual([from + HOUR]);
         chart.replay.stepUpdate(); // the next bar opens at its first tick
         expect(last()).toMatchObject({ time: from + 2 * HOUR, close: 151.5 });
