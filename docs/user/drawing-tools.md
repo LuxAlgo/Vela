@@ -69,7 +69,7 @@ the magnet so the locked angle is kept exactly.
 
 Select a drawing (click it) to show its **handles** and a compact **quick-settings popup** floating
 beside it. The popup is built from each tool's own schema, so it shows only the controls that tool
-supports — line color/width/style, fill and text. The popup also locks and deletes the drawing, and
+supports — line color/width/style, endpoint markers, fill and text. The popup also locks and deletes the drawing, and
 its overflow menu (the `⋮` button) duplicates it in place, reorders it (bring-to-front /
 send-to-back), or resets its settings. A duplicate lands exactly on its source and becomes the
 selection, ready to drag away. An app built on Vela can add its own buttons to the popup and
@@ -82,10 +82,24 @@ it wraps onto a second row, and the gear, lock, delete and `⋮` buttons wrap to
 the chart keeps the popup, the settings panel and an inline text edit open, moved back into view
 when the new size leaves them out of it.
 
+**Line endings.** Select **Start marker** or **End marker** on the floating toolbar or in the
+settings panel. Each end can show **None**, **Circle** or **Arrow**. The first point you place
+is the start, even when you draw from right to left. Arrows follow the stroke at each end.
+
+Trend Line, Info Line, Trend Angle, Arrow, Polyline, Path, Curve and Brush have both controls.
+Extending a trend line keeps its markers at the points you placed. Ray and Horizontal Ray have
+only **Start marker**, at the finite end. Arrow and Path start with an end arrow. Choose **None**
+to remove it.
+
+From code, set `style.startMarker` and `style.endMarker` independently to `'none'`, `'circle'` or
+`'arrow'`. For example, `chart.drawings.add('curve', { anchors, style: { startMarker: 'circle', endMarker: 'arrow' } })`
+draws a curve from a dot to an arrow. On Trend Line and Arrow, the older `arrowLeft` and
+`arrowRight` flags still apply when the corresponding marker is absent.
+
 **The settings panel.** The popup's **gear**, or a double-click on the drawing, opens the full
 settings panel, laid out the same way for every tool:
 
-- **The look** — line color, width and dash, fill, arrowheads and, on a trend line, whether it
+- **The look** — line color, width and dash, fill, endpoint markers and, on a trend line, whether it
   extends past either point to the chart's edge.
 - **Price labels** — keeps the drawing's prices on the price scale, as chips in its line color:
   a horizontal line's or ray's one price, or the highest and the lowest point of any other
@@ -289,7 +303,7 @@ Shapes, Text and Icons.
 | Tool | Type key | What it does |
 |---|---|---|
 | Rectangle | `box` | An axis-aligned filled box. Drag a corner handle to resize both sides, or the handle in the middle of a side to move that side alone. Its settings can switch on a **Midline**, a line halfway between the top and the bottom on screen (a range's 50% level), broken where the box's label sits, with its own color (the border color until you pick one) and style (dashed by default). From code: `chart.drawings.add('box', { anchors, props: { midline: true } })`, with optional `midColor` and `midStyle` (`'solid'`, `'dashed'` or `'dotted'`). |
-| Arrow | `arrow` | A straight arrow between two points. |
+| Arrow | `arrow` | A straight line with an arrow at the end by default. |
 | Ellipse | `ellipse` | A data-space ellipse in a bounding box. |
 | Triangle | `triangle` | A three-point filled triangle. |
 | Polyline | `polyline` | A multi-point connected path (finish on Enter/double-click). |
@@ -297,7 +311,7 @@ Shapes, Text and Icons.
 | Highlighter | `highlighter` | A wide, translucent freehand stroke, like a marker over text. Its settings are a color and a width. |
 | Circle | `circle` | A true pixel circle (round at any zoom) from center + edge. |
 | Rotated Rectangle | `rotatedrect` | A box rotated to a baseline plus a width. |
-| Path | `path` | A multi-point path with an end arrowhead. |
+| Path | `path` | A multi-point path with an arrow at the end by default. |
 | Arc | `arc` | A half-ellipse dome over a chord. |
 | Curve | `curve` | A quadratic Bézier curve with an off-curve control point. |
 | Arrow Mark Up | `arrowmarkup` | A fixed-size up-arrow marker stamped at a point (green). |

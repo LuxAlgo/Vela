@@ -28,6 +28,7 @@ import { TextArea } from '@luxalgo/vela-ui/text-area';
 import { buildColorPicker } from '@luxalgo/vela-ui/color-picker';
 import { Popover, closeOpenPopovers } from '@luxalgo/vela-ui/popover';
 import { DrawingSettingsPanel, readPath, type DrawingPanelEnv } from './DrawingSettingsPanel';
+import { MARKER_CONTROLS } from './LineMarkerControls';
 import { STYLE_MENU_TEXT, openStyleMenu } from './DrawingStyleMenu';
 import { css } from '@luxalgo/vela-ui/css';
 import { disposeWithin } from '@luxalgo/vela-ui/dispose';
@@ -147,6 +148,7 @@ const BAR_PATHS = new Set([
     'style.lineColor',
     'style.lineWidth',
     'style.lineStyle',
+    ...MARKER_CONTROLS.map((m) => m.path),
     'style.fillColor',
     'profitColor',
     'lossColor',
@@ -241,6 +243,7 @@ export class DrawingSettingsPopup {
     private tipEl: HTMLDivElement | null = null; // floating hover-label (above/below the toolbar)
     private textPanel: HTMLDivElement | null = null;
     private readonly panel: DrawingSettingsPanel;
+    private readonly barWatchers: Array<(d: Drawing) => void> = [];
     /** The single drawing the bar is open on (a multi-selection has no settings panel). */
     private current: { drawing: Drawing; actions: SettingsActions; anchor: PopupAnchor | null } | null = null;
     private colorPop: Popover | null = null;
@@ -335,6 +338,9 @@ export class DrawingSettingsPopup {
     /** The drawings changed under the panel (a drag, an undo) — let it re-read them. */
     syncPanel(): void {
         this.panel.sync();
+        if (!this.barWatchers.length) return;
+        const drawing = this.current?.actions.resolve();
+        if (drawing) for (const sync of this.barWatchers) sync(drawing);
     }
 
     /** Open the quick toolbar for `drawings` (one, or a whole multi-selection), floating clear of
@@ -446,6 +452,17 @@ export class DrawingSettingsPopup {
             }
         }
         if (paths.has('style.lineStyle')) bar.appendChild(this.dropdown(this.t(TEXT.lineStyle), LINE_STYLE_OPTIONS.map((o) => o.value), common((d) => d.style.lineStyle), (s) => lineIcon(2, s), (v) => actions.patch({ 'style.lineStyle': v }), { label: (v) => this.styleLabel(v) }));
+        for (const { path, label, read, options } of MARKER_CONTROLS) {
+            if (!paths.has(path)) continue;
+            const choice = (v: string | number) => options.find((o) => o.value === v)!;
+            const title = this.t(label);
+            const button = this.dropdown(title, options.map((o) => o.value), common(read), (v) => choice(v).html, (v) => actions.patch({ [path]: v }), {
+                label: (v) => this.t(choice(v).label),
+                read,
+            });
+            button.setAttribute('aria-label', title);
+            bar.appendChild(button);
+        }
         // initialize the Fill swatch to the color actually painted (validity tint / line-color wash /
         // background fallback), not a stale default — same source the renderer fills with.
         if (paths.has('style.fillColor')) bar.appendChild(swatch(this.t(TEXT.fill), BUCKET_ICON, (d) => effectiveFillColor(d, this.theme) ?? d.style.fillColor ?? DEFAULT_DRAWING_COLOR, 'style.fillColor'));
@@ -599,6 +616,7 @@ export class DrawingSettingsPopup {
         disposeWithin(this.el);
         this.el?.remove();
         this.el = null;
+        this.barWatchers.length = 0;
         this.textPanel = null;
         this.onClose = null;
         this.current = null;
@@ -1158,7 +1176,7 @@ export class DrawingSettingsPopup {
         current: string | number | Mixed,
         render: (v: string | number) => string,
         onChange: (v: string | number) => void,
-        opts: { label?: (v: string | number) => string; labelInTrigger?: boolean } = {},
+        opts: { label?: (v: string | number) => string; labelInTrigger?: boolean; read?: (d: Drawing) => string | number } = {},
     ): HTMLButtonElement {
         const b = this.base(tip);
         b.style.width = 'auto';
@@ -1195,6 +1213,16 @@ export class DrawingSettingsPopup {
             b.appendChild(ch);
         };
         paint(cur);
+        // Follow changes made in the full panel, including Cancel and undo.
+        const read = opts.read;
+        if (read && this.current) {
+            this.barWatchers.push((d) => {
+                const next = read(d);
+                if (cur === next) return;
+                cur = next;
+                paint(cur);
+            });
+        }
         // Stop the trigger's own pointerdown from reaching `el` (which would pre-close the menu),
         // so a re-click can toggle it shut in the click handler below.
         b.addEventListener('pointerdown', (e) => e.stopPropagation());

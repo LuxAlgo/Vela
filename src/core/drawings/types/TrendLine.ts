@@ -2,6 +2,7 @@ import { msg } from '../../i18n/message';
 import { Drawing, type AnchorSlot } from '../Drawing';
 import type { Projector } from '../geometry';
 import type { SettingsSchema } from '../schema';
+import { MARKER_FIELDS } from '../markers';
 import { LINE_FIELDS, TEXT_FIELDS } from '../schema';
 import { distToSegment, extendRay, handleAt } from '../hittest';
 import { lineValueAt } from '../shapes';
@@ -71,7 +72,7 @@ export class TrendLine extends Drawing {
         return {
             fields: [
                 ...LINE_FIELDS,
-                { path: 'style.arrowRight', label: msg('drawing.trendline.arrowRight', 'Arrow'), kind: 'boolean', group: 'line' },
+                ...MARKER_FIELDS,
                 { path: 'style.extendLeft', label: msg('drawing.trendline.extendLeft', 'Extend left'), kind: 'boolean', group: 'line' },
                 { path: 'style.extendRight', label: msg('drawing.trendline.extendRight', 'Extend right'), kind: 'boolean', group: 'line' },
                 ...TEXT_FIELDS,

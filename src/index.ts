@@ -79,6 +79,7 @@ export type {
     SerializedDrawing,
     DrawingPoint,
     DrawingStyle,
+    LineMarker,
     DrawingText,
     DrawingsDocument,
     DrawingGroup,
