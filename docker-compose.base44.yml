@@ -1,0 +1,74 @@
+# VANTAGE development stack for the Base44 sandbox.
+#
+# Two services run straight from the cloned source (never a prebuilt app image):
+#   web — the Vite dev server for `frontend/`, the user-facing entry point on host port 3000.
+#   api — the market/paper server in `backend/`, which talks to the public market provider.
+#
+# Dependency install happens at container start, keyed on the lockfile hash, because
+# node_modules lives in a named volume rather than in the bind-mounted source.
+name: vantage
+
+services:
+  web:
+    image: node:22
+    working_dir: /app
+    restart: on-failure
+    environment:
+      - BASE44_PREVIEW_MODE
+      # The dev server's host allowlist is built from these two; without them Vite
+      # rejects the preview hostname with a 403.
+      - BASE44_PUBLIC_HOST_SUFFIX
+      - BASE44_SANDBOX_HOST_DOMAIN
+      - VANTAGE_WEB_PORT=3000
+      - VANTAGE_API_TARGET=http://api:5191
+    env_file:
+      - /run/base44/app.env
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/app
+    command:
+      - sh
+      - -ec
+      - |
+        if [ ! -x node_modules/.bin/vite ]; then npm ci --no-audit --no-fund; fi
+        exec npx vite --config vite.vantage.config.ts
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+
+  api:
+    image: node:22
+    working_dir: /app
+    restart: on-failure
+    environment:
+      - BASE44_PREVIEW_MODE
+      - VANTAGE_BACKEND_HOST=0.0.0.0
+      - VANTAGE_BACKEND_PORT=5191
+    env_file:
+      - /run/base44/app.env
+    volumes:
+      - ${BASE44_PROJECT_ROOT}:/app
+    command: ["node", "backend/market-server.mjs"]
+    ports:
+      - "3001:5191"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5191/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
