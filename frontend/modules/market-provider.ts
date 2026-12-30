@@ -33,7 +33,10 @@ export class VantageBackendProvider implements DataProvider {
 
   info(): ProviderInfo {
     return {
-      name: 'vantage-market',
+      // The provider name is also the `name:SYMBOL` prefix, and the symbol grammar only
+      // accepts [A-Za-z0-9_.] there — a hyphenated name silently resolves to no provider
+      // and the chart loads zero bars.
+      name: 'vantage',
       displayName: 'Binance',
       requiresApiKey: false,
       supportedTimeframes: ['1', '3', '5', '15', '30', '45', '60', '120', '180', '240', '360', '480', '720', 'D', 'W', 'M'],

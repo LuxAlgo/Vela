@@ -15,7 +15,7 @@ export class VantageWorkspaceManager {
       theme: 'dark',
       autofocus: true,
       persist: true,
-      providers: { 'vantage-market': () => new VantageBackendProvider() },
+      providers: { vantage: () => new VantageBackendProvider() },
       sync: { viewport: true, crosshair: true, timeframe: true },
       drawings: { toolbar: false },
       topbar: { left: [], right: [] },

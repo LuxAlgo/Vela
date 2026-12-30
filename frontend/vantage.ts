@@ -48,6 +48,13 @@ app.innerHTML = `
 
 const workspaceHost = document.querySelector<HTMLDivElement>('#workspace')!;
 const workspaceManager = new VantageWorkspaceManager(workspaceHost);
+const timeframeSelect = document.querySelector<HTMLSelectElement>('#timeframe-select')!;
+
+/** The control follows the active chart's interval (the workspace boots on 1H, not the first option). */
+function syncTimeframeSelect(): void {
+  const timeframe = workspaceManager.activeChart.market.timeframe;
+  if (timeframe) timeframeSelect.value = timeframe;
+}
 const workspace = () => workspaceManager.workspace;
 const layers: VantageLayerState = { structure: false, liquidity: false, setup: false, ict: false };
 const annotations = new VantageAnnotations(workspace);
@@ -116,7 +123,7 @@ document.querySelector<HTMLInputElement>('#symbol-search')!.addEventListener('ch
   const symbol = event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value.trim() : '';
   if (symbol) workspaceManager.setSymbol(symbol);
 });
-document.querySelector<HTMLSelectElement>('#timeframe-select')!.addEventListener('change', (event) => {
+timeframeSelect.addEventListener('change', (event) => {
   workspaceManager.setTimeframe((event.currentTarget as HTMLSelectElement).value);
 });
 document.querySelector<HTMLSelectElement>('#layout-select')!.addEventListener('change', (event) => {
@@ -259,18 +266,19 @@ document.querySelectorAll<HTMLButtonElement>('.bottom-tab').forEach((tab) =>
     void renderBottom(tab.dataset.bottom ?? 'Positions');
   }));
 
-workspaceManager.workspace.on('cell:active', () => void switchPanel(activePanel));
+workspaceManager.workspace.on('cell:active', () => { syncTimeframeSelect(); void switchPanel(activePanel); });
 workspaceManager.workspace.on('layout:changed', () => void switchPanel(activePanel));
 for (const cell of workspaceManager.workspace.cells()) {
   cell.chart.on('load:end', () => void switchPanel(activePanel));
-  cell.chart.on('market:changed', () => void switchPanel(activePanel));
+  cell.chart.on('market:changed', () => { syncTimeframeSelect(); void switchPanel(activePanel); });
 }
 workspaceManager.workspace.on('cell:created', ({ id }) => {
   const cell = workspaceManager.workspace.cell(id);
   if (!cell) return;
   cell.chart.on('load:end', () => void switchPanel(activePanel));
-  cell.chart.on('market:changed', () => void switchPanel(activePanel));
+  cell.chart.on('market:changed', () => { syncTimeframeSelect(); void switchPanel(activePanel); });
 });
 
+syncTimeframeSelect();
 void switchPanel('ai');
 void renderBottom('Positions');
