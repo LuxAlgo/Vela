@@ -23,11 +23,15 @@ function paint(type: DrawingTypeKey, points: Point[], style: Partial<DrawingStyl
     })!;
     const circles: Array<{ center: Point; radius: number }> = [];
     const arrows: Array<{ tip: Point; base: Point }> = [];
+    const shafts: Point[][] = [];
     let path: Point[] = [];
     let circle: (typeof circles)[number] | undefined;
     const ctx = {
-        fillStyle: '', globalAlpha: 1,
-        save() {}, restore() {}, setLineDash() {}, closePath() {}, stroke() {}, arcTo() {},
+        fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1,
+        save() {}, restore() {}, setLineDash() {}, closePath() {}, arcTo() {},
+        stroke() {
+            if (ctx.strokeStyle === color && ctx.lineWidth === d.style.lineWidth) shafts.push(path);
+        },
         fillText() {}, strokeText() {}, measureText: () => ({ width: 0 }),
         beginPath() { path = []; circle = undefined; },
         moveTo(x: number, y: number) { path.push([x, y]); },
@@ -41,11 +45,50 @@ function paint(type: DrawingTypeKey, points: Point[], style: Partial<DrawingStyl
         },
     };
     new DrawingPainter().paintAll(ctx as unknown as CanvasRenderingContext2D, [d], proj, DARK_THEME);
-    return { circles, arrows };
+    return { circles, arrows, shafts };
 }
 
 describe('drawing endpoint markers', () => {
     const line: Point[] = [[150, 40], [20, 40]];
+
+    it.each(['trendline', 'arrow', 'infoline', 'trendangle', 'polyline', 'path'] as const)('ends the %s shaft inside both heads, away from their tips', (type) => {
+        const { shafts, arrows } = paint(type, line, { lineWidth: 6, startMarker: 'arrow', endMarker: 'arrow' });
+        expect(arrows.map((a) => a.tip)).toEqual(line);
+        expect(shafts[0]![0]![0]).toBeGreaterThanOrEqual(arrows[0]!.base[0]);
+        expect(shafts[0]![0]![0]).toBeLessThan(140);
+        expect(shafts[0]![1]![0]).toBeLessThanOrEqual(arrows[1]!.base[0]);
+        expect(shafts[0]![1]![0]).toBeGreaterThan(30);
+    });
+
+    it('trims both ends across multiple curve samples without moving the tips', () => {
+        const { shafts, arrows } = paint('curve', [[10, 10], [110, 10], [60, 60]], { lineWidth: 6, lineStyle: 'solid', startMarker: 'arrow', endMarker: 'arrow' });
+        expect(arrows.map((a) => a.tip)).toEqual([[10, 10], [110, 10]]);
+        expect(shafts).toHaveLength(1);
+        expect(shafts[0]!.length).toBeGreaterThan(2);
+        for (const [x, y] of shafts.flat()) {
+            expect(Math.hypot(x - 10, y - 10)).toBeGreaterThan(12);
+            expect(Math.hypot(x - 110, y - 10)).toBeGreaterThan(12);
+        }
+    });
+
+    it('keeps the head connected when a brush turns just before its tip', () => {
+        const { shafts, arrows } = paint('freehand', [[10, 40], [150, 40], [150, 42]], { lineStyle: 'solid', lineWidth: 6, endMarker: 'arrow' });
+        const shaft = shafts[0]!;
+        const [x, y] = shaft[shaft.length - 1]!;
+        const { tip, base } = arrows[0]!;
+        expect(tip).toEqual([150, 42]);
+        expect(Math.hypot(base[0] - x, base[1] - y)).toBeLessThan(3);
+    });
+
+    it('preserves the extended end of a reversed trend line and trims its finite arrow', () => {
+        const { shafts } = paint('trendline', line, { extendRight: true, endMarker: 'arrow' });
+        expect(shafts[0]![0]![0]).toBeGreaterThan(25);
+        expect(shafts[0]![1]![0]).toBeGreaterThan(proj.width);
+    });
+
+    it('leaves the full shaft for circles and bare endpoints', () => {
+        expect(paint('trendline', line, { startMarker: 'circle', endMarker: 'none' }).shafts).toEqual([line]);
+    });
 
     it.each(['trendline', 'arrow', 'infoline', 'trendangle'] as const)('uses the original anchor order for %s', (type) => {
         const { circles, arrows } = paint(type, line, { startMarker: 'circle', endMarker: 'arrow', extendLeft: true, extendRight: true });
@@ -92,11 +135,13 @@ describe('drawing endpoint markers', () => {
     });
 
     it.each(['ray', 'hray'] as const)('only marks the finite start of a %s', (type) => {
-        const { circles, arrows } = paint(type, type === 'ray' ? line : [line[1]!], { startMarker: 'arrow', endMarker: 'circle' });
+        const { circles, arrows, shafts } = paint(type, type === 'ray' ? line : [line[1]!], { startMarker: 'arrow', endMarker: 'circle' });
         expect(circles).toHaveLength(0);
         expect(arrows).toHaveLength(1);
         expect(arrows[0]!.tip).toEqual(line[1]);
         expect(arrows[0]!.base[0]).toBeGreaterThan(20);
+        expect(shafts[0]![0]![0]).toBeGreaterThan(25);
+        expect(shafts[0]![1]![0]).toBeGreaterThanOrEqual(proj.width);
     });
 
     it('preserves legacy heads and lets None suppress the built-in arrow and path heads', () => {
@@ -118,9 +163,11 @@ describe('drawing endpoint markers', () => {
     });
 
     it('keeps a brush arrow visible when the last sample is less than a pixel away', () => {
-        const { arrows } = paint('freehand', [[10, 40], [149.9, 40], [150, 40]], { endMarker: 'arrow' });
+        const { arrows, shafts } = paint('freehand', [[10, 40], [149.9, 40], [150, 40], [150, 40]], { endMarker: 'arrow' });
         expect(arrows[0]!.tip).toEqual([150, 40]);
         expect(arrows[0]!.base[0]).toBeLessThan(145);
+        expect(shafts).toHaveLength(1);
+        expect(shafts[0]![1]![0]).toBeLessThan(145);
     });
 
     it('scales dots with the stroke width and keeps closed shapes undecorated', () => {
