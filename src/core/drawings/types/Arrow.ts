@@ -1,4 +1,4 @@
-import { msg } from '../../i18n/message';
+import { MARKER_FIELDS } from '../markers';
 import { Drawing, type AnchorSlot } from '../Drawing';
 import type { Projector } from '../geometry';
 import type { SettingsSchema } from '../schema';
@@ -51,13 +51,6 @@ export class Arrow extends Drawing {
     }
 
     schema(): SettingsSchema {
-        return {
-            fields: [
-                ...LINE_FIELDS,
-                { path: 'style.arrowRight', label: msg('drawing.arrow.arrowRight', 'Head (end)'), kind: 'boolean', group: 'line' },
-                { path: 'style.arrowLeft', label: msg('drawing.arrow.arrowLeft', 'Head (start)'), kind: 'boolean', group: 'line' },
-                ...TEXT_FIELDS,
-            ],
-        };
+        return { fields: [...LINE_FIELDS, ...MARKER_FIELDS, ...TEXT_FIELDS] };
     }
 }

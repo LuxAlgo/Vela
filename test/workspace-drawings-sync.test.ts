@@ -42,6 +42,20 @@ const ANCHORS = [
 ];
 
 describe('drawings link across a layout switch', () => {
+    it('clears markers on linked copies when a reset restores a plain style', () => {
+        const ws = mountWorkspace({ layout: '2h', sync: { drawings: true } });
+        const source = ws.cell('c1')!.chart.drawings;
+        const peer = ws.cell('c2')!.chart.drawings;
+        const line = source.add('trendline', { anchors: ANCHORS })!;
+        const plain = line.serialize().style;
+        source.update(line.id, { style: { ...plain, startMarker: 'circle', endMarker: 'arrow' } });
+        expect(peer.all()[0]!.style).toMatchObject({ startMarker: 'circle', endMarker: 'arrow' });
+        // A reset writes a whole style with both optional keys absent.
+        source.updateMany([{ id: line.id, patch: { style: plain } }]);
+        expect(source.all()[0]!.style).toEqual(plain);
+        expect(peer.all()[0]!.style).toEqual(plain);
+    });
+
     it('drawings already on the chart are copied onto the charts the switch adds, and stay linked', () => {
         const ws = mountWorkspace({ layout: '1', sync: { drawings: true } });
         const c1 = ws.cell('c1')!.chart.drawings;

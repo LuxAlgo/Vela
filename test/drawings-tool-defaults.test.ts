@@ -5,6 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { TypedEventBus } from '../src/core/events/EventBus';
 import type { VelaEventMap } from '../src/core/events/types';
 import { DrawingController } from '../src/core/drawings/DrawingController';
+import { lineMarker } from '../src/core/drawings/markers';
 import type { DrawingIntent, DrawingToolDefaults, IDrawingsRendererPort, SerializedDrawing } from '../src/core/drawings';
 import type { IChartRenderer } from '../src/core/ports/IChartRenderer';
 
@@ -59,6 +60,20 @@ function placed(type: SerializedDrawing['type'], extra: Partial<SerializedDrawin
 }
 
 describe('a tool remembers its settings for the next drawing', () => {
+    it('remembers each end separately and honors legacy arrow overrides on add and update', () => {
+        const { ctrl } = setup();
+        ctrl.add('trendline', { anchors: ANCHORS, style: { startMarker: 'circle', endMarker: 'arrow' } });
+        const next = ctrl.add('trendline', { anchors: ANCHORS, style: { arrowRight: false } })!;
+        expect(lineMarker(next, 'start')).toBe('circle');
+        expect(lineMarker(next, 'end')).toBe('none');
+        ctrl.update(next.id, { style: { ...placed('trendline').style, arrowLeft: true } });
+        expect(lineMarker(ctrl.all()[1]!, 'start')).toBe('arrow');
+        ctrl.undo();
+        expect(lineMarker(ctrl.all()[1]!, 'start')).toBe('circle');
+        ctrl.redo();
+        expect(lineMarker(ctrl.all()[1]!, 'start')).toBe('arrow');
+    });
+
     it('a trend line drawn after a styled one keeps its color, width and label styling, but not its words', () => {
         const { port, ctrl } = setup();
         port.fire({ kind: 'create', doc: placed('trendline') });

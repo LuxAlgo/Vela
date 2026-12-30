@@ -11,7 +11,8 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest';
     disconnect() {}
 };
 
-import { createDrawing, deserializeDrawing, applyToolDefaults, type Drawing, type DrawingToolDefaults, type DrawingToolTemplate, type DrawingTypeKey } from '../src/core/drawings';
+import { createDrawing, deserializeDrawing, applyToolDefaults, captureToolTemplate, type Drawing, type DrawingToolDefaults, type DrawingToolTemplate, type DrawingTypeKey } from '../src/core/drawings';
+import { matchesTemplate } from '../src/renderers/native/drawings/DrawingStyleMenu';
 import { DARK_THEME } from '../src/core/theme';
 import { DrawingSettingsPopup, type SettingsActions } from '../src/renderers/native/drawings/DrawingSettingsPopup';
 
@@ -71,6 +72,23 @@ function chart(initial: Drawing) {
     };
     return { actions, live: () => live, edits, previews, resets, templates: () => templates };
 }
+
+it('matches implicit endpoints and restores them when applying a saved style', () => {
+    const path = make('path');
+    const saved = captureToolTemplate(path);
+    expect(matchesTemplate(path, saved)).toBe(true);
+    path.applySettings({ 'style.startMarker': 'circle', 'style.endMarker': 'none' });
+    expect(matchesTemplate(path, saved)).toBe(false);
+    applyToolDefaults(path, saved);
+    expect(path.style).toMatchObject({ startMarker: 'none', endMarker: 'arrow' });
+    expect(matchesTemplate(path, saved)).toBe(true);
+    const arrow = make('arrow');
+    const legacy = { style: { arrowRight: true } };
+    arrow.applySettings({ 'style.endMarker': 'circle' });
+    expect(matchesTemplate(arrow, legacy)).toBe(false);
+    applyToolDefaults(arrow, legacy);
+    expect(matchesTemplate(arrow, legacy)).toBe(true);
+});
 
 function setup(drawing: Drawing) {
     const host = document.createElement('div');

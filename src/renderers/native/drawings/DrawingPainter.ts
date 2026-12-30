@@ -1,4 +1,5 @@
-import type { Drawing, Projector, DrawingStyle, DrawingShape, PositionTrade } from '../../../core/drawings';
+import type { Drawing, Projector, DrawingStyle, DrawingShape, PositionTrade, SegmentGeometry, ShapePoint } from '../../../core/drawings';
+import { lineMarker, type LineMarker } from '../../../core/drawings/markers';
 import { isTransparentStrokeColor } from '../../../core/drawings/style';
 import { paintShapes } from './ShapePainter';
 import { createDrawing, shapeContext, reportDrawingError, usableShapes, MAX_EMBED_DEPTH, Box, SegmentDrawing, TrendLine, FibRatios, RadialFib, FibSpiral, GannSquare, GANN_SQUARE_ARCS, DedekindTessellation, MachFigure, MeasureBox, PositionTool, PatternDrawing, CalloutBase, Callout, Comment, PriceNote, Signpost, Note, PriceLabel, ArrowMark, GlyphStamp, RegressionChannel, AnchoredVwap, FixedRangeVolumeProfile, Magnifier, PriceActionZone, Liquidity, magnifierTimeframeLabel, lineSegmentIntersection, effectiveFillColor, VALID_FILL, INVALID_FILL, DEFAULT_DRAWING_COLOR } from '../../../core/drawings';
@@ -547,10 +548,6 @@ export class DrawingPainter {
         }
         if (d instanceof SegmentDrawing) {
             this.paintSegments(ctx, d, proj);
-            if (d.type === 'path') {
-                const pts = d.handlePoints(proj); // a path ends in an arrowhead along its last segment
-                if (pts.length >= 2) this.paintArrowhead(ctx, pts[pts.length - 2]!, pts[pts.length - 1]!, d.style);
-            }
             this.paintLabel(ctx, d, proj, theme);
             return;
         }
@@ -680,8 +677,7 @@ export class DrawingPainter {
                     ctx.moveTo(ex1, ey1);
                     ctx.lineTo(ex2, ey2);
                 });
-                if (d.style.arrowRight) this.paintArrowhead(ctx, pts[0]!, pts[1]!, d.style);
-                if (d.style.arrowLeft) this.paintArrowhead(ctx, pts[1]!, pts[0]!, d.style);
+                this.paintMarkers(ctx, d, [[...pts[0]!, ...pts[1]!]]);
                 break;
             }
             case 'ellipse': {
@@ -715,6 +711,7 @@ export class DrawingPainter {
                     ctx.moveTo(ex1, ey1);
                     ctx.lineTo(ex2, ey2);
                 });
+                this.paintMarker(ctx, d.style, lineMarker(d, 'start'), [ex2, ey2], [ex1, ey1]);
                 break;
             }
             case 'extendedline': {
@@ -743,6 +740,7 @@ export class DrawingPainter {
                     ctx.moveTo(pts[0]![0], pts[0]![1]);
                     ctx.lineTo(proj.width, pts[0]![1]);
                 });
+                this.paintMarker(ctx, d.style, lineMarker(d, 'start'), [proj.width, pts[0]![1]], pts[0]!);
                 break;
             }
             case 'crossline': {
@@ -2065,6 +2063,9 @@ export class DrawingPainter {
                 ctx.lineTo(s[2], s[3]);
             });
         }
+        if (d.type === 'curve' || d.type === 'polyline' || d.type === 'path' || d.type === 'freehand') {
+            this.paintMarkers(ctx, d, g.segments, d.type === 'curve' ? d.handlePoints(proj)[2] : undefined);
+        }
     }
 
     /** Paint an info line: the segment + a midpoint box reading price change, percent, and bar count
@@ -2078,6 +2079,7 @@ export class DrawingPainter {
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
         });
+        this.paintMarkers(ctx, d, [[x1, y1, x2, y2]]);
         const a = d.anchors[0];
         const b = d.anchors[1];
         if (!a || !b) return;
@@ -2120,6 +2122,7 @@ export class DrawingPainter {
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
         });
+        this.paintMarkers(ctx, d, [[x1, y1, x2, y2]]);
         const dx = x2 - x1;
         const dy = y2 - y1;
         const angleRad = Math.atan2(-dy, dx); // screen Y is inverted → negate for a natural angle
@@ -2197,19 +2200,49 @@ export class DrawingPainter {
         ctx.restore();
     }
 
-    /** A filled triangular arrowhead at `to`, pointing along the `from`→`to` direction. */
-    private paintArrowhead(ctx: CanvasRenderingContext2D, from: readonly [number, number], to: readonly [number, number], style: DrawingStyle): void {
-        const ang = Math.atan2(to[1] - from[1], to[0] - from[0]);
-        const len = Math.max(9, style.lineWidth * 3.5);
-        const spread = Math.PI / 7;
+    /** The outer segments give the direction. Limit arrow size by the whole stroke because
+     *  adjacent samples of a brush or curve may be less than a pixel apart. */
+    private paintMarkers(ctx: CanvasRenderingContext2D, d: Drawing, segments: SegmentGeometry['segments'], control?: ShapePoint): void {
+        const start = lineMarker(d, 'start');
+        const end = lineMarker(d, 'end');
+        if (!segments.length || (start === 'none' && end === 'none')) return;
+        let first = segments[0]!;
+        let last = segments[segments.length - 1]!;
+        let length = 0;
+        for (const s of segments) {
+            const span = Math.hypot(s[2] - s[0], s[3] - s[1]);
+            if (span < 1e-6) continue;
+            if (!length) first = s;
+            last = s;
+            length += span;
+        }
+        // A quadratic's exact endpoint tangent follows its control handle. If the two
+        // coincide, the curve is straight and its sampled segment gives the direction.
+        const after: ShapePoint = control && (control[0] !== first[0] || control[1] !== first[1]) ? control : [first[2], first[3]];
+        const before: ShapePoint = control && (control[0] !== last[2] || control[1] !== last[3]) ? control : [last[0], last[1]];
+        const maxLength = start !== 'none' && end !== 'none' ? length / 2 : length;
+        this.paintMarker(ctx, d.style, start, after, [first[0], first[1]], maxLength);
+        this.paintMarker(ctx, d.style, end, before, [last[2], last[3]], maxLength);
+    }
+
+    private paintMarker(ctx: CanvasRenderingContext2D, style: DrawingStyle, marker: LineMarker, from: ShapePoint, to: ShapePoint, maxLength = Infinity): void {
+        if (marker === 'none') return;
+        if (marker === 'arrow' && (maxLength === 0 || (to[0] === from[0] && to[1] === from[1]))) return;
         ctx.save();
         ctx.setLineDash([]);
         ctx.fillStyle = style.lineColor;
         ctx.beginPath();
-        ctx.moveTo(to[0], to[1]);
-        ctx.lineTo(to[0] - len * Math.cos(ang - spread), to[1] - len * Math.sin(ang - spread));
-        ctx.lineTo(to[0] - len * Math.cos(ang + spread), to[1] - len * Math.sin(ang + spread));
-        ctx.closePath();
+        if (marker === 'circle') {
+            ctx.arc(to[0], to[1], Math.max(3, style.lineWidth + 1.5), 0, Math.PI * 2);
+        } else {
+            const ang = Math.atan2(to[1] - from[1], to[0] - from[0]);
+            const len = Math.min(maxLength, Math.max(9, style.lineWidth * 3.5));
+            const spread = Math.PI / 7;
+            ctx.moveTo(to[0], to[1]);
+            ctx.lineTo(to[0] - len * Math.cos(ang - spread), to[1] - len * Math.sin(ang - spread));
+            ctx.lineTo(to[0] - len * Math.cos(ang + spread), to[1] - len * Math.sin(ang + spread));
+            ctx.closePath();
+        }
         ctx.fill();
         ctx.restore();
     }

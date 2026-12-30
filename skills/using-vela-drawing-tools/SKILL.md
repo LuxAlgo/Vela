@@ -38,7 +38,7 @@ const d = chart.drawings;
 // Place one: anchors are { time (epoch ms), price }. Returns the drawing, or null.
 const line = d.add('trendline', {
     anchors: [{ time: bars[10]!.time, price: bars[10]!.low }, { time: bars[60]!.time, price: bars[60]!.low }],
-    style: { lineColor: '#2962ff', lineWidth: 2, lineStyle: 'dashed', extendRight: true },
+    style: { lineColor: '#2962ff', lineWidth: 2, lineStyle: 'dashed', startMarker: 'circle', endMarker: 'arrow', extendRight: true },
 });
 d.add('hline', {
     anchors: [{ time: bars.at(-1)!.time, price: 64000 }],
@@ -51,6 +51,11 @@ d.undo();
 
 const off = chart.on('drawing:created', ({ id }) => console.log('drew', id));
 ```
+
+Set `style.startMarker` and `style.endMarker` to `'none'`, `'circle'` or `'arrow'` on `trendline`,
+`infoline`, `trendangle`, `arrow`, `polyline`, `path`, `curve` and `freehand`. Start and end follow
+placement order. `ray` and `hray` support only `startMarker` at the finite end. Use `endMarker: 'none'`
+to remove the default arrow on `arrow` or `path`.
 
 Interactive methods (`add`, `setTool`, `select`, the toolbar) need a renderer that paints
 drawings: check `chart.drawings.supported`. Reading, `fromJSON`, `update`, `remove` and undo

@@ -5,6 +5,7 @@
 export type { DrawingPoint, FreeAxis, Projector, SnapMode, SegmentGeometry } from './geometry';
 export { measureLines, priceMove, type PriceMove, type PriceSteps } from './measureText';
 export type { DrawingStyle, DrawingText } from './style';
+export type { LineMarker } from './markers';
 export { defaultStyle, defaultText, DEFAULT_DRAWING_COLOR } from './style';
 export type { FieldKind, SettingsField, SettingsSchema } from './schema';
 export { LINE_FIELDS, BORDER_FIELDS, FILL_FIELDS, LINE_STYLE_OPTIONS, TEXT_FIELDS, TEXT_SIZE_OPTIONS } from './schema';
