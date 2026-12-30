@@ -2,6 +2,14 @@
 
 All notable changes to Vela, newest first.
 
+## [0.11.11]
+
+### Added
+
+- **Choose how a line starts and ends.** Pick a small circle, an arrow or no marker for each end of a line, polyline, path, curve or brush stroke. Use the floating toolbar or double-click the drawing to open its settings. Rays offer a marker at their starting point. Existing drawings keep their appearance.
+
+- **Keep the original time of trades that share a millisecond.** A data source can give each bar a distinct chart time and preserve its original opening time in `sourceTime` for native indicators. The crosshair also reports the hovered bar's `sourceTime` and sequence number (`seq`) when available.
+
 ## [0.11.10]
 
 ### Added

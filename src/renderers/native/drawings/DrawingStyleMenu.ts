@@ -2,6 +2,7 @@ import type { VelaTheme } from '../../../core/options';
 import { msg } from '../../../core/i18n/message';
 import type { MessageLike } from '../../../core/i18n/types';
 import type { Drawing, DrawingToolDefaults, DrawingToolTemplate } from '../../../core/drawings';
+import { lineMarker } from '../../../core/drawings/markers';
 import { applyChromeTokens } from '../../shared/theme-tokens';
 import { createButton } from '@luxalgo/vela-ui/button';
 import { Popover, closeOpenPopovers } from '@luxalgo/vela-ui/popover';
@@ -473,8 +474,13 @@ function menuText(text: string): HTMLElement {
 /** Whether a drawing already wears a style: every setting the style names matches. */
 export function matchesTemplate(d: Drawing, s: DrawingToolDefaults): boolean {
     const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    const style = d.style as unknown as Record<string, unknown>;
-    for (const [k, v] of Object.entries(s.style ?? {})) if (!same(style[k], v)) return false;
+    const style: Record<string, unknown> = { ...d.style, startMarker: lineMarker(d, 'start'), endMarker: lineMarker(d, 'end') };
+    for (const [k, v] of Object.entries(s.style ?? {})) {
+        if ((d.type === 'arrow' || d.type === 'trendline') && (k === 'arrowLeft' || k === 'arrowRight')) {
+            const key = k === 'arrowLeft' ? 'startMarker' : 'endMarker';
+            if (s.style?.[key] === undefined && style[key] !== (v ? 'arrow' : 'none')) return false;
+        } else if (!same(style[k], v)) return false;
+    }
     const text = (d.text ?? {}) as Record<string, unknown>;
     for (const [k, v] of Object.entries(s.text ?? {})) if (!same(text[k], v)) return false;
     const props = d.serialize().props ?? {};

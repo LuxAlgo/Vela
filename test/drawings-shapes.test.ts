@@ -1,5 +1,28 @@
 import { describe, it, expect } from 'vitest';
-import { createDrawing, deserializeDrawing, type Projector, type SegmentDrawing } from '../src/core/drawings';
+import { createDrawing, deserializeDrawing, resetDrawingSettings, type Projector, type SegmentDrawing } from '../src/core/drawings';
+import { lineMarker } from '../src/core/drawings/markers';
+
+describe('open stroke markers', () => {
+    it.each(['trendline', 'infoline', 'trendangle', 'arrow', 'polyline', 'path', 'curve', 'freehand'])('round-trips both choices and resets %s', (type) => {
+        const d = createDrawing(type, { paneId: 'price' })!;
+        const fields = d.schema().fields.filter((f) => f.path.endsWith('Marker'));
+        expect(fields.map((f) => f.path)).toEqual(['style.startMarker', 'style.endMarker']);
+        for (const f of fields) expect(f.options?.map((o) => o.value)).toEqual(['none', 'circle', 'arrow']);
+        d.applySettings({ 'style.startMarker': 'circle', 'style.endMarker': 'none' });
+        const restored = deserializeDrawing(JSON.parse(JSON.stringify(d.serialize())))!;
+        expect(lineMarker(restored, 'start')).toBe('circle');
+        expect(lineMarker(restored, 'end')).toBe('none');
+        resetDrawingSettings(restored);
+        expect(lineMarker(restored, 'start')).toBe('none');
+        expect(lineMarker(restored, 'end')).toBe(type === 'path' || type === 'arrow' ? 'arrow' : 'none');
+    });
+
+    it('offers only the finite end of rays and leaves infinite lines, closed shapes and highlights alone', () => {
+        const markers = (type: string) => createDrawing(type, { paneId: 'price' })!.schema().fields.map((f) => f.path).filter((path) => path.endsWith('Marker'));
+        for (const type of ['ray', 'hray']) expect(markers(type)).toEqual(['style.startMarker']);
+        for (const type of ['hline', 'vline', 'extendedline', 'arc', 'box', 'highlighter']) expect(markers(type)).toEqual([]);
+    });
+});
 
 /** Linear projector: x = time, y = 100 − price, single pane 'price'. */
 function fakeProjector(): Projector {

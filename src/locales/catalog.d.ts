@@ -186,8 +186,6 @@ export interface VelaCoreMessageCatalog {
     'drawing.anchoredvwap.vwapMultiplier': string;
     'drawing.anchoredvwap.vwapUpperColor': string;
     'drawing.arc.label': string;
-    'drawing.arrow.arrowLeft': string;
-    'drawing.arrow.arrowRight': string;
     'drawing.arrow.label': string;
     'drawing.arrowmarkdown.label': string;
     'drawing.arrowmarkup.label': string;
@@ -300,6 +298,7 @@ export interface VelaCoreMessageCatalog {
     'drawing.field.borderColor': string;
     'drawing.field.borderStyle': string;
     'drawing.field.borderWidth': string;
+    'drawing.field.endMarker': string;
     'drawing.field.extendLeft': string;
     'drawing.field.extendRight': string;
     'drawing.field.fillColor': string;
@@ -307,6 +306,7 @@ export interface VelaCoreMessageCatalog {
     'drawing.field.lineColor': string;
     'drawing.field.lineStyle': string;
     'drawing.field.lineWidth': string;
+    'drawing.field.startMarker': string;
     'drawing.field.text': string;
     'drawing.field.textColor': string;
     'drawing.field.textSize': string;
@@ -401,10 +401,13 @@ export interface VelaCoreMessageCatalog {
     'drawing.modifiedschiffpitchfork.label': string;
     'drawing.note.label': string;
     'drawing.note.placeholder': string;
+    'drawing.option.arrow': string;
+    'drawing.option.circle': string;
     'drawing.option.dashed': string;
     'drawing.option.dotted': string;
     'drawing.option.huge': string;
     'drawing.option.large': string;
+    'drawing.option.none': string;
     'drawing.option.normal': string;
     'drawing.option.small': string;
     'drawing.option.solid': string;
@@ -655,7 +658,6 @@ export interface VelaCoreMessageCatalog {
     'drawing.toolbar.sync': string;
     'drawing.trendangle.label': string;
     'drawing.trendfibtime.label': string;
-    'drawing.trendline.arrowRight': string;
     'drawing.trendline.extendLeft': string;
     'drawing.trendline.extendRight': string;
     'drawing.trendline.label': string;

@@ -13,6 +13,7 @@ import { DrawingHistory } from './DrawingHistory';
 import { createDrawing, deserializeDrawing } from './registry';
 import type { Drawing, DrawingReadoutRow, DrawingTypeKey, SerializedDrawing } from './Drawing';
 import type { SnapMode } from './geometry';
+import { mergeDrawingStyle } from './style';
 import { clonePlain, type DrawingGroup, type DrawingsDocument } from './document';
 import {
     applyToolDefaults,
@@ -368,7 +369,7 @@ export class DrawingController {
         if (!d) return null;
         // The tool's remembered settings first, then whatever the caller passed explicitly.
         applyToolDefaults(d, defaults);
-        if (init.style) d.style = { ...d.style, ...init.style };
+        if (init.style) d.style = mergeDrawingStyle(d.style, init.style);
         if (init.text) d.text = { ...(d.text ?? init.text), ...init.text };
         if (init.props) d.applyProps(init.props);
         this.history.record(this.store.serialize());
@@ -390,7 +391,7 @@ export class DrawingController {
         // straight to the store (which replaces wholesale — needed for settings reset).
         const cur = patch.style ? this.store.get(id) : undefined;
         const resolved =
-            patch.style && cur ? { ...patch, style: { ...cur.style, ...patch.style } } : patch;
+            patch.style && cur ? { ...patch, style: mergeDrawingStyle(cur.style, patch.style) } : patch;
         if (this.updateDrawing(id, resolved)) {
             this.history.record(before);
             this.events.emit('drawing:edited', { id });

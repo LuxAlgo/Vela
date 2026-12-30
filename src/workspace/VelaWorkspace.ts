@@ -63,7 +63,7 @@ import { timeframeLabel } from '../widget/timeframe';
 import { registerBuiltinChartTypes } from '../chart-types/builtins';
 import { PRICE_STYLE_UNAVAILABLE } from '../chart-types/labels';
 import { parseSymbol } from '../data/ProviderRegistry';
-import { syncTargets, syncGroups, pairIdenticalDrawings, drawingLinkContent, rangesWithin, styleConfigPatch, SYNC_KINDS, type SyncKind, type SyncOptions, type SyncSetting } from './sync';
+import { syncTargets, syncGroups, pairIdenticalDrawings, drawingLinkContent, linkedDrawingEdit, rangesWithin, styleConfigPatch, SYNC_KINDS, type SyncKind, type SyncOptions, type SyncSetting } from './sync';
 import { encodeState, decodeState, sanitizeState, type DrawingToolsState, type WorkspaceState, type WorkspaceStorage } from './persist';
 import type { IndicatorPresetsState } from '../core/indicator-presets';
 import { localStorageAdapter } from '../widget/persist';
@@ -2720,11 +2720,11 @@ export class VelaWorkspace {
                             // the set (they were away in turn): they take its edit.
                             const followers = peers.filter((p) => group.has(p));
                             for (const p of followers) {
-                                this.cellsById.get(p)?.chart.drawings.update(group.get(p)!, { anchors: later.anchors, style: later.style, text: later.text, props: later.props });
+                                this.cellsById.get(p)?.chart.drawings.update(group.get(p)!, linkedDrawingEdit(later));
                             }
                             this.markDrawingEdit(group, followers, mine);
                         } else {
-                            drawings.update(peerId, { anchors: doc.anchors, style: doc.style, text: doc.text, props: doc.props });
+                            drawings.update(peerId, linkedDrawingEdit(doc));
                             this.markDrawingEdit(group, [id], this.drawingEditOf(group, sourceId));
                         }
                         continue;
@@ -2737,10 +2737,7 @@ export class VelaWorkspace {
                     }
                     const copy = drawings.add(doc.type, {
                         paneId: doc.paneId,
-                        anchors: doc.anchors,
-                        style: doc.style,
-                        text: doc.text,
-                        props: doc.props,
+                        ...linkedDrawingEdit(doc),
                         zIndex: doc.zIndex,
                     });
                     if (!copy) continue;
@@ -2994,10 +2991,7 @@ export class VelaWorkspace {
             for (const id of this.drawingSyncTargets(originId, setting)) {
                 const copy = this.cellsById.get(id)?.chart.drawings.add(doc.type, {
                     paneId: doc.paneId,
-                    anchors: doc.anchors,
-                    style: doc.style,
-                    text: doc.text,
-                    props: doc.props,
+                    ...linkedDrawingEdit(doc),
                 });
                 if (copy) group.set(id, copy.id);
             }
@@ -3083,12 +3077,7 @@ export class VelaWorkspace {
             for (const id of this.drawingSyncTargets(originId, setting)) {
                 const peerId = group.get(id);
                 if (peerId == null) continue;
-                this.cellsById.get(id)?.chart.drawings.update(peerId, {
-                    anchors: doc.anchors,
-                    style: doc.style,
-                    text: doc.text,
-                    props: doc.props,
-                });
+                this.cellsById.get(id)?.chart.drawings.update(peerId, linkedDrawingEdit(doc));
                 followed.push(id);
             }
         } finally {

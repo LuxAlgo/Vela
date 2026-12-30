@@ -239,6 +239,7 @@ export type {
     Projector,
     SegmentGeometry,
     DrawingStyle,
+    LineMarker,
     DrawingText,
     SettingsField,
     SettingsSchema,

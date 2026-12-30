@@ -1,6 +1,7 @@
 import { Drawing, type AnchorSlot } from '../Drawing';
 import type { Projector } from '../geometry';
 import type { SettingsSchema } from '../schema';
+import { MARKER_FIELDS } from '../markers';
 import { LINE_FIELDS, TEXT_FIELDS } from '../schema';
 import { distToSegment, handleAt } from '../hittest';
 
@@ -60,6 +61,6 @@ export class HorizontalRay extends Drawing {
     }
 
     schema(): SettingsSchema {
-        return { fields: [...LINE_FIELDS, ...TEXT_FIELDS] };
+        return { fields: [...LINE_FIELDS, MARKER_FIELDS[0], ...TEXT_FIELDS] };
     }
 }

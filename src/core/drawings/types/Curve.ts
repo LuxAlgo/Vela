@@ -1,6 +1,7 @@
 import { type AnchorSlot } from '../Drawing';
 import type { Projector, SegmentGeometry } from '../geometry';
 import type { SettingsSchema } from '../schema';
+import { MARKER_FIELDS } from '../markers';
 import { LINE_FIELDS, FILL_FIELDS, TEXT_FIELDS } from '../schema';
 import { SegmentDrawing } from './SegmentDrawing';
 
@@ -51,6 +52,6 @@ export class Curve extends SegmentDrawing {
     }
 
     schema(): SettingsSchema {
-        return { fields: [...LINE_FIELDS, ...FILL_FIELDS, ...TEXT_FIELDS] };
+        return { fields: [...LINE_FIELDS, ...MARKER_FIELDS, ...FILL_FIELDS, ...TEXT_FIELDS] };
     }
 }

@@ -302,7 +302,7 @@ chart is never left half-changed.
 | `getConfig()` | Snapshot the renderer's full cosmetics as a serializable, versioned JSON document (or `null`). |
 | `applyConfig(config)` | Apply a full or partial config document from `getConfig()`; malformed/unknown fields are ignored. |
 | `onConfigChanged(cb)` | Subscribe to cosmetic-config changes — the in-chart settings dialog commits through `applyConfig`, so this is how host chrome mirroring a config value (a time-zone display, a saved template) learns about in-chart edits. Re-pull `get(…)`/`getConfig()` in the callback. Returns an unsubscribe fn; silent no-op unsubscribe on a renderer without a rich config. |
-| `onCrosshairMove(cb)` | Subscribe to crosshair movement — `time`/`price` under the cursor, per-series values, and the hovered bar's OHLC (null fields when the cursor leaves the chart). `price` is the value on the scale of the pane under the cursor — a price on the price pane, an indicator value on a study pane — and `paneKind` (`'price'`, `'study'` or `null`) tells which; `paneId` names the pane, as [`chart.panes.list()`](#chartpanes--the-pane-control-surface) reports it (`null` off the plot). Returns an unsubscribe fn. The public seam for host status lines and data windows. |
+| `onCrosshairMove(cb)` | Subscribe to crosshair movement. The callback receives the chart `time` and `price` under the cursor, per-series values, and the hovered bar in `ohlc` (`null` off the bars). The native renderer includes `ohlc.sourceTime` and `ohlc.seq` when the bar supplies them. `price` is a price on the price pane or an indicator value on a study pane. `paneKind` (`'price'`, `'study'` or `null`) tells which. `paneId` names the pane, as [`chart.panes.list()`](#chartpanes--the-pane-control-surface) reports it (`null` off the plot). Returns an unsubscribe function. |
 | `onClick(cb)` | Subscribe to clicks — and touch taps — on the plot (never the end of a pan): `{ time, price, paneKind, paneId }`. `time` is the open time of the bar under it (`null` off the bars); `price`, `paneKind` and `paneId` read the clicked pane the way `onCrosshairMove` does, so a click on a study pane names that pane and its value. On touch a tap moves no crosshair, so this is how an interaction learns which bar was chosen. A press on a drawing belongs to the drawing and reports no click: set [`drawingsInteractive`](./renderer-features.md) to `false` while picking. Returns an unsubscribe fn. |
 | `dataWindowReadout()` | The bar under the crosshair (or the latest bar when the cursor is off the plot) as a display-ready snapshot: `date`, `time`, an `ohlc` block, and one `groups` entry per indicator with a row per plot in its own color. Values are pre-formatted on their pane's scale. `null` on a renderer without the seam — see [renderer features](./renderer-features.md#data-window-readout). |
 | `setExternalCrosshair(time, price?)` | Show (or clear, with `null`) a **ghost crosshair** at a data-space position driven from OUTSIDE this chart — the multi-chart crosshair-sync seam ([the workspace](./workspace.md) drives it from the linked cells' pointers). A ghost never re-emits `onCrosshairMove` (one-way by contract — no echo loops). A [`crosshairOverride`](./renderer-features.md) applies to the ghost too — its line style and its `shadeRight` veil, which covers every bar in view when the ghost lies left of the window. Silent no-op on a renderer without the optional port seam; feature-detect with `supportsExternalCrosshair`. |
@@ -326,6 +326,19 @@ chart.renderer.set({ logScale: true, currentPriceLine: false });
 
 See [renderer-features.md](./renderer-features.md) for the full feature catalog (common +
 native-specific) and config/screenshot examples.
+
+### Reading a bar's original time
+
+When two trades execute in the same millisecond, a [data source](../contributing/adding-a-data-provider.md#bar-shape-and-rules)
+can give their bars distinct chart times and preserve the execution time in `sourceTime`.
+In a native indicator or a crosshair callback, read `bar.sourceTime ?? bar.time` for the
+original opening time in epoch milliseconds. Keep using `bar.time` for chart coordinates.
+
+```js
+chart.renderer.onCrosshairMove(({ ohlc: bar }) => {
+    if (bar) console.log(bar.sourceTime ?? bar.time, bar.seq);
+});
+```
 
 ### Letting the user pick a bar or a range
 

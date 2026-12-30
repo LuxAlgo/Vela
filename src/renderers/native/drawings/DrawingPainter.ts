@@ -1,4 +1,5 @@
-import type { Drawing, Projector, DrawingStyle, DrawingShape, PositionTrade } from '../../../core/drawings';
+import type { Drawing, Projector, DrawingStyle, DrawingShape, PositionTrade, SegmentGeometry, ShapePoint } from '../../../core/drawings';
+import { lineMarker, type LineMarker } from '../../../core/drawings/markers';
 import { isTransparentStrokeColor } from '../../../core/drawings/style';
 import { paintShapes } from './ShapePainter';
 import { createDrawing, shapeContext, reportDrawingError, usableShapes, MAX_EMBED_DEPTH, Box, SegmentDrawing, TrendLine, FibRatios, RadialFib, FibSpiral, GannSquare, GANN_SQUARE_ARCS, DedekindTessellation, MachFigure, MeasureBox, PositionTool, PatternDrawing, CalloutBase, Callout, Comment, PriceNote, Signpost, Note, PriceLabel, ArrowMark, GlyphStamp, RegressionChannel, AnchoredVwap, FixedRangeVolumeProfile, Magnifier, PriceActionZone, Liquidity, magnifierTimeframeLabel, lineSegmentIntersection, effectiveFillColor, VALID_FILL, INVALID_FILL, DEFAULT_DRAWING_COLOR } from '../../../core/drawings';
@@ -27,6 +28,7 @@ const TEXT = {
 };
 
 const HANDLE_RADIUS = 4.5; // px radius of the round drag handles
+const ARROW_SPREAD = Math.PI / 7;
 /** Handle chrome is fixed (not the drawing's line color) so tools with atypical accents —
  *  e.g. regression gray / FRVP green — still match every other drawing's anchors. */
 const HANDLE_BORDER = DEFAULT_DRAWING_COLOR;
@@ -136,6 +138,25 @@ function loadImage(src: string, onReady: () => void): CanvasImageSource | null {
     if (entry.ready) return entry.img;
     entry.waiting.add(onReady);
     return null;
+}
+
+/** Keep the visible interval along a stroke. One head can cover many brush or curve samples. */
+function trimShaft(segments: SegmentGeometry['segments'], from: number, to: number): SegmentGeometry['segments'] {
+    const shaft: SegmentGeometry['segments'] = [];
+    let distance = 0;
+    for (const segment of segments) {
+        const [x, y, x2, y2] = segment;
+        const dx = x2 - x;
+        const dy = y2 - y;
+        const span = Math.hypot(dx, dy);
+        if (span < 1e-6) continue;
+        const a = Math.max(0, (from - distance) / span);
+        const b = Math.min(1, (to - distance) / span);
+        if (a < b) shaft.push(a === 0 && b === 1 ? segment : [x + a * dx, y + a * dy, x + b * dx, y + b * dy]);
+        distance += span;
+        if (distance >= to) break;
+    }
+    return shaft;
 }
 
 export class DrawingPainter {
@@ -547,10 +568,6 @@ export class DrawingPainter {
         }
         if (d instanceof SegmentDrawing) {
             this.paintSegments(ctx, d, proj);
-            if (d.type === 'path') {
-                const pts = d.handlePoints(proj); // a path ends in an arrowhead along its last segment
-                if (pts.length >= 2) this.paintArrowhead(ctx, pts[pts.length - 2]!, pts[pts.length - 1]!, d.style);
-            }
             this.paintLabel(ctx, d, proj, theme);
             return;
         }
@@ -674,14 +691,7 @@ export class DrawingPainter {
             case 'arrow': {
                 const pts = d.handlePoints(proj);
                 if (pts.length < 2) return;
-                const ext = d instanceof TrendLine ? d.extension() : 'none';
-                const [ex1, ey1, ex2, ey2] = extendEndpoints(pts[0]![0], pts[0]![1], pts[1]![0], pts[1]![1], ext, proj.width, proj.height);
-                this.stroke(ctx, d.style, () => {
-                    ctx.moveTo(ex1, ey1);
-                    ctx.lineTo(ex2, ey2);
-                });
-                if (d.style.arrowRight) this.paintArrowhead(ctx, pts[0]!, pts[1]!, d.style);
-                if (d.style.arrowLeft) this.paintArrowhead(ctx, pts[1]!, pts[0]!, d.style);
+                this.paintMarkedLine(ctx, d, proj, [[...pts[0]!, ...pts[1]!]]);
                 break;
             }
             case 'ellipse': {
@@ -710,11 +720,8 @@ export class DrawingPainter {
             case 'ray': {
                 const pts = d.handlePoints(proj);
                 if (pts.length < 2) return;
-                const [ex1, ey1, ex2, ey2] = extendEndpoints(pts[0]![0], pts[0]![1], pts[1]![0], pts[1]![1], 'right', proj.width, proj.height);
-                this.stroke(ctx, d.style, () => {
-                    ctx.moveTo(ex1, ey1);
-                    ctx.lineTo(ex2, ey2);
-                });
+                const ray = extendEndpoints(...pts[0]!, ...pts[1]!, 'right', proj.width, proj.height);
+                this.paintMarkedLine(ctx, d, proj, [ray]);
                 break;
             }
             case 'extendedline': {
@@ -739,10 +746,7 @@ export class DrawingPainter {
             case 'hray': {
                 const pts = d.handlePoints(proj);
                 if (pts.length === 0) return;
-                this.stroke(ctx, d.style, () => {
-                    ctx.moveTo(pts[0]![0], pts[0]![1]);
-                    ctx.lineTo(proj.width, pts[0]![1]);
-                });
+                this.paintMarkedLine(ctx, d, proj, [[...pts[0]!, proj.width, pts[0]![1]]]);
                 break;
             }
             case 'crossline': {
@@ -2059,11 +2063,10 @@ export class DrawingPainter {
             ctx.fill();
             ctx.restore();
         }
-        for (const s of g.segments) {
-            this.stroke(ctx, d.style, () => {
-                ctx.moveTo(s[0], s[1]);
-                ctx.lineTo(s[2], s[3]);
-            });
+        if (d.type === 'curve' || d.type === 'polyline' || d.type === 'path' || d.type === 'freehand') {
+            this.paintMarkedLine(ctx, d, proj, g.segments);
+        } else {
+            this.strokeSegments(ctx, d.style, g.segments);
         }
     }
 
@@ -2074,10 +2077,7 @@ export class DrawingPainter {
         if (pts.length < 2) return;
         const [x1, y1] = pts[0]!;
         const [x2, y2] = pts[1]!;
-        this.stroke(ctx, d.style, () => {
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(x2, y2);
-        });
+        this.paintMarkedLine(ctx, d, proj, [[x1, y1, x2, y2]]);
         const a = d.anchors[0];
         const b = d.anchors[1];
         if (!a || !b) return;
@@ -2116,10 +2116,7 @@ export class DrawingPainter {
         if (pts.length < 2) return;
         const [x1, y1] = pts[0]!;
         const [x2, y2] = pts[1]!;
-        this.stroke(ctx, d.style, () => {
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(x2, y2);
-        });
+        this.paintMarkedLine(ctx, d, proj, [[x1, y1, x2, y2]]);
         const dx = x2 - x1;
         const dy = y2 - y1;
         const angleRad = Math.atan2(-dy, dx); // screen Y is inverted → negate for a natural angle
@@ -2197,19 +2194,90 @@ export class DrawingPainter {
         ctx.restore();
     }
 
-    /** A filled triangular arrowhead at `to`, pointing along the `from`→`to` direction. */
-    private paintArrowhead(ctx: CanvasRenderingContext2D, from: readonly [number, number], to: readonly [number, number], style: DrawingStyle): void {
-        const ang = Math.atan2(to[1] - from[1], to[0] - from[0]);
-        const len = Math.max(9, style.lineWidth * 3.5);
-        const spread = Math.PI / 7;
+    /** The outer segments give the direction. Limit arrow size by the whole stroke because
+     *  adjacent samples of a brush or curve may be less than a pixel apart. */
+    private paintMarkedLine(ctx: CanvasRenderingContext2D, d: Drawing, proj: Projector, segments: SegmentGeometry['segments']): void {
+        if (!segments.length) return;
+        const start = lineMarker(d, 'start');
+        const end = d.type === 'ray' || d.type === 'hray' ? 'none' : lineMarker(d, 'end');
+        if (start === 'none' && end === 'none') return this.strokeLine(ctx, d, proj, segments);
+        let first = segments[0]!;
+        let last = segments[segments.length - 1]!;
+        let length = 0;
+        for (const s of segments) {
+            const span = Math.hypot(s[2] - s[0], s[3] - s[1]);
+            if (span < 1e-6) continue;
+            if (!length) first = s;
+            last = s;
+            length += span;
+        }
+        // A quadratic's exact endpoint tangent follows its control handle. If the two
+        // coincide, the curve is straight and its sampled segment gives the direction.
+        const control = d.type === 'curve' ? d.handlePoints(proj)[2] : undefined;
+        const after: ShapePoint = control && (control[0] !== first[0] || control[1] !== first[1]) ? control : [first[2], first[3]];
+        const before: ShapePoint = control && (control[0] !== last[2] || control[1] !== last[3]) ? control : [last[0], last[1]];
+        const maxLength = start !== 'none' && end !== 'none' ? length / 2 : length;
+        const wing = Math.min(maxLength, Math.max(9, d.style.lineWidth * 3.5));
+        // A small overlap just inside the base hides the antialiased seam.
+        const inset = wing * Math.cos(ARROW_SPREAD) - Math.min(0.5, wing * 0.1);
+        const from = start === 'arrow' ? inset : 0;
+        const to = end === 'arrow' ? length - inset : length;
+        const shaft = from > 0 || to < length ? trimShaft(segments, from, to) : segments;
+        this.strokeLine(ctx, d, proj, shaft);
+        const head = shaft[0]!;
+        const tail = shaft[shaft.length - 1]!;
+        this.paintMarker(ctx, d.style, start, after, [first[0], first[1]], wing, [head[0], head[1]]);
+        this.paintMarker(ctx, d.style, end, before, [last[2], last[3]], wing, [tail[2], tail[3]]);
+    }
+
+    private strokeLine(ctx: CanvasRenderingContext2D, d: Drawing, proj: Projector, shaft: SegmentGeometry['segments']): void {
+        // Extend after trimming so reversed lines retain their original marker order.
+        if (d instanceof TrendLine && d.extension() !== 'none') {
+            shaft = [extendEndpoints(...shaft[0]!, d.extension(), proj.width, proj.height)];
+        }
+        if (shaft.length === 1 || d.style.lineStyle !== 'solid') return this.strokeSegments(ctx, d.style, shaft);
+        // One continuous path avoids hairline seams between adjacent samples.
+        ctx.save();
+        ctx.lineJoin = 'round';
+        this.stroke(ctx, d.style, () => {
+            ctx.moveTo(shaft[0]![0], shaft[0]![1]);
+            for (const s of shaft) ctx.lineTo(s[2], s[3]);
+        });
+        ctx.restore();
+    }
+
+    private strokeSegments(ctx: CanvasRenderingContext2D, style: DrawingStyle, segments: SegmentGeometry['segments']): void {
+        for (const [x1, y1, x2, y2] of segments) {
+            this.stroke(ctx, style, () => {
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+            });
+        }
+    }
+
+    private paintMarker(ctx: CanvasRenderingContext2D, style: DrawingStyle, marker: LineMarker, from: ShapePoint, to: ShapePoint, wing: number, join: ShapePoint): void {
+        if (marker === 'none') return;
+        if (marker === 'arrow' && (wing === 0 || (to[0] === from[0] && to[1] === from[1]))) return;
         ctx.save();
         ctx.setLineDash([]);
         ctx.fillStyle = style.lineColor;
         ctx.beginPath();
-        ctx.moveTo(to[0], to[1]);
-        ctx.lineTo(to[0] - len * Math.cos(ang - spread), to[1] - len * Math.sin(ang - spread));
-        ctx.lineTo(to[0] - len * Math.cos(ang + spread), to[1] - len * Math.sin(ang + spread));
-        ctx.closePath();
+        if (marker === 'circle') {
+            ctx.arc(to[0], to[1], Math.max(3, style.lineWidth + 1.5), 0, Math.PI * 2);
+        } else {
+            // A sharp final turn can leave the trimmed shaft outside the tangent's
+            // triangle. In that case point from the actual join so the head stays attached.
+            const dx = to[0] - from[0];
+            const dy = to[1] - from[1];
+            const jx = to[0] - join[0];
+            const jy = to[1] - join[1];
+            const outside = Math.abs(dx * jy - dy * jx) > (dx * jx + dy * jy) * Math.tan(ARROW_SPREAD);
+            const ang = outside ? Math.atan2(jy, jx) : Math.atan2(dy, dx);
+            ctx.moveTo(to[0], to[1]);
+            ctx.lineTo(to[0] - wing * Math.cos(ang - ARROW_SPREAD), to[1] - wing * Math.sin(ang - ARROW_SPREAD));
+            ctx.lineTo(to[0] - wing * Math.cos(ang + ARROW_SPREAD), to[1] - wing * Math.sin(ang + ARROW_SPREAD));
+            ctx.closePath();
+        }
         ctx.fill();
         ctx.restore();
     }

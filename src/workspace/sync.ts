@@ -52,6 +52,13 @@ export function drawingLinkContent(d: Pick<SerializedDrawing, 'type' | 'paneId' 
     return canonicalJson({ type: d.type, paneId: d.paneId, anchors: d.anchors, style: d.style, text: d.text, props: d.props });
 }
 
+/** Both add and update merge styles on the receiving chart. Copy even absent endpoints
+ *  so a reset clears previous markers, including any arrow flags they used to override. */
+export function linkedDrawingEdit({ anchors, style, text, props }: SerializedDrawing): Pick<SerializedDrawing, 'anchors' | 'style' | 'text' | 'props'> {
+    const { startMarker, endMarker, arrowLeft, arrowRight } = style;
+    return { anchors, style: { ...style, startMarker, endMarker, arrowLeft, arrowRight }, text, props };
+}
+
 /**
  * Pair the drawings that are identical copies of each other across one link group's
  * cells — PURE. Two drawings pair when their {@link drawingLinkContent} matches; equal

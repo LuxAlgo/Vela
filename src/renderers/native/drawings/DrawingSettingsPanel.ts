@@ -33,6 +33,7 @@ import { buildFieldControl, fieldGrid } from '@luxalgo/vela-ui/field';
 import { TextArea } from '@luxalgo/vela-ui/text-area';
 import { formatTimeStamp, valueDecimals } from '../chrome/ticks';
 import { buildPositionSection, buildProfileSection } from './DrawingSettingsSections';
+import { MARKER_CONTROLS } from './LineMarkerControls';
 import { STYLE_MENU_TEXT, matchesTemplate, openStyleMenu, styleName, toolStyles } from './DrawingStyleMenu';
 import type { PopupAnchor, SettingsActions, SettingsPatch } from './DrawingSettingsPopup';
 import { withKitTranslator } from '@luxalgo/vela-ui/kit-text';
@@ -559,6 +560,13 @@ export class DrawingSettingsPanel {
             };
             rows.push(row(this.t(TEXT.extend), this.seg(b, this.t(TEXT.extend), opts, read, (v) => b.edit({ 'style.extendLeft': v === 'left' || v === 'both', 'style.extendRight': v === 'right' || v === 'both' }))));
         }
+        for (const { path, label, read, options } of MARKER_CONTROLS) {
+            if (!has(path)) continue;
+            const title = this.t(label);
+            const choices = options.map((o) => ({ value: o.value, html: o.html, title: this.t(o.label) }));
+            rows.push(row(title, this.seg(b, title, choices, () => read(b.live()), (v) => b.edit({ [path]: v }))));
+        }
+        // A registered tool may still expose the original arrow switches.
         const arrows: HTMLElement[] = [];
         if (has('style.arrowLeft')) arrows.push(this.chip(b, this.t(TEXT.startArrow), () => !!b.live().style.arrowLeft, (on) => b.edit({ 'style.arrowLeft': on })));
         if (has('style.arrowRight')) arrows.push(this.chip(b, has('style.arrowLeft') ? this.t(TEXT.endArrow) : this.t(TEXT.arrow), () => !!b.live().style.arrowRight, (on) => b.edit({ 'style.arrowRight': on })));

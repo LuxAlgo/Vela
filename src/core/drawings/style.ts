@@ -1,5 +1,6 @@
 import type { LineStyle } from '../model/series';
 import { ACCENT_BRIGHT } from '../palette';
+import type { LineMarker } from './markers';
 
 /**
  * The cosmetic payload shared by every drawing (the "settings" a user edits).
@@ -14,7 +15,13 @@ export interface DrawingStyle {
     fillColor?: string;
     /** Fill opacity 0..1 (applied over `fillColor`). */
     fillOpacity?: number;
+    /** Marker at the first point of an open stroke, or the finite end of a ray. */
+    startMarker?: LineMarker;
+    /** Marker at the last point of an open stroke. Use 'none' to remove a default arrow. */
+    endMarker?: LineMarker;
+    /** Legacy start arrow on Trend Line and Arrow, used when startMarker is absent. */
     arrowLeft?: boolean;
+    /** Legacy end arrow on Trend Line and Arrow, used when endMarker is absent. */
     arrowRight?: boolean;
     /** Run the line past its first anchor to the chart edge (trend line). */
     extendLeft?: boolean;
@@ -23,6 +30,14 @@ export interface DrawingStyle {
     /** Keep the drawing's prices on the price scale (its highest and lowest points). Absent:
      *  the drawing type's own default (on for horizontal lines and rays, off otherwise). */
     priceLabels?: boolean;
+}
+
+/** An explicit legacy arrow setting still overrides a marker from a previous edit or tool default. */
+export function mergeDrawingStyle(base: DrawingStyle, patch: Partial<DrawingStyle>): DrawingStyle {
+    const style = { ...base, ...patch };
+    if (patch.arrowLeft !== undefined && patch.startMarker === undefined) delete style.startMarker;
+    if (patch.arrowRight !== undefined && patch.endMarker === undefined) delete style.endMarker;
+    return style;
 }
 
 /** A drawing's editable text/annotation block. */

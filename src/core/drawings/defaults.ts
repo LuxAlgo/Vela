@@ -1,7 +1,8 @@
 import type { MessageLike } from '../i18n/types';
 import type { Drawing } from './Drawing';
 import type { DrawingStyle, DrawingText } from './style';
-import { defaultText } from './style';
+import { defaultText, mergeDrawingStyle } from './style';
+import { lineMarker } from './markers';
 import { clonePlain } from './document';
 
 /**
@@ -37,6 +38,10 @@ export function captureToolDefaults(d: Drawing): DrawingToolDefaults {
  *  drawing of its type, plus its words when it has any. */
 export function captureToolTemplate(d: Drawing): DrawingToolDefaults {
     const out = captureToolDefaults(d);
+    // Applying a saved look merges styles. A plain endpoint must clear any previous marker.
+    const fields = d.schema().fields;
+    if (out.style && fields.some((f) => f.path === 'style.startMarker')) out.style.startMarker = lineMarker(d, 'start');
+    if (out.style && fields.some((f) => f.path === 'style.endMarker')) out.style.endMarker = lineMarker(d, 'end');
     const words = d.text?.value;
     if (out.text && hasWords(words)) out.text.value = words;
     return out;
@@ -51,7 +56,7 @@ function hasWords(value: unknown): value is string {
  *  is its typed text unless the settings carry words of their own (a saved style's label). */
 export function applyToolDefaults(d: Drawing, defaults: DrawingToolDefaults | undefined): void {
     if (!defaults) return;
-    if (defaults.style) d.style = { ...d.style, ...defaults.style };
+    if (defaults.style) d.style = mergeDrawingStyle(d.style, defaults.style);
     if (defaults.text) {
         const value = hasWords(defaults.text.value) ? defaults.text.value : (d.text?.value ?? '');
         d.text = { ...(d.text ?? defaultText()), ...defaults.text, value };
