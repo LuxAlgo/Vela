@@ -120,6 +120,14 @@ async function openLiveChart() {
 }
 
 describe('a candle whose final values arrive after the next candle opened', () => {
+    it('keeps a correction to the original opening time even when prices and volume match', async () => {
+        const { feed, renderer } = await openLiveChart();
+        const closed = history()[3]!;
+        const revised = { ...closed, sourceTime: closed.time - 1 };
+        feed.push!(revised);
+        expect(renderer.updates).toEqual([revised]);
+    });
+
     it('is replaced on the chart with its final values', async () => {
         const { feed, renderer } = await openLiveChart();
         // The 16:05 candle opens; the 16:04 one still reads what it last showed while forming.

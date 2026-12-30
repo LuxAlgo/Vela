@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Added
+
+- **Keep the original time of trades that share a millisecond.** A data source can give each bar a distinct chart time and preserve its original opening time in `sourceTime` for native indicators. The crosshair also reports the hovered bar's `sourceTime` and sequence number (`seq`) when available.
+
 ## [0.11.10]
 
 ### Added

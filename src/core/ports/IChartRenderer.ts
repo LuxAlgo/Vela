@@ -143,14 +143,7 @@ export interface LegendCalloutView {
 }
 
 /** OHLCV of the price bar under the crosshair (the "data window" source). */
-export interface CrosshairOHLC {
-    time: Millis;
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-    volume?: number;
-}
+export interface CrosshairOHLC extends OHLCV {}
 
 export interface CrosshairEvent {
     time: Millis | null;
