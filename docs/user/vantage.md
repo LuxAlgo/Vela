@@ -30,6 +30,36 @@ The analysis calculates trend direction from captured closes, ATR-style volatili
 support and resistance levels, and explicit limitations. It does not generate a
 probability, a trade setup, or a profitable-trading claim.
 
+The returned `technical` snapshot also reports EMA 20 and EMA 50, RSI 14, MACD,
+Bollinger Bands, volume relative to a 20-bar average, and a recent high/low structure
+summary.
+
+## Calculate position size and risk/reward
+
+```ts
+import {
+    calculateVantagePositionSize,
+    calculateVantageRiskReward,
+} from '@luxalgo/vela/vantage';
+
+const position = calculateVantagePositionSize({
+    accountBalance: 10_000,
+    riskPercent: 1,
+    entryPrice: 100,
+    stopLossPrice: 98,
+});
+
+const setup = calculateVantageRiskReward({
+    direction: 'long',
+    entryPrice: 100,
+    stopLossPrice: 98,
+    takeProfitPrice: 104,
+});
+```
+
+These functions validate inputs and calculate values only. They do not submit orders,
+access broker accounts, or approve trades.
+
 ## Preview and apply drawings
 
 ```ts

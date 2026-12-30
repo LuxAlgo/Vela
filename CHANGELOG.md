@@ -7,6 +7,9 @@ All notable changes to Vela, newest first.
 ### Added
 
 - **VANTAGE chart-context foundation.** Charts now expose defensive canonical bar snapshots, typed context capture, deterministic local market analysis, OHLC validation, and AI-owned support/resistance drawing previews. Drawing plans require explicit application and track only drawings they create.
+- **VANTAGE technical and risk calculations.** Deterministic analysis now includes EMA, RSI, MACD, Bollinger Bands, volume context, and market structure. Hosts can calculate position size and reward-to-risk without placing or approving an order.
+- **VANTAGE single-window application shell.** The workspace now has a frontend shell for a four-chart terminal, live watchlist, intelligence panel, drawing tools, paper trading controls, layout persistence, and a separate real-data market backend.
+- **Separately upgradeable VANTAGE modules.** Vela remains the chart foundation, while AI analysis, chart annotations, workspace management, market providers, and trading intelligence now integrate through dedicated modules.
 
 ## [0.11.8]
 

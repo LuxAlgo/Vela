@@ -43,7 +43,48 @@ export interface VantageAnalysis {
     support: readonly number[];
     resistance: readonly number[];
     volatility: { atr: number | null; percent: number | null };
+    technical: VantageTechnicalSnapshot;
     limitations: readonly string[];
+}
+
+export interface VantageTechnicalSnapshot {
+    ema20: number | null;
+    ema50: number | null;
+    rsi14: number | null;
+    macd: { macd: number | null; signal: number | null; histogram: number | null } | null;
+    bollingerBands: { upper: number | null; middle: number | null; lower: number | null };
+    volume: { current: number | null; average20: number | null; ratio: number | null };
+    structure: { trend: 'bullish' | 'bearish' | 'range'; lastHigh: number | null; lastLow: number | null };
+}
+
+export interface VantagePositionSizeInput {
+    accountBalance: number;
+    riskPercent: number;
+    entryPrice: number;
+    stopLossPrice: number;
+}
+
+export interface VantagePositionSizeResult {
+    valid: boolean;
+    units: number | null;
+    riskAmount: number | null;
+    riskPerUnit: number | null;
+    issues: readonly string[];
+}
+
+export interface VantageRiskRewardInput {
+    direction: 'long' | 'short';
+    entryPrice: number;
+    stopLossPrice: number;
+    takeProfitPrice: number;
+}
+
+export interface VantageRiskRewardResult {
+    valid: boolean;
+    risk: number | null;
+    reward: number | null;
+    ratio: number | null;
+    issues: readonly string[];
 }
 
 export interface VantageLevel {

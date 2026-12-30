@@ -59,4 +59,12 @@ describe('VANTAGE deterministic analysis', () => {
         expect(plan.levels.some((level) => level.kind === 'support')).toBe(true);
         expect(plan.levels.some((level) => level.kind === 'resistance')).toBe(true);
     });
+
+    it('includes deterministic technical indicators in analysis', () => {
+        const result = analyzeVantageContext(context(Array.from({ length: 30 }, (_, i) => 100 + i)));
+        expect(result.technical.ema20).not.toBeNull();
+        expect(result.technical.rsi14).toBe(100);
+        expect(result.technical.bollingerBands.middle).not.toBeNull();
+        expect(result.technical.volume.average20).toBe(100);
+    });
 });

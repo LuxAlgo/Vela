@@ -1,5 +1,6 @@
 import type { OHLCV } from '../core/model/ohlcv';
 import type { VantageAnalysis, VantageChartContext, VantageDrawingPlan, VantageLevel } from './types';
+import { analyzeVantageTechnical } from './technical';
 
 function median(values: readonly number[]): number | null {
     if (values.length === 0) return null;
@@ -47,6 +48,7 @@ export function analyzeVantageContext(context: VantageChartContext): VantageAnal
             support: [],
             resistance: [],
             volatility: { atr: null, percent: null },
+            technical: analyzeVantageTechnical(bars),
             limitations,
         };
     }
@@ -111,6 +113,7 @@ export function analyzeVantageContext(context: VantageChartContext): VantageAnal
         support,
         resistance,
         volatility: { atr: averageRange, percent: volatilityPercent },
+        technical: analyzeVantageTechnical(recent),
         limitations,
     };
 }
