@@ -477,6 +477,7 @@ export class NativeRenderer implements IChartRenderer {
     private readonly inputChangeCbs = new Set<(e: InputChangeEvent) => void>();
     private readonly removeIndicatorCbs = new Set<(id: string) => void>();
     private readonly toggleVisibleCbs = new Set<(id: string, visible: boolean) => void>();
+    private readonly legendValuesCbs = new Set<(change: { id: string; visible: boolean } | null) => void>();
     private readonly moveIndicatorCbs = new Set<(id: string, target: MoveTarget) => void>();
     private readonly priceStyleCbs = new Set<(style: PriceStyle) => void>();
     private readonly priceStyleWillChangeCbs = new Set<(from: PriceStyle, to: PriceStyle) => void>();
@@ -726,6 +727,7 @@ export class NativeRenderer implements IChartRenderer {
                 // Indicators → Values toggle); clears any per-row context-menu overrides.
                 this.indicatorValuesOn = value !== false;
                 this.inputsUI?.setValuesVisible(this.indicatorValuesOn);
+                for (const cb of this.legendValuesCbs) cb(null);
                 return; // own DOM, no repaint needed
             case 'attribution':
                 // `false` hides it, `true` restores the built-in mark, a non-empty STRING
@@ -2016,6 +2018,9 @@ export class NativeRenderer implements IChartRenderer {
         this.inputsUI.setOnToggleVisible((id, visible) => {
             for (const cb of this.toggleVisibleCbs) cb(id, visible);
         });
+        this.inputsUI.setOnToggleValues((id, visible) => {
+            for (const cb of this.legendValuesCbs) cb({ id, visible });
+        });
         this.inputsUI.setMoveApi({
             panes: () =>
                 this.scene.orderedPanes().map((p, i) => ({
@@ -2958,6 +2963,15 @@ export class NativeRenderer implements IChartRenderer {
     onToggleIndicatorVisible(cb: (id: string, visible: boolean) => void): Unsubscribe {
         this.toggleVisibleCbs.add(cb);
         return () => this.toggleVisibleCbs.delete(cb);
+    }
+
+    setLegendValuesVisible(handle: IndicatorRenderHandle, visible: boolean | null): void {
+        this.inputsUI.setRowValuesVisible(handle.id, visible);
+    }
+
+    onLegendValuesChange(cb: (change: { id: string; visible: boolean } | null) => void): Unsubscribe {
+        this.legendValuesCbs.add(cb);
+        return () => this.legendValuesCbs.delete(cb);
     }
 
     onPriceStyleChange(cb: (style: PriceStyle) => void): Unsubscribe {

@@ -37,7 +37,7 @@ export class MultiProviderFeed implements MarketDataFeed {
     /** Requests in flight, keyed like the cache — every concurrent asker shares one round trip. */
     private readonly symInfoInflight = new Map<string, Promise<SymbolInfo | undefined>>();
 
-    constructor(store: BarStore = sharedBarStore) {
+    constructor(private readonly store: BarStore = sharedBarStore) {
         this.cache = new CachingDataFeed(
             new RegistryFetchFeed(this.registry, (resolved) => this.fetchSymbolInfo(resolved)),
             store,
@@ -166,9 +166,10 @@ export class MultiProviderFeed implements MarketDataFeed {
 
     // ── MarketDataFeed ─────────────────────────────────────────────────────
 
-    async load(cfg: MarketConfig): Promise<OHLCV[]> {
-        if (cfg.data && cfg.data.length > 0) return cfg.data;
+    /** A clear can land while a load is parked or waiting on session metadata, before it reaches the cache. */
+    private async resolvePrimary(cfg: MarketConfig, generation: number): Promise<MarketConfig | null> {
         const resolved = await this.registry.whenResolvable(rawSymbol(cfg), { default: this.primaryProvider });
+        if (generation !== this.store.generation) return null;
         // The chart's provider FOLLOWS its market: after a switch to another venue, bare
         // secondary symbols and the metadata/capability probes must default to the venue now on
         // screen — latching the first one made every later probe answer for the wrong venue.
@@ -176,16 +177,24 @@ export class MultiProviderFeed implements MarketDataFeed {
         // Warm symbol metadata for the engine. Fire-and-forget: one small request that
         // typically lands before the (heavier, paginated) bar load finishes.
         this.prefetchSymbolInfo(resolved);
-        return this.cache.load(canonical(cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg, resolved));
+        return canonical(cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg, resolved);
+    }
+
+    async load(cfg: MarketConfig): Promise<OHLCV[]> {
+        if (cfg.data && cfg.data.length > 0) return cfg.data;
+        const generation = this.store.generation;
+        const served = await this.resolvePrimary(cfg, generation);
+        if (!served || generation !== this.store.generation) return [];
+        return this.cache.load(served);
     }
 
     /** Progressive twin of {@link load} — same resolution, the cache streams the batches. */
     async loadProgressive(cfg: MarketConfig, onBatch: (bars: OHLCV[]) => void, opts?: { signal?: AbortSignal }): Promise<OHLCV[] | null> {
         if (cfg.data && cfg.data.length > 0) return cfg.data;
-        const resolved = await this.registry.whenResolvable(rawSymbol(cfg), { default: this.primaryProvider });
-        this.primaryProvider = resolved.provider;
-        this.prefetchSymbolInfo(resolved);
-        return this.cache.loadProgressive(canonical(cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg, resolved), onBatch, opts);
+        const generation = this.store.generation;
+        const served = await this.resolvePrimary(cfg, generation);
+        if (!served || generation !== this.store.generation) return []; // null would retry via load()
+        return this.cache.loadProgressive(served, onBatch, opts);
     }
 
     /**
@@ -197,12 +206,13 @@ export class MultiProviderFeed implements MarketDataFeed {
         if (cfg.data && cfg.data.length > 0) return;
         const sym = rawSymbol(cfg);
         if (!sym) return;
+        const generation = this.store.generation;
         let resolved = this.registry.resolve(sym, { default: this.primaryProvider });
         if (!resolved) {
             await this.registry.indexReady();
             resolved = this.registry.resolve(sym, { default: this.primaryProvider });
         }
-        if (!resolved) return;
+        if (!resolved || generation !== this.store.generation) return;
         this.prefetchSymbolInfo(resolved);
         const cap = cfg.bars ?? 500;
         const headBars =
@@ -211,6 +221,7 @@ export class MultiProviderFeed implements MarketDataFeed {
                 : Math.min(cap, 10_000);
         const headCfg = headBars !== cap ? { ...cfg, bars: headBars } : cfg;
         const served = headCfg.session === 'all' ? await this.onServedSession(headCfg, resolved) : headCfg;
+        if (generation !== this.store.generation) return;
         await this.cache.prefetch(canonical(served, resolved));
     }
 
@@ -251,7 +262,10 @@ export class MultiProviderFeed implements MarketDataFeed {
         // provider as the bare default. Unresolvable ⇒ empty (the engine degrades).
         const resolved = this.registry.resolve(rawSymbol(cfg), { default: this.primaryProvider });
         if (!resolved) return [];
-        return this.cache.loadRange(canonical(cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg, resolved), range);
+        const generation = this.store.generation;
+        const served = cfg.session === 'all' ? await this.onServedSession(cfg, resolved) : cfg;
+        if (generation !== this.store.generation) return [];
+        return this.cache.loadRange(canonical(served, resolved), range);
     }
 
     /** Offline `data` has no source of ticks: the caller's bars are shown exactly as given,

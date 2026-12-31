@@ -230,6 +230,13 @@ Beyond painting, the renderer owns **presentation chrome** and **coordinate/time
 - **Table dashboards** (the native renderer paints them into its canvas stack so they follow the indicator's draw order; the shared DOM table overlay remains available for renderers that prefer an overlay).
 - The **coordinate and time resolution** for drawings — converting the model's canonical epoch-millisecond timestamps and prices into screen positions.
 
+To support per-indicator legend values, implement the optional
+`setLegendValuesVisible(handle, visible)` hook. A boolean overrides the chart
+setting, and `null` restores it. Report user changes through `onLegendValuesChange`
+with `{ id, visible }`, or send `null` when a chart-wide change resets every row.
+Only report edits originating in the renderer. Core reapplies stored overrides
+when it mounts a row.
+
 ### Reuse the shared, backend-neutral building blocks
 
 Do not reimplement the cross-cutting pieces. Vela™ ships **backend-neutral building blocks** you assemble into your renderer:

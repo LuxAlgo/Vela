@@ -12,6 +12,15 @@ function symbolOf(key: string): string {
     return key.split('|')[1] ?? '';
 }
 
+/** A late tail can still complete its caller's original window without touching a new cache. */
+export function mergeBars(cached: OHLCV[], bars: OHLCV[]): OHLCV[] {
+    if (bars.length === 0) return cached;
+    const byTime = new Map<number, OHLCV>();
+    for (const b of cached) byTime.set(b.time, b);
+    for (const b of bars) byTime.set(b.time, b);
+    return [...byTime.values()].sort((a, b) => a.time - b.time);
+}
+
 /**
  * In-memory cache of CLOSED bars, keyed by `(provider, symbol, timeframe)`. Each
  * series holds a single time-sorted, de-duplicated array. Scoped to the current
@@ -25,6 +34,7 @@ function symbolOf(key: string): string {
  * reuses these bars instead of re-downloading them.
  */
 export class BarStore {
+    private clearCount = 0;
     private readonly series = new Map<string, OHLCV[]>();
     /** Earliest bar-open time fetched for a series — what the cache actually covers. */
     private readonly coveredFrom = new Map<string, number>();
@@ -35,6 +45,11 @@ export class BarStore {
     /** Per-owner declarations behind {@link retained} — several shells on one page must
      *  not clobber (or, on destroy, evict) each other's protected symbols. */
     private readonly retainedByOwner = new Map<unknown, ReadonlySet<string>>();
+
+    /** @internal A clear invalidates in-flight work across all feeds sharing this store. Symbol eviction does not. */
+    get generation(): number {
+        return this.clearCount;
+    }
 
     get(key: string): OHLCV[] | undefined {
         return this.series.get(key);
@@ -58,10 +73,7 @@ export class BarStore {
     /** Merge `bars` into the series (dedup by time, incoming wins); keeps it sorted. Returns the merged set. */
     merge(key: string, bars: OHLCV[]): OHLCV[] {
         if (bars.length === 0) return this.series.get(key) ?? [];
-        const byTime = new Map<number, OHLCV>();
-        for (const b of this.series.get(key) ?? []) byTime.set(b.time, b);
-        for (const b of bars) byTime.set(b.time, b);
-        const merged = [...byTime.values()].sort((a, b) => a.time - b.time);
+        const merged = mergeBars(this.series.get(key) ?? [], bars);
         this.series.set(key, merged);
         return merged;
     }
@@ -112,7 +124,13 @@ export class BarStore {
         }
     }
 
+    /**
+     * Drop all bars and coverage. Requests already in flight cannot refill this store
+     * or be reused by new loads. A pending provider call can still return to its caller,
+     * but a paginated request stops there.
+     */
     clear(): void {
+        this.clearCount += 1;
         this.series.clear();
         this.coveredFrom.clear();
     }

@@ -6,7 +6,7 @@ import type { Unsubscribe } from '../util/types';
 import { barTiming, closedBarIndex, isSameBar, isNewerBar, sameBarValues, type OHLCV } from '../model/ohlcv';
 import type { IndicatorModel } from '../model/indicator';
 import type { ValuePatch, SeriesValueDelta } from '../model/patch';
-import { isLineLikeSeries } from '../model/series';
+import { isLineLikeSeries, seriesShownOn } from '../model/series';
 import type { InputSchema, InputValue } from '../model/inputs';
 import { normalizeSession, effectiveSession, type MarketSession, type VelaTheme, type MarketConfig, type MarketSwitch, type MarketSnapshot, type AddIndicatorOptions, type PriceStyle, type MoveTarget, type PaneInfo } from '../options';
 import type { PaneController } from '../PanesControl';
@@ -154,6 +154,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     /** The maximized pane (mirror), or null when the split is normal. */
     private maximizedPaneId: string | null = null;
     private paneActionUnsub: Unsubscribe | null = null;
+    private readonly legendValuesUnsub?: Unsubscribe;
     /** The chart's translator: native indicators' names read in its language. */
     private i18n: Translator = englishTranslator();
     private readonly handles = new Map<string, IndicatorHandleImpl>();
@@ -308,6 +309,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.renderer.onRemoveIndicator((id) => this.removeIndicator(id));
         // The renderer's in-chart legend eye reports a hide/show here → suspend/resume the indicator.
         this.renderer.onToggleIndicatorVisible?.((id, visible) => this.setVisible(id, visible));
+        this.legendValuesUnsub = this.renderer.onLegendValuesChange?.((change) => {
+            if (change) this.handles.get(change.id)?.setLegendValuesVisible(change.visible);
+            // A chart-wide change also applies to rows still waiting for their first model.
+            else for (const handle of this.handles.values()) handle.setLegendValuesVisible(null);
+        });
         // Pane hover buttons + double-clicks report layout intents here (delete tears down the
         // pane's indicators; the rest are already applied by the renderer — this keeps the
         // `chart.panes` view + collapse/maximize mirror in sync).
@@ -1925,7 +1931,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         for (const record of this.registry.all()) {
             if (record.hidden || !record.renderHandle || !record.model) continue;
             record.model = blankedModel(record.model);
-            record.renderHandle = this.renderer.mountIndicator(record.model);
+            record.renderHandle = this.mountIndicator(record.model);
             record.pendingStructural = true; // the next model remounts; never a patch over the blank
             this.setLoading(record, true);
         }
@@ -2596,6 +2602,23 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.events.emit('indicator:visibility', { id, visible });
     }
 
+    setLegendValuesVisible(handle: IndicatorHandleImpl, visible: boolean | null): void {
+        const { id } = handle;
+        if (this.handles.get(id) !== handle || handle.legendValuesVisible === visible) return;
+        handle.setLegendValuesState(visible);
+        const mounted = this.registry.get(id)?.renderHandle;
+        if (mounted) this.renderer.setLegendValuesVisible?.(mounted, visible);
+        this.events.emit('indicator:legendValues', { id, visible });
+    }
+
+    /** An override can be restored before a row exists and outlive any individual mount. */
+    private mountIndicator(model: IndicatorModel) {
+        const mounted = this.renderer.mountIndicator(model);
+        const override = this.handles.get(model.id)?.legendValuesVisible;
+        if (override != null) this.renderer.setLegendValuesVisible?.(mounted, override);
+        return mounted;
+    }
+
     ready(): Promise<void> {
         return this.readyPromise;
     }
@@ -2707,6 +2730,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         if (this.viewportTimer != null) clearTimeout(this.viewportTimer);
         this.viewportUnsub?.();
         this.paneActionUnsub?.();
+        this.legendValuesUnsub?.();
         this.priceStyleWillChangeUnsub?.();
         this.priceStyleWillChangeUnsub = null;
         // native instances free their own caches/timers in stop()
@@ -3053,7 +3077,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.placeModel(model, id, paneId);
         record.model = model; // keeps pane routing + remove-time pane cleanup consistent
         const paneCreated = this.ensurePaneFor(paneId);
-        record.renderHandle = this.renderer.mountIndicator(model);
+        record.renderHandle = this.mountIndicator(model);
         if (paneCreated) this.events.emit('pane:changed', undefined);
         record.pendingStructural = true; // the first computed model remounts over the placeholder
         if (record.hidden) {
@@ -3080,7 +3104,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.placeModel(model, id, paneId);
         record.model = model;
         const paneCreated = this.ensurePaneFor(paneId);
-        record.renderHandle = this.renderer.mountIndicator(model);
+        record.renderHandle = this.mountIndicator(model);
         if (paneCreated) this.events.emit('pane:changed', undefined);
         record.pendingStructural = true; // the first emit after show remounts over this row
         this.renderer.setIndicatorVisible?.(record.renderHandle, false);
@@ -3102,7 +3126,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.placeModel(model, id, paneId);
             record.model = model;
             const paneCreated = this.ensurePaneFor(paneId);
-            record.renderHandle = this.renderer.mountIndicator(model);
+            record.renderHandle = this.mountIndicator(model);
             if (paneCreated) this.events.emit('pane:changed', undefined);
         }
         this.setLoading(record, true);
@@ -3405,9 +3429,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     /**
-     * Apply an emitted model. First emission mounts (and routes the pane); a pending
-     * structural change (after an input edit) remounts idempotently; everything else
-     * (live tick / viewport re-run) value-patches.
+     * Apply an emitted model. First emission mounts (and routes the pane). Structural
+     * changes remount by id, and ordinary ticks and re-runs use value patches.
      *
      * Returns false when the model was DEFERRED — an output-free model arriving while
      * the record is still loading and the chart has no bars (see below); every other
@@ -3446,7 +3469,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.placeModel(model, id, paneId);
             record.model = model;
             const paneCreated = this.ensurePaneFor(paneId);
-            record.renderHandle = this.renderer.mountIndicator(model);
+            record.renderHandle = this.mountIndicator(model);
             record.pendingStructural = false;
             if (paneCreated) this.events.emit('pane:changed', undefined);
             this.announce(record, handle);
@@ -3475,12 +3498,14 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.placeModel(model, id, paneId);
         if (record.paneLocked) model.ownScale = prevOwnScale; // carry the merge across the recompute
         if (
+            !record.pendingStructural &&
             prevModel &&
             (model.title !== prevModel.title ||
                 model.shorttitle !== prevModel.shorttitle ||
                 (model.ownScale === true) !== prevOwnScale ||
                 model.percentBaseline !== prevModel.percentBaseline ||
-                model.priceAxisLabel !== prevModel.priceAxisLabel)
+                model.priceAxisLabel !== prevModel.priceAxisLabel ||
+                seriesStructureChanged(prevModel.series, model.series))
         ) {
             record.pendingStructural = true;
         }
@@ -3488,7 +3513,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         if (record.pendingStructural) {
             // Idempotent-by-id remount: refresh visuals while keeping the legend + open
             // settings dialog intact (an input change can restructure series/drawings).
-            record.renderHandle = this.renderer.mountIndicator(model);
+            record.renderHandle = this.mountIndicator(model);
             this.renderer.setIndicatorInputs(record.renderHandle, record.inputValues, record.propValues);
             record.pendingStructural = false;
         } else {
@@ -3706,7 +3731,48 @@ function sameInputValue(a: InputValue, b: InputValue): boolean {
     return typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Build a value-only patch from a freshly-run model (used on live ticks / re-runs). */
+/**
+ * An earlier run can consume the pending remount before an input edit's result arrives.
+ * A value patch only updates existing series by id, so compare the ordered descriptors
+ * before patching. Points and bars belong to the patch and need no comparison.
+ */
+function seriesStructureChanged(previous: IndicatorModel['series'], next: IndicatorModel['series']): boolean {
+    if (previous.length !== next.length) return true;
+    for (let i = 0; i < next.length; i++) {
+        const a = previous[i]!;
+        const b = next[i]!;
+        if (a === b) continue;
+        if (a.id !== b.id || a.kind !== b.kind || a.title !== b.title || a.zOrder !== b.zOrder) return true;
+        if (a.paneId !== b.paneId || (a.overlay === true) !== (b.overlay === true)) return true;
+        if (a.displayTitle !== b.displayTitle) {
+            const x = a.displayTitle;
+            const y = b.displayTitle;
+            if (typeof x !== 'object' || typeof y !== 'object' || x.id !== y.id || x.defaultMessage !== y.defaultMessage) return true;
+            if (x.values !== y.values && JSON.stringify(x.values) !== JSON.stringify(y.values)) return true;
+        }
+        if (a.visible !== b.visible || a.display !== b.display) {
+            if (
+                seriesShownOn(a, 'pane') !== seriesShownOn(b, 'pane') ||
+                seriesShownOn(a, 'priceScale') !== seriesShownOn(b, 'priceScale') ||
+                seriesShownOn(a, 'legend') !== seriesShownOn(b, 'legend') ||
+                seriesShownOn(a, 'dataWindow') !== seriesShownOn(b, 'dataWindow')
+            ) return true;
+        }
+        if (a.kind === 'markers' || b.kind === 'markers' || a.style === b.style) continue;
+        if (isLineLikeSeries(a) && isLineLikeSeries(b)) {
+            const x = a.style;
+            const y = b.style;
+            if (x.color !== y.color || x.width !== y.width || x.lineStyle !== y.lineStyle || x.base !== y.base) return true;
+        } else if (!isLineLikeSeries(a) && !isLineLikeSeries(b)) {
+            const x = a.style;
+            const y = b.style;
+            if (x?.up !== y?.up || x?.down !== y?.down || x?.wickUp !== y?.wickUp || x?.wickDown !== y?.wickDown ||
+                x?.borderUp !== y?.borderUp || x?.borderDown !== y?.borderDown) return true;
+        }
+    }
+    return false;
+}
+
 /**
  * A copy of a mounted model with every painted output emptied. The structure — series
  * specs (ids, titles, styles), pane routing, inputs — survives, so an idempotent
@@ -3733,6 +3799,7 @@ function blankedModel(model: IndicatorModel): IndicatorModel {
     };
 }
 
+/** Build a value-only patch from a freshly-run model (used on live ticks / re-runs). */
 function modelToValuePatch(model: IndicatorModel): ValuePatch {
     const series: SeriesValueDelta[] = [];
     let from = Number.POSITIVE_INFINITY;

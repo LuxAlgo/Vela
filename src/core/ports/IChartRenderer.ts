@@ -489,6 +489,10 @@ export interface IChartRenderer {
      */
     setIndicatorVisible?(handle: IndicatorRenderHandle, visible: boolean): void;
 
+    /** Override the numbers beside a mounted indicator's legend title. Null restores the
+     *  chart-wide preference. Applying this must not emit a user edit. */
+    setLegendValuesVisible?(handle: IndicatorRenderHandle, visible: boolean | null): void;
+
     /**
      * The renderer tells core when the base price style it DRAWS changes — from ANY source
      * (the `priceStyle` feature, the in-chart settings dialog, an applied config template,
@@ -515,6 +519,8 @@ export interface IChartRenderer {
     onRemoveIndicator(cb: (id: string) => void): Unsubscribe;
     /** The renderer tells core when the user toggles an indicator's visibility in-chart (the legend eye). */
     onToggleIndicatorVisible?(cb: (id: string, visible: boolean) => void): Unsubscribe;
+    /** A legend row's values toggle changed, or a chart-wide change reset every override (null). */
+    onLegendValuesChange?(cb: (change: { id: string; visible: boolean } | null) => void): Unsubscribe;
     onCrosshairMove(cb: (e: CrosshairEvent) => void): Unsubscribe;
     onClick(cb: (e: ClickEvent) => void): Unsubscribe;
     /** Touch long-press on a price or time axis strip. Optional — a renderer without

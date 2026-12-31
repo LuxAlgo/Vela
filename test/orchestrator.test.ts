@@ -99,6 +99,13 @@ class FakeRenderer implements IChartRenderer {
     removeIndicator(h: IndicatorRenderHandle): void { this.removed.push(h.id); }
     setIndicatorInputs(_h: IndicatorRenderHandle, _v: Record<string, InputValue>): void {}
     indicatorVisible = new Map<string, boolean>();
+    legendValues = new Map<string, boolean | null>();
+    setLegendValuesVisible(h: IndicatorRenderHandle, visible: boolean | null): void { this.legendValues.set(h.id, visible); }
+    editLegendValues?: (change: { id: string; visible: boolean } | null) => void;
+    onLegendValuesChange(cb: NonNullable<FakeRenderer['editLegendValues']>): Unsubscribe {
+        this.editLegendValues = cb;
+        return () => { this.editLegendValues = undefined; };
+    }
     setIndicatorVisible(h: IndicatorRenderHandle, visible: boolean): void { this.indicatorVisible.set(h.id, visible); }
     private inputChangeCb: ((e: InputChangeEvent) => void) | null = null;
     onInputChange(cb: (e: InputChangeEvent) => void): Unsubscribe { this.inputChangeCb = cb; return () => { this.inputChangeCb = null; }; }
@@ -510,6 +517,55 @@ describe('EngineOrchestrator', () => {
         expect(renderer.indicatorVisible.get(ind.id)).toBe(true);
         // Re-executed (a fresh model) → re-mounted on show.
         expect(renderer.mountedModels.filter((m) => m.id === ind.id).length).toBeGreaterThan(mountsBefore);
+    });
+
+    it('keeps a legend value override through first mount and remounts without suspending or rerunning the indicator', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new MockEngine();
+        const chart = new Vela({} as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+        const changes = vi.fn();
+        chart.on('indicator:legendValues', changes);
+        const ind = chart.addIndicator('indicator("Plot")');
+        expect(ind.legendValuesVisible).toBeNull();
+        ind.setLegendValuesVisible(false);
+        await chart.ready();
+        await flush();
+        expect(renderer.legendValues.get(ind.id)).toBe(false);
+        const runs = engine.runCount[ind.id];
+        ind.setLegendValuesVisible(false);
+        expect(changes).toHaveBeenCalledTimes(1);
+        expect(changes).toHaveBeenCalledWith({ id: ind.id, visible: false });
+        renderer.editLegendValues!({ id: ind.id, visible: true });
+        expect(ind.legendValuesVisible).toBe(true);
+        expect(ind.visible).toBe(true);
+        expect(engine.runCount[ind.id]).toBe(runs);
+        renderer.legendValues.clear();
+        ind.setInputs({ length: 10 });
+        await flush();
+        expect(renderer.legendValues.get(ind.id)).toBe(true);
+        ind.setLegendValuesVisible(null);
+        expect(renderer.legendValues.get(ind.id)).toBeNull();
+        expect(changes).toHaveBeenLastCalledWith({ id: ind.id, visible: null });
+        chart.destroy();
+    });
+
+    it('a chart-wide values change resets mounted and pending overrides, including hidden ones', async () => {
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as HTMLElement, { live: false, volume: false }, { renderer, engines: [new MockEngine()], dataFeed: new MockDataFeed() });
+        const volume = chart.addNativeIndicator('volume');
+        volume.setVisible(false);
+        volume.setLegendValuesVisible(true);
+        const pending = chart.addIndicator('indicator("Pending")');
+        pending.setLegendValuesVisible(false);
+        renderer.editLegendValues!(null);
+        expect(volume.legendValuesVisible).toBeNull();
+        expect(volume.visible).toBe(false);
+        expect(pending.legendValuesVisible).toBeNull();
+        await chart.ready();
+        await flush();
+        expect(renderer.legendValues.get(pending.id) ?? null).toBeNull();
+        chart.destroy();
+        expect(renderer.editLegendValues).toBeUndefined();
     });
 
     it('an indicator ADDED hidden still mounts a dimmed legend row; showing runs + paints it', async () => {

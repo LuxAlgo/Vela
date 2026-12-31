@@ -138,6 +138,28 @@ describe('sanitizeState (the applyState gate)', () => {
         });
     });
 
+    it('keeps boolean legend overrides on each entry and discards malformed ones', () => {
+        const doc = sanitizeState({
+            version: 1,
+            layout: '1',
+            charts: [{
+                id: 'c1',
+                indicators: {
+                    natives: [
+                        { type: 'volume', legendValuesVisible: false },
+                        { type: 'linear-regression', inputs: { mode: 'Slope' }, legendValuesVisible: true },
+                        { type: 'aroon', legendValuesVisible: 'false', z: Infinity },
+                    ],
+                    manifest: [{ name: 'EMA', legendValuesVisible: true }, { name: 'EMA', legendValuesVisible: 1 }],
+                },
+            }],
+        });
+        expect(doc!.charts[0]!.indicators).toEqual({
+            natives: [{ type: 'volume', legendValuesVisible: false }, { type: 'linear-regression-slope', legendValuesVisible: true }, 'aroon'],
+            manifest: [{ name: 'EMA', legendValuesVisible: true }, 'EMA'],
+        });
+    });
+
     it('restores a saved Linear Regression Curve as an LSMA and its Slope mode as a Linear Regression Slope', () => {
         const doc = sanitizeState({
             version: 1,

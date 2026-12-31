@@ -75,6 +75,17 @@ Because registration is explicit and the symbol index builds asynchronously, the
 - **A series the source never serves.** A provider can refuse a timeframe for good — a monthly economic series asked for hourly bars — by throwing a `DataUnavailableError` (see [Adding a data provider](../contributing/adding-a-data-provider.md#failures-transient-or-permanent)). The chart then ends its load (`ready()` still resolves), starts no live updates for that market, and fires `data:unavailable` with `{ symbol, timeframe, reason, finest?, default? }`. It keeps the timeframe you set: switching to `default` or `finest` is your call, and [the workspace](./workspace.md#a-timeframe-the-source-never-serves) makes it for you. A script's `request.security` on such a series gets the error instead of bars. Any other provider error still reads as an empty answer.
 - **Multi-chart retention.** The closed-bar cache keeps ONE symbol by default (each load purges the rest — right for a single chart). Multi-chart hosts declare the set of live symbols with `BarStore.retain(symbols)` so one chart's load never evicts another's history; [the workspace](./workspace.md) does this automatically for its cells (duplicates share the same cached series and live stream).
 
+### Clearing cached history when switching feeds
+
+If you reuse a provider name for another feed, call `sharedBarStore.clear()` from
+`@luxalgo/vela` before requesting the new history. For a custom `BarStore`, call
+`clear()` on that instance. This clears bars and coverage for **every chart sharing
+the store**. New loads start fresh, and earlier requests cannot write back any pages.
+
+An outstanding provider call can still finish. Its original caller may receive a
+partial result, so discard that result if you have switched feeds. Clearing the store
+stops further pages of the same range request and leaves live subscriptions alone.
+
 ## `chart.data` reference
 
 | Member | Returns | Notes |

@@ -27,6 +27,7 @@ import type { MarketConfig } from '../src/core/options';
 import type { OHLCV } from '../src/core/model/ohlcv';
 import type { Pane } from '../src/core/model/scene';
 import type { IndicatorModel } from '../src/core/model/indicator';
+import type { LineLikeSeries } from '../src/core/model/series';
 import type { DrawingLine } from '../src/core/model/drawings';
 import type { ScenePatch } from '../src/core/model/patch';
 import type { InputValue } from '../src/core/model/inputs';
@@ -508,6 +509,76 @@ describe('setMarket — in-place market switch', () => {
 
         expect(engine.stops).toBe(1); // the old session was torn down
         expect(engine.executions[1]).toEqual({ symbol: 'BBB', timeframe: '60', barClose: PRICE.BBB });
+    });
+
+    it('clears a plot when the market run and a queued input edit finish in order', async () => {
+        class QueuedEngine extends RecordingEngine {
+            override async prepare(source: string, id: string): Promise<PreparedScript> {
+                return { ...await super.prepare(source, id), inputs: [{ key: 'show', title: 'Show', type: 'bool', defval: true }] };
+            }
+
+            override execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+                if (req.market.symbol !== 'BBB') return super.execute(req, handlers);
+                // A worker is still computing the first run when the edit is sent. Its
+                // original plot and then the edited result both belong to the NEW market.
+                let first!: IndicatorModel;
+                const session = super.execute(req, { onModel: (model) => { first = model; } });
+                session.update = (inputs) => {
+                    handlers.onModel(first);
+                    handlers.onModel({ ...first, inputValues: inputs, series: inputs.show ? first.series : [] });
+                };
+                return session;
+            }
+        }
+        const renderer = new FakeRenderer();
+        const chart = make({ symbol: 'AAA', volume: false }, { renderer, engines: [new QueuedEngine()], dataFeed: new SwitchFeed() });
+        const handle = chart.addIndicator('rec');
+        await chart.ready();
+        await flush();
+        await chart.setMarket({ symbol: 'BBB' });
+        await chart.historyComplete();
+        const before = renderer.mountedModels.length;
+        handle.setInputs({ show: false });
+
+        const runs = renderer.mountedModels.slice(before);
+        expect(runs.map((m) => m.series.length)).toEqual([1, 0]);
+        expect(runs[1]).toMatchObject({ id: handle.id, paneId: 'price', inputValues: { show: false } });
+        expect(chart.indicators()).toEqual([handle]);
+    });
+
+    it('remounts changed series descriptors and still patches ordinary ticks', async () => {
+        const { descriptor, instances } = probeNative();
+        registerNativeIndicator(descriptor);
+        const renderer = new FakeRenderer();
+        const chart = make({ symbol: 'AAA', volume: false }, { renderer, engines: [], dataFeed: new SwitchFeed() });
+        const handle = chart.addNativeIndicator('probe');
+        await chart.ready();
+        await flush();
+        const ctx = instances[0]!.ctx!;
+        const line = (value: number): LineLikeSeries => ({
+            id: 'a', title: 'Plot', paneId: '', kind: 'line', points: [{ time: ctx.bars()[0]!.time, value }],
+            style: { color: '#f00', width: 1, lineStyle: 'solid' }, display: { legend: false },
+            displayTitle: { id: 'plot', defaultMessage: 'Plot {n}', values: { n: 1 } },
+        });
+        const before = renderer.mountedModels.length;
+        ctx.emit({ series: [line(1)] }); // the probe started with no series
+        ctx.emit({ series: [line(2)] });
+        expect(renderer.updates).toMatchObject([{ kind: 'value', series: [{ seriesId: 'a', points: [{ value: 2 }] }] }]);
+        const visible: LineLikeSeries = { ...line(2), display: undefined, visible: true };
+        const changed: LineLikeSeries[] = [
+            { ...line(2), display: { pane: false, legend: false } },
+            { ...visible, visible: false },
+            visible,
+            { ...visible, id: 'b' },
+            { ...visible, id: 'b', kind: 'area' },
+            { ...visible, id: 'b', kind: 'area', style: { ...visible.style, base: 20 } },
+            { ...visible, id: 'b', kind: 'area', style: { ...visible.style, base: 20 }, overlay: true },
+        ];
+        for (const plot of changed) ctx.emit({ series: [plot] });
+        const mounted = renderer.mountedModels.slice(before);
+        expect(mounted).toHaveLength(1 + changed.length);
+        expect(mounted.slice(1).map((m) => m.series[0])).toEqual(changed);
+        expect(mounted.every((m) => m.id === handle.id)).toBe(true);
     });
 
     it("hands engines the chart's trading session on ExecutionRequest.market", async () => {

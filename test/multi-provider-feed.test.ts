@@ -310,6 +310,57 @@ describe('venue resolution: declaration order for bare symbols, an EXCHANGE: pre
 });
 
 describe('MultiProviderFeed — resolution + cache identity', () => {
+    it('clear keeps buffered pages out of the store and stops the walk before it can read the replacement provider', async () => {
+        const store = new BarStore();
+        const feed = new MultiProviderFeed(store);
+        const cfg = { symbol: 'venue:ABC', timeframe: '60' };
+        const key = seriesKey('venue', 'ABC', '60');
+        const bars = makeBars(6);
+        let release!: (bars: OHLCV[]) => void;
+        let started!: () => void;
+        const waiting = new Promise<void>((resolve) => (started = resolve));
+        const getBars = vi.fn<DataProvider['getBars']>()
+            .mockResolvedValueOnce(bars.slice(3))
+            .mockImplementationOnce(() => {
+                started();
+                return new Promise((resolve) => (release = resolve));
+            });
+        await feed.registerProvider('venue', { getBars });
+        const pending = feed.loadRange(cfg, { to: bars[5]!.time, limit: 25_000 });
+        await waiting;
+        feed.unregisterProvider('venue');
+        store.clear();
+        const replacement = [{ ...bars[3]!, close: 999 }, bars[4]!];
+        const next = vi.fn<DataProvider['getBars']>().mockResolvedValueOnce(replacement).mockResolvedValue([]);
+        await feed.registerProvider('venue', { getBars: next });
+        await feed.loadRange(cfg, { from: bars[3]!.time, limit: 2 });
+        release(bars.slice(0, 3));
+        expect(await pending).toEqual(bars);
+        expect(store.get(key)).toEqual(replacement.slice(0, 1));
+        expect(store.coveredFromOf(key)).toBe(bars[3]!.time);
+        expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    it('a clear while resolving the provider or session invalidates the load before the first bar request', async () => {
+        const store = new BarStore();
+        const feed = new MultiProviderFeed(store);
+        const { provider, calls } = fakeProvider(['ABC'], { symInfo: { session_all: '24x7' } });
+        const cfg = { symbol: 'venue:ABC', timeframe: '60' };
+        const parked = feed.load(cfg);
+        const progressive = feed.loadProgressive(cfg, () => {});
+        store.clear();
+        await feed.registerProvider('venue', provider);
+        expect(await parked).toEqual([]);
+        expect(await progressive).toEqual([]); // null would retry the old request
+        const resolving = feed.loadRange({ ...cfg, session: 'all' }, { limit: 2 });
+        const prefetch = feed.prefetch({ ...cfg, session: 'all' });
+        store.clear();
+        await Promise.all([resolving, prefetch]);
+        expect(calls).toEqual([]);
+        await feed.load(cfg);
+        expect(calls).toHaveLength(1);
+    });
+
     it('collapses bare, prefixed, and legacy-provider forms to one canonical identity', async () => {
         const store = new BarStore();
         const feed = new MultiProviderFeed(store);
