@@ -8,6 +8,7 @@ import { TypedEventBus } from '../events/EventBus';
 export interface IndicatorController {
     getIndicatorContext(id: string, select?: ContextSelect): Promise<EngineContextSnapshot | null>;
     applyInputs(id: string, values: Record<string, InputValue>): void;
+    replaceInputs(handle: IndicatorHandleImpl, values: Record<string, InputValue>): void;
     inputValuesOf(id: string): Record<string, InputValue>;
     propValuesOf(id: string): Record<string, InputValue>;
     applyProps(id: string, values: Record<string, InputValue>): void;
@@ -84,6 +85,10 @@ export class IndicatorHandleImpl implements IndicatorHandle {
 
     setInputs(values: Record<string, InputValue>): void {
         this.controller.applyInputs(this.id, values);
+    }
+
+    replaceInputs(values: Record<string, InputValue>): void {
+        this.controller.replaceInputs(this, values);
     }
 
     setProp(key: string, value: InputValue): void {

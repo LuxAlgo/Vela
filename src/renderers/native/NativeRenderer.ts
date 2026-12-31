@@ -2887,8 +2887,8 @@ export class NativeRenderer implements IChartRenderer {
         this.scheduler.invalidate(InvalidateLevel.Full);
     }
 
-    setIndicatorInputs(handle: IndicatorRenderHandle, values: Record<string, InputValue>, props?: Record<string, InputValue>): void {
-        this.inputsUI.setValues(handle.id, values, props);
+    setIndicatorInputs(handle: IndicatorRenderHandle, values: Record<string, InputValue>, props?: Record<string, InputValue>, mode?: 'replace'): void {
+        this.inputsUI.setValues(handle.id, values, props, mode);
     }
 
     setSymbolPicker(picker: SymbolPickerFn | null): void {

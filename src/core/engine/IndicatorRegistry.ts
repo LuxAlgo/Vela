@@ -49,6 +49,8 @@ export interface IndicatorRecord {
     prepared?: PreparedScript;
     model?: IndicatorModel;
     renderHandle?: IndicatorRenderHandle;
+    /** Last replacement requested before the script declared its input schema. */
+    pendingInputs?: Record<string, InputValue>;
     inputValues: Record<string, InputValue>;
     /** Declaration-prop values (effective defaults merged with user/add-time overrides).
      *  Stays empty for engines without props support and for natives. */
@@ -71,6 +73,9 @@ export interface IndicatorRecord {
     codeTrial?: { previous: CodeSnapshot };
     /** The live execution session (static or streaming) — poked on input/viewport/bar changes. */
     session?: ExecutionSession;
+    /** A stopped execution cannot emit new models. Its accepted runs can still resolve
+     *  while hidden, until a fresh execution supersedes it. */
+    execution?: { stopped: boolean };
     /**
      * What the NEXT emitted model should be attributed to on `script:run`. Set by whoever
      * pokes the session (a bar change, an input edit, a viewport move, a market switch);

@@ -147,6 +147,13 @@ export class IndicatorInputsDialog {
         withKitTranslator(this.i18n, () => this.build(row));
     }
 
+    /** External replacement establishes a new input baseline. Pending prop edits remain cancelable. */
+    refreshInputs(row: IndicatorDialogRow): void {
+        const propSnapshot = this.propSnapshot;
+        this.open(row);
+        this.propSnapshot = propSnapshot;
+    }
+
     private build(row: IndicatorDialogRow): void {
         this.close();
         if (row.inputs.length === 0 && row.props.length === 0) return;

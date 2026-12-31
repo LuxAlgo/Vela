@@ -237,6 +237,11 @@ with `{ id, visible }`, or send `null` when a chart-wide change resets every row
 Only report edits originating in the renderer. Core reapplies stored overrides
 when it mounts a row.
 
+When `setIndicatorInputs(handle, values, props, mode)` receives `'replace'` as
+its optional fourth argument, discard the previous input map. If settings are
+open, refresh the controls and use the replacement as the new baseline for
+Cancel. Keep pending declaration property edits separate.
+
 ### Reuse the shared, backend-neutral building blocks
 
 Do not reimplement the cross-cutting pieces. Vela™ ships **backend-neutral building blocks** you assemble into your renderer:

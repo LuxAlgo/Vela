@@ -57,7 +57,16 @@ export interface IndicatorHandle {
      *  merged defaults; absent keys mean the declaration value). */
     propValues(): Record<string, InputValue>;
     setInput(key: string, value: InputValue): void;
+    /** Merge changes into the stored inputs, leaving unmentioned values alone. */
     setInputs(values: Record<string, InputValue>): void;
+    /**
+     * Replace all inputs in place. Only declared keys survive. A unique input title
+     * also works, with an explicit key taking priority. Omitted inputs revert to their
+     * declared defaults, including colors or widths defined as inputs. Pass `{}` to
+     * reset all inputs. Keeps the handle, pane, visibility, props and legend settings.
+     * Before preparation, the latest replacement applies to the first run.
+     */
+    replaceInputs(values: Record<string, InputValue>): void;
     /** Override one declaration prop and re-run (a prop change replays the whole script). */
     setProp(key: string, value: InputValue): void;
     /** Override several declaration props at once and re-run. */
