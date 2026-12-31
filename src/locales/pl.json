@@ -2102,7 +2102,7 @@
     "indicator.vpvr.widthPct": "Szerokość %",
     "indicator.vpvr.widthPct.tooltip": "Część szerokości panelu zajmowana przez największy wiersz",
     "indicator.vwap.anchor": "Okres zakotwiczenia",
-    "indicator.vwap.anchor.tooltip": "Okres, do którego zakotwiczona jest średnia. VWAP i jego pasma resetują się na pierwszej świecy każdej nowej sesji, tygodnia, miesiąca, kwartału lub roku (UTC).",
+    "indicator.vwap.anchor.tooltip": "Po wybraniu opcji „Sesja” VWAP i jego pasma resetują się na pierwszej świecy wybranej sesji giełdowej. W przypadku rynków działających bez przerwy i dłuższych okresów zakotwiczenia obowiązuje czas UTC.",
     "indicator.vwap.band": "Pasmo nr {n}",
     "indicator.vwap.band1.tooltip": "Pokaż pierwszą parę pasm.",
     "indicator.vwap.band2.tooltip": "Pokaż drugą parę pasm.",

@@ -2102,7 +2102,7 @@
     "indicator.vpvr.widthPct": "Largura %",
     "indicator.vpvr.widthPct.tooltip": "Largura do painel ocupada pela maior linha",
     "indicator.vwap.anchor": "Período de ancoragem",
-    "indicator.vwap.anchor.tooltip": "Período que ancora a média. A VWAP e suas bandas reiniciam na primeira barra de cada nova sessão, semana, mês, trimestre ou ano (UTC).",
+    "indicator.vwap.anchor.tooltip": "Com a opção “Sessão”, a VWAP e suas bandas reiniciam na primeira barra da sessão de negociação selecionada. Para mercados que operam sem interrupção e períodos de ancoragem mais longos, usa-se o horário UTC.",
     "indicator.vwap.band": "Banda #{n}",
     "indicator.vwap.band1.tooltip": "Mostra o primeiro par de bandas.",
     "indicator.vwap.band2.tooltip": "Mostra o segundo par de bandas.",

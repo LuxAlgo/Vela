@@ -1,5 +1,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import type { OHLCV } from '../src/core/model/ohlcv';
+import { DataControl } from '../src/core/DataControl';
+import { MultiProviderFeed } from '../src/data/MultiProviderFeed';
 import type { InputValue } from '../src/core/model/inputs';
 import type { SeriesPoint, SeriesSpec } from '../src/core/model/series';
 import { isLineLikeSeries } from '../src/core/model/series';
@@ -453,7 +455,83 @@ describe('classic descriptor adapter', () => {
         expect(uptrend.every((p, i) => p.value == null || downtrend[i]!.value == null)).toBe(true);
     });
 
-    it('anchors VWAP accumulation to the UTC day', () => {
+    it.each(['2026-01-12T23:00Z', '2026-07-13T22:00Z'])('resets VWAP and its bands at the overnight open %s and keeps them through both midnights', async (iso) => {
+        const open = Date.parse(iso);
+        const at = (time: number, price: number): OHLCV => ({ ...bar(price, 0, 1), time });
+        const bars = [at(open - 65 * 60000, 50), at(open, 100), at(open + 300000, 104)];
+        const outputs: NativeIndicatorOutput[] = [];
+        const inst = classicDescriptor(classicSpecs.find((s) => s.type === 'vwap')!).create();
+        const info = { ticker: 'ROLL', timezone: 'America/Chicago', session: '0830-1515', session_extended: '1700-1600' };
+        const data = new DataControl(new MultiProviderFeed());
+        data.symbolInfo = async () => info;
+        inst.start({
+            id: 'overnight', symbol: 'ROLL', session: 'extended', timeframe: '5', live: true,
+            bars: () => bars,
+            data,
+            emit: (out) => outputs.push(out), setStatus() {}, pushData() {},
+        }, { anchor: 'Session' });
+        await Promise.resolve();
+        const values = (plot: number) => pointsOf(outputs[outputs.length - 1]!.series![plot]).map((p) => p.value);
+        expect(values(0)).toEqual([50, 100, 102]);
+        expect(values(1)).toEqual([50, 100, 104]);
+        expect(values(2)).toEqual([50, 100, 100]);
+        const midnight = Math.ceil(open / 86400000) * 86400000;
+        bars.push(at(midnight, 108), at(open + 7 * 3600000, 112), at(open + 86400000 + 300000, 150));
+        inst.onBars();
+        expect(values(0)).toEqual([50, 100, 102, 104, 106, 150]);
+        expect(values(1)[5]).toBe(150);
+        inst.stop();
+    });
+
+    it('uses the selected tape, preserves the opening bars across breaks, and keeps calendar anchors in UTC', async () => {
+        const bars = ['2026-01-12T23:55Z', '2026-01-13T00:05Z', '2026-01-13T02:05Z', '2026-01-13T14:30Z'].map((iso, i) => ({
+            ...bar(10 * (i + 1), i, 1), time: Date.parse(iso),
+        }));
+        const data = new DataControl(new MultiProviderFeed());
+        data.symbolInfo = async () => ({ ticker: 'TEST', timezone: 'America/New_York', session: '0930-1600', session_extended: '0400-2000', session_all: '2100-2000' });
+        const inst = classicDescriptor(classicSpecs.find((s) => s.type === 'vwap')!).create();
+        let values: Array<number | null> = [];
+        inst.start({
+            id: 'all', symbol: 'TEST', session: 'all', timeframe: '5', live: false,
+            bars: () => bars, data,
+            emit: (out) => { values = pointsOf(out.series![0]).map((p) => p.value); }, setStatus() {}, pushData() {},
+        }, {});
+        await Promise.resolve();
+        expect(values).toEqual([10, 15, 30, 35]);
+        inst.setInputs({ anchor: 'Week' });
+        expect(values).toEqual([10, 15, 20, 25]);
+        inst.stop();
+    });
+
+    it('uses the provider calendar when the selected hours have no simple clock definition', async () => {
+        const open = Date.parse('2026-01-12T23:00Z');
+        const bars = [-65, 5, 65].map((minutes, i) => ({ ...bar(10 * (i + 1), i, 1), time: open + minutes * 60000 }));
+        const data = new DataControl(new MultiProviderFeed());
+        data.symbolInfo = async () => ({ ticker: 'TEST', session: '0830-1515', session_extended: 'variable' });
+        data.resolve = () => ({ ticker: 'TEST', provider: 'venue' });
+        const requested: Array<string | undefined> = [];
+        data.providerInstance = () => ({
+            getBars: async () => bars,
+            getCalendar: async (_ticker, { session }) => {
+                requested.push(session);
+                return [[open - 86400000, open - 3600000], [open, open + 23 * 3600000]];
+            },
+        });
+        const inst = classicDescriptor(classicSpecs.find((s) => s.type === 'vwap')!).create();
+        let values: Array<number | null> = [];
+        inst.start({
+            id: 'cal', symbol: 'TEST', session: 'extended', timeframe: '5', live: true,
+            bars: () => bars, data,
+            emit: (out) => { values = pointsOf(out.series![0]).map((p) => p.value); }, setStatus() {}, pushData() {},
+        }, {});
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(values).toEqual([10, 20, 25]);
+        inst.onBars();
+        expect(requested).toEqual(['extended']);
+        inst.stop();
+    });
+
+    it('anchors VWAP accumulation to the UTC day without a session definition', () => {
         const spec = classicSpecs.find((s) => s.type === 'vwap')!;
         const day = 86400000;
         const bars: OHLCV[] = [
