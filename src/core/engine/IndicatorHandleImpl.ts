@@ -14,6 +14,7 @@ export interface IndicatorController {
     updateCode(id: string, source: string): Promise<CodeUpdateResult>;
     removeIndicator(id: string): void;
     setVisible(id: string, visible: boolean): void;
+    setLegendValuesVisible(handle: IndicatorHandleImpl, visible: boolean | null): void;
     moveIndicator(id: string, target: MoveTarget): void;
 }
 
@@ -31,6 +32,7 @@ export class IndicatorHandleImpl implements IndicatorHandle {
     private schema: InputSchema[] = [];
     private propsSchema: InputSchema[] = [];
     private visibleState = true;
+    private legendValuesState: boolean | null = null;
     private readonly bus = new TypedEventBus<IndicatorEventMap>();
 
     constructor(
@@ -58,6 +60,14 @@ export class IndicatorHandleImpl implements IndicatorHandle {
 
     get visible(): boolean {
         return this.visibleState;
+    }
+
+    get legendValuesVisible(): boolean | null {
+        return this.legendValuesState;
+    }
+
+    setLegendValuesVisible(visible: boolean | null): void {
+        this.controller.setLegendValuesVisible(this, visible);
     }
 
     inputValues(): Record<string, InputValue> {
@@ -125,6 +135,10 @@ export class IndicatorHandleImpl implements IndicatorHandle {
     /** Sync the public `visible` getter when the orchestrator changes visibility (API or legend eye). */
     setVisibleState(visible: boolean): void {
         this.visibleState = visible;
+    }
+
+    setLegendValuesState(visible: boolean | null): void {
+        this.legendValuesState = visible;
     }
 
     emit<K extends keyof IndicatorEventMap>(event: K, payload: IndicatorEventMap[K]): void {

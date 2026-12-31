@@ -108,10 +108,8 @@ export interface CellState {
     rendererConfig?: unknown;
     /** The user-drawings document (`drawings.toJSON()`). */
     drawings?: unknown;
-    /** The indicator ledger: manifest entries + native entries. Either side persists
-     *  the bare NAME/TYPE when every value sits on its declaration default and the
-     *  indicator is visible, else the name/type plus the input(/prop) DELTAS and a
-     *  `hidden` flag (defaults are never frozen into documents). */
+    /** Each instance saves its name or type, plus any input or prop deltas and
+     *  display overrides. Entries without overrides stay bare strings. */
     indicators?: { manifest: PersistedManifestEntry[]; natives: PersistedNativeEntry[] };
     /** Third-party per-chart state, by namespaced key (`'vendor.feature'`) — written and
      *  read by registered state-persistence handlers (`registerStatePersistence`, scope
@@ -121,13 +119,18 @@ export interface CellState {
     ext?: Record<string, unknown>;
 }
 
-/** One persisted manifest-instance entry (see `CellState.indicators`). */
-export type PersistedManifestEntry = string | { name: string; inputs?: Record<string, unknown>; props?: Record<string, unknown>; hidden?: boolean };
+interface IndicatorOverrides<T> {
+    inputs?: Record<string, T>;
+    hidden?: boolean;
+    /** Absent when the legend row follows the chart's `indicatorValues` setting. */
+    legendValuesVisible?: boolean;
+}
 
-/** One persisted native-indicator entry (see `CellState.indicators`). The bare TYPE is
- *  the historical shape and still the common case; the object form carries the input
- *  DELTAS and/or the hidden flag so native settings and visibility survive a reload. */
-export type PersistedNativeEntry = string | { type: string; inputs?: Record<string, unknown>; hidden?: boolean };
+/** One persisted manifest-instance entry (see `CellState.indicators`). */
+export type PersistedManifestEntry<T = unknown> = string | (IndicatorOverrides<T> & { name: string; props?: Record<string, T> });
+
+/** A native's stacking position (`z`) travels with its entry because ids change on reload. */
+export type PersistedNativeEntry<T = unknown> = string | (IndicatorOverrides<T> & { type: string; z?: number });
 
 /** One entry of the document's `charts` array: a chart's state plus its cell IDENTITY. */
 export interface ChartState extends CellState {
@@ -285,10 +288,9 @@ function sanitizeDrawingTools(raw: unknown): DrawingToolsState | null {
  *  restores the same study instead of an unregistered type. The combined Linear
  *  Regression (type `linear-regression`, a Curve/Slope `mode`) became two studies. */
 function successorNative(entry: PersistedNativeEntry): PersistedNativeEntry {
-    const type = typeof entry === 'string' ? entry : entry.type;
+    const { type, inputs: previous, ...display } = typeof entry === 'string' ? { type: entry } : entry;
     if (type !== 'linear-regression') return entry;
-    const hidden = typeof entry === 'object' && entry.hidden === true;
-    const { mode, lineColor, ...rest } = typeof entry === 'object' ? (entry.inputs ?? {}) : {};
+    const { mode, lineColor, ...rest } = previous ?? {};
     const slope = mode === 'Slope';
     const inputs: Record<string, unknown> = slope
         ? { ...rest, ...(lineColor !== undefined ? { lineColor } : {}) }
@@ -296,7 +298,7 @@ function successorNative(entry: PersistedNativeEntry): PersistedNativeEntry {
           { length: 100, ...rest, ...(lineColor !== undefined ? { neutralColor: lineColor } : {}) };
     const next = slope ? 'linear-regression-slope' : 'lsma';
     const hasInputs = Object.keys(inputs).length > 0;
-    return hasInputs || hidden ? { type: next, ...(hasInputs ? { inputs } : {}), ...(hidden ? { hidden } : {}) } : next;
+    return hasInputs || Object.keys(display).length ? { type: next, ...display, ...(hasInputs ? { inputs } : {}) } : next;
 }
 
 const STATUSLINE_PART_KEYS = ['logo', 'name', 'market', 'ohlc', 'change'] as const;
@@ -329,34 +331,34 @@ function sanitizeCell(raw: unknown): CellState | null {
     if (c.drawings != null && typeof c.drawings === 'object') out.drawings = c.drawings;
     const ind = c.indicators as Record<string, unknown> | undefined;
     if (ind != null && typeof ind === 'object') {
-        // Bare names pass as-is; object entries keep only a string name and plain-object
-        // value bags (the add path validates individual values against the schema).
+        // The add path validates individual values against the schema.
         const bag = (v: unknown): Record<string, unknown> | undefined => (v != null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+        const overrides = (entry: Record<string, unknown>): IndicatorOverrides<unknown> => {
+            const result: IndicatorOverrides<unknown> = {};
+            const inputs = bag(entry.inputs);
+            if (inputs) result.inputs = inputs;
+            if (entry.hidden === true) result.hidden = true;
+            if (typeof entry.legendValuesVisible === 'boolean') result.legendValuesVisible = entry.legendValuesVisible;
+            return result;
+        };
         const manifest: PersistedManifestEntry[] = Array.isArray(ind.manifest)
             ? ind.manifest.flatMap((n): PersistedManifestEntry[] => {
                   if (typeof n === 'string') return [n];
-                  if (n != null && typeof n === 'object' && typeof (n as { name?: unknown }).name === 'string') {
-                      const e = n as { name: string; inputs?: unknown; props?: unknown; hidden?: unknown };
-                      const inputs = bag(e.inputs);
-                      const props = bag(e.props);
-                      const hidden = e.hidden === true;
-                      return [inputs || props || hidden ? { name: e.name, ...(inputs ? { inputs } : {}), ...(props ? { props } : {}), ...(hidden ? { hidden } : {}) } : e.name];
-                  }
-                  return [];
+                  const e = bag(n);
+                  if (typeof e?.name !== 'string') return [];
+                  const values = overrides(e);
+                  const props = bag(e.props);
+                  return [props || Object.keys(values).length ? { name: e.name, ...values, ...(props ? { props } : {}) } : e.name];
               })
             : [];
-        // Native entries mirror the manifest shape: bare types pass as-is; object entries
-        // keep only a string type, a plain-object input bag, and a true hidden flag.
         const natives: PersistedNativeEntry[] = Array.isArray(ind.natives)
             ? ind.natives.flatMap((n): PersistedNativeEntry[] => {
                   if (typeof n === 'string') return [n];
-                  if (n != null && typeof n === 'object' && typeof (n as { type?: unknown }).type === 'string') {
-                      const e = n as { type: string; inputs?: unknown; hidden?: unknown };
-                      const inputs = bag(e.inputs);
-                      const hidden = e.hidden === true;
-                      return [inputs || hidden ? { type: e.type, ...(inputs ? { inputs } : {}), ...(hidden ? { hidden } : {}) } : e.type];
-                  }
-                  return [];
+                  const e = bag(n);
+                  if (typeof e?.type !== 'string') return [];
+                  const values = overrides(e);
+                  const z = typeof e.z === 'number' && Number.isFinite(e.z) ? e.z : undefined;
+                  return [z !== undefined || Object.keys(values).length ? { type: e.type, ...values, ...(z !== undefined ? { z } : {}) } : e.type];
               }).map(successorNative)
             : [];
         out.indicators = { manifest, natives };

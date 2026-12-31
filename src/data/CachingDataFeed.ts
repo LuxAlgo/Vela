@@ -2,7 +2,7 @@ import type { MarketDataFeed, BarRange, SymbolInfo } from '../core/ports/MarketD
 import type { MarketConfig } from '../core/options';
 import type { OHLCV } from '../core/model/ohlcv';
 import type { Unsubscribe } from '../core/util/types';
-import { BarStore, seriesKey, sharedBarStore } from './BarStore';
+import { BarStore, mergeBars, seriesKey, sharedBarStore } from './BarStore';
 import { parseSymbol } from './ProviderRegistry';
 import { isVariableDurationTimeframe, timeframeToMs } from './timeframe';
 
@@ -36,7 +36,7 @@ const SINGLE_FETCH_BARS = PAGE_BARS + 1;
  * `data` — it transparently falls back to a full `load`.
  */
 export class CachingDataFeed implements MarketDataFeed {
-    /** Loads in flight, keyed by series + depth: charts loading the same series at once (a
+    /** Loads in flight, keyed by generation + series + depth: charts loading the same series at once (a
      *  workspace's first boot, symbol- or timeframe-synced cells) share one request. */
     private readonly loadInflight = new Map<string, Promise<OHLCV[]>>();
     /** Live upstreams by series key, with the listeners riding each (see {@link subscribe}). */
@@ -57,17 +57,22 @@ export class CachingDataFeed implements MarketDataFeed {
         const key = cacheKey(symbol, cfg.timeframe ?? '60', cfg.session);
         const n = cfg.bars ?? 500;
 
-        // Concurrent askers for the same series and depth share one load; each gets its own copy.
-        const flightKey = `${key}|${n}`;
-        let flight = this.loadInflight.get(flightKey);
-        if (!flight) {
-            flight = this.loadSeries(cfg, symbol, key, n).finally(() => this.loadInflight.delete(flightKey));
-            this.loadInflight.set(flightKey, flight);
-        }
-        return (await flight).map((b) => ({ ...b }));
+        const bars = await this.shareLoad(key, n, (generation) => this.loadSeries(cfg, symbol, key, n, generation));
+        return bars.map((b) => ({ ...b }));
     }
 
-    private async loadSeries(cfg: MarketConfig, symbol: string, key: string, n: number): Promise<OHLCV[]> {
+    /** A pre-clear load must neither satisfy a new caller nor delete its replacement on completion. */
+    private shareLoad(key: string, n: number, start: (generation: number) => Promise<OHLCV[]>): Promise<OHLCV[]> {
+        const generation = this.store.generation;
+        const flightKey = `${generation}|${key}|${n}`;
+        const current = this.loadInflight.get(flightKey);
+        if (current) return current;
+        const flight = start(generation).finally(() => this.loadInflight.delete(flightKey));
+        this.loadInflight.set(flightKey, flight);
+        return flight;
+    }
+
+    private async loadSeries(cfg: MarketConfig, symbol: string, key: string, n: number, generation: number): Promise<OHLCV[]> {
         this.store.retainSymbol(symbol); // current-symbol-only purge
         const cached = this.store.get(key);
 
@@ -76,15 +81,18 @@ export class CachingDataFeed implements MarketDataFeed {
         // the tail from the last cached bar and merge.
         const lastCached = cached?.[cached.length - 1];
         if (cached && lastCached && cached.length >= n - 1 && this.inner.loadRange) {
-            const { bars: tail } = await this.fetchRange(cfg, { from: lastCached.time });
-            const closed = this.store.merge(key, dropForming(tail));
-            return attachForming(closed, tail[tail.length - 1]).slice(-n);
+            const { bars: tail } = await this.fetchRange(cfg, { from: lastCached.time }, generation);
+            return this.mergeTail(key, cached, tail, generation).slice(-n);
         }
 
         // Cold path / requested more than cached: full fetch, cache the closed bars.
-        const bars = await this.inner.load(cfg);
-        this.store.merge(key, dropForming(bars));
-        return bars;
+        return this.loadCold(cfg, key, generation);
+    }
+
+    private mergeTail(key: string, cached: OHLCV[], tail: OHLCV[], generation: number): OHLCV[] {
+        const closed = dropForming(tail);
+        const merged = generation === this.store.generation ? this.store.merge(key, closed) : mergeBars(cached, closed);
+        return attachForming(merged, tail[tail.length - 1]);
     }
 
     /**
@@ -98,18 +106,12 @@ export class CachingDataFeed implements MarketDataFeed {
         const n = cfg.bars ?? 500;
         const cached = this.store.get(key);
         if (cached && cached.length >= n - 1) return;
-        const flightKey = `${key}|${n}`;
-        let flight = this.loadInflight.get(flightKey);
-        if (!flight) {
-            flight = this.prefetchSeries(cfg, key).finally(() => this.loadInflight.delete(flightKey));
-            this.loadInflight.set(flightKey, flight);
-        }
-        await flight;
+        await this.shareLoad(key, n, (generation) => this.loadCold(cfg, key, generation));
     }
 
-    private async prefetchSeries(cfg: MarketConfig, key: string): Promise<OHLCV[]> {
+    private async loadCold(cfg: MarketConfig, key: string, generation: number): Promise<OHLCV[]> {
         const bars = await this.inner.load(cfg);
-        this.store.merge(key, dropForming(bars));
+        if (generation === this.store.generation) this.store.merge(key, dropForming(bars));
         return bars;
     }
 
@@ -131,7 +133,9 @@ export class CachingDataFeed implements MarketDataFeed {
         const lastCached = cached?.[cached.length - 1];
         if (cached && lastCached && cached.length >= n - 1 && this.inner.loadRange) return this.load(cfg); // warm: the tail-merge path
         this.store.retainSymbol(symbol);
+        const generation = this.store.generation;
         const bars = await this.inner.loadProgressive(cfg, onBatch, opts);
+        if (generation !== this.store.generation) return bars ?? [];
         if (bars == null) return null; // the resolved provider turned out incapable
         this.store.merge(key, dropForming(bars));
         return bars;
@@ -153,6 +157,7 @@ export class CachingDataFeed implements MarketDataFeed {
     async loadRange(cfg: MarketConfig, range: BarRange): Promise<OHLCV[]> {
         if (!this.inner.loadRange) return this.inner.load(cfg);
         if (isVariableDurationTimeframe(cfg.timeframe ?? '')) return this.inner.loadRange(cfg, range);
+        const generation = this.store.generation;
         const key = cacheKey(cfg.symbol ?? 'TEST', cfg.timeframe ?? '60', cfg.session);
         let cached = this.store.get(key);
         let newest = cached?.[cached.length - 1];
@@ -174,9 +179,9 @@ export class CachingDataFeed implements MarketDataFeed {
             }
             // Every bar at/before `to` predates the cached tip → closed → cache whole.
             // The `to` filter guards against providers that over-serve past the bound.
-            const fetched = await this.fetchRange(cfg, range);
+            const fetched = await this.fetchRange(cfg, range, generation);
             const bars = fetched.bars.filter((b) => b.time <= range.to!);
-            if (bars.length > 0) {
+            if (bars.length > 0 && generation === this.store.generation) {
                 this.store.merge(key, bars);
                 this.store.markCovered(key, fetched.coveredDownTo ?? bars[0]!.time);
             }
@@ -186,11 +191,16 @@ export class CachingDataFeed implements MarketDataFeed {
         // Backward extension: the request reaches OLDER than coverage — fetch only the
         // missing head `[from, coveredFrom]`, merge, and serve the rest from cache below
         // (a re-run over deepened history must never re-download the covered middle).
-        if (newest && range.from != null) {
+        if (cached && newest && range.from != null) {
             const covFrom = this.store.coveredFromOf(key);
             if (covFrom != null && covFrom > range.from) {
-                const { bars: head, coveredDownTo } = await this.fetchRange(cfg, { from: range.from, to: covFrom });
-                this.store.merge(key, head.filter((b) => b.time <= covFrom)); // capped at the covered edge → closed
+                const { bars: head, coveredDownTo } = await this.fetchRange(cfg, { from: range.from, to: covFrom }, generation);
+                const closed = head.filter((b) => b.time <= covFrom);
+                if (generation !== this.store.generation) {
+                    // Continuing with a tail request could mix two providers in the caller's window.
+                    return mergeBars(cached, closed).filter((b) => b.time >= range.from! && (range.to == null || b.time <= range.to));
+                }
+                this.store.merge(key, closed);
                 this.store.markCovered(key, coveredDownTo ?? range.from);
                 cached = this.store.get(key);
                 newest = cached?.[cached.length - 1];
@@ -205,17 +215,17 @@ export class CachingDataFeed implements MarketDataFeed {
         const covers = !!cached && cached.length > 0 && !!newest && (
             range.from != null ? coveredFrom != null && coveredFrom <= range.from : range.limit == null || cached.length >= range.limit
         );
-        if (covers && newest) {
-            const { bars: tail } = await this.fetchRange(cfg, { from: newest.time, to: range.to, limit: range.limit });
-            const closed = this.store.merge(key, dropForming(tail));
-            const full = attachForming(closed, tail[tail.length - 1]);
+        if (covers && newest && cached) {
+            const { bars: tail } = await this.fetchRange(cfg, { from: newest.time, to: range.to, limit: range.limit }, generation);
+            const full = this.mergeTail(key, cached, tail, generation);
             let out = range.from != null ? full.filter((b) => b.time >= range.from!) : full;
             if (range.to != null) out = out.filter((b) => b.time <= range.to!);
             return out;
         }
 
         // Miss: fetch the requested range, cache its closed bars, and record coverage.
-        const { bars, coveredDownTo } = await this.fetchRange(cfg, range);
+        const { bars, coveredDownTo } = await this.fetchRange(cfg, range, generation);
+        if (generation !== this.store.generation) return bars;
         this.store.merge(key, dropForming(bars));
         this.store.markCovered(key, coveredDownTo ?? range.from ?? bars[0]?.time ?? 0);
         return bars;
@@ -233,7 +243,7 @@ export class CachingDataFeed implements MarketDataFeed {
      * (`coveredDownTo`) — honest coverage marking: a count-satisfied early stop
      * must never claim the requested `from`.
      */
-    private async fetchRange(cfg: MarketConfig, range: BarRange): Promise<{ bars: OHLCV[]; coveredDownTo: number | undefined }> {
+    private async fetchRange(cfg: MarketConfig, range: BarRange, generation: number): Promise<{ bars: OHLCV[]; coveredDownTo: number | undefined }> {
         const tfMs = timeframeToMs(cfg.timeframe ?? '60');
         const estimate = estimateBars(range, tfMs);
         if (estimate <= SINGLE_FETCH_BARS) {
@@ -243,7 +253,7 @@ export class CachingDataFeed implements MarketDataFeed {
         // Backward count-paged walk from the newest edge.
         const byTime = new Map<number, OHLCV>();
         let cursor = range.to ?? Date.now();
-        for (;;) {
+        while (generation === this.store.generation) {
             if (range.from != null && cursor < range.from) break;
             const want = range.limit != null ? range.limit - byTime.size : PAGE_BARS;
             if (want <= 0) break;

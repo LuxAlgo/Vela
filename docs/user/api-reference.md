@@ -101,6 +101,8 @@ What `addIndicator` returns. Usable immediately.
 | `inputs` | The inputs parsed from the script source — each with a `key`, `title`, `type`, `defval`, and optional `min`/`max`/`step`/`options`/`group`/`inline`/`tab`/`tooltip`. Populated once the script is prepared. |
 | `props` | The script's declaration properties (a strategy's `initial_capital`, an indicator's `precision`, …) in the same schema shape as `inputs`. Empty when the engine exposes none. |
 | `visible` | Whether the indicator is currently shown. |
+| `legendValuesVisible` | The override for the numbers beside this indicator's title. `true` shows them, `false` hides them and `null` follows the chart's **Values** setting. |
+| `setLegendValuesVisible(visible)` | Set a boolean override or pass `null` to clear it. This leaves the plots, computation and other indicators alone. The legend's **Indicator values** menu changes the same property. Changing **Values** chart-wide clears every override. |
 | `setInput(key, value)` | Change one input by its key. Triggers a re-run (an input edit can restructure output, so this may remount the indicator). |
 | `setInputs(values)` | Change several inputs at once, keyed by input key or title. |
 | `setProp(key, value)` | Override one declaration property (e.g. `initial_capital`). A prop change replays the whole script. |
@@ -264,6 +266,7 @@ Subscribe with `chart.on(event, handler)`; every subscription returns an unsubsc
 | `indicator:inputs` | `{ id }` | An indicator's input or prop values changed — the settings dialog, `setInput(s)`, `setProp(s)`. What state persistence listens to. |
 | `indicator:presets` | `{ key }` | The saved templates or default of the indicator `key` changed (see `indicatorPresets`). What a host that stores them per account listens to. |
 | `indicator:visibility` | `{ id, visible }` | An indicator was shown or hidden — the legend eye, `handle.setVisible`, or an object tree. |
+| `indicator:legendValues` | `{ id, visible }` | An indicator's legend value override changed. `visible` is a boolean or `null` when the override is cleared. |
 | `indicator:moved` | `{ id, paneId }` | An indicator was moved or merged into another pane — `handle.moveTo`, `chart.panes.moveIndicator`, or the legend's **Move to** menu. |
 | `pane:changed` | — | The pane layout changed: a pane created with its indicator or removed with its last one, the order, a collapse or maximize, the pane heights (`chart.panes.setHeightWeight`, or the user releasing a pane separator), or an indicator moving between panes — from `chart.panes` or the in-chart controls alike. Re-read `chart.panes.list()`. |
 | `pane:moved` | `{ paneId, dir }` | A study pane moved one slot `'up'` or `'down'`. Fires alongside `pane:changed`, with enough detail to undo it. |

@@ -333,6 +333,78 @@ describe('ChartCell native persistence round-trip (#146/#149)', () => {
     });
 });
 
+describe('per-indicator legend values', () => {
+    it('saves an individual change and restores each native copy independently of its eye', async () => {
+        const onStateDirty = vi.fn();
+        const plain = { natives: ['volume', 'aroon', 'aroon'], manifest: [] };
+        const cell = makeCell({ indicators: plain }, { onStateDirty });
+        await settle();
+        onStateDirty.mockClear();
+        volumeOf(cell)!.setLegendValuesVisible(false);
+        expect(onStateDirty).toHaveBeenCalled();
+        const copies = cell.chart.indicators().filter((h) => h.nativeType === 'aroon');
+        copies[1]!.setLegendValuesVisible(true);
+        copies[1]!.setVisible(false);
+        const state = cell.dehydrate();
+        expect(state.indicators!.natives).toEqual([
+            { type: 'volume', legendValuesVisible: false },
+            'aroon',
+            { type: 'aroon', hidden: true, legendValuesVisible: true },
+        ]);
+        cell.destroy();
+
+        const next = makeCell(state);
+        await settle();
+        const handles = next.chart.indicators();
+        expect(handles.map((h) => h.legendValuesVisible)).toEqual([false, null, true]);
+        expect(handles.map((h) => h.visible)).toEqual([true, true, false]);
+        next.rehydrate({ indicators: plain });
+        expect(handles.map((h) => h.legendValuesVisible)).toEqual([null, null, null]);
+        expect(next.dehydrate().indicators).toEqual(plain);
+        next.destroy();
+    });
+
+    it('keeps duplicate scripts distinct while the manifest loads and on in-place restore', () => {
+        let settled = false;
+        const manifest = [{ name: 'Curve', legendValuesVisible: false }, { name: 'Curve', legendValuesVisible: true }];
+        const cell = makeCell({ indicators: { natives: [], manifest } }, { manifestSettled: () => settled });
+        expect(cell.dehydrate().indicators!.manifest).toEqual(manifest);
+        settled = true;
+        cell.setManifest([{ name: 'Curve', script: 'plot(close)', enabled: true }], false);
+        expect(cell.chart.indicators().map((h) => h.legendValuesVisible)).toEqual([false, true]);
+        expect(cell.dehydrate().indicators!.manifest).toEqual(manifest);
+        cell.rehydrate({ indicators: { natives: [], manifest: [...manifest].reverse() } });
+        expect(cell.chart.indicators().map((h) => h.legendValuesVisible)).toEqual([true, false]);
+        cell.chart.indicators()[0]!.setLegendValuesVisible(null);
+        expect(cell.dehydrate().indicators!.manifest).toEqual(['Curve', manifest[0]]);
+        cell.destroy();
+    });
+
+    it('clears only the pending legend choice when the chart setting changes before the manifest arrives', () => {
+        const manifest = [{ name: 'Curve', legendValuesVisible: false }, { name: 'Curve', hidden: true, legendValuesVisible: true }];
+        const cell = makeCell({ indicators: { natives: [], manifest } }, { manifestSettled: () => false });
+        cell.setIndicatorValuesVisible(false);
+        expect(cell.dehydrate().indicators!.manifest).toEqual(['Curve', { name: 'Curve', hidden: true }]);
+        cell.destroy();
+    });
+
+    it('keeps overrides when undo restores a removed native or script', () => {
+        const cell = makeCell({ indicators: { natives: ['volume'], manifest: [] } });
+        const volume = volumeOf(cell)!;
+        volume.setLegendValuesVisible(false);
+        volume.remove();
+        cell.history.undo();
+        expect(volumeOf(cell)!.legendValuesVisible).toBe(false);
+        cell.addManifestInstance({ name: 'Curve', script: 'plot(close)', enabled: true });
+        const script = cell.chart.indicators().find((h) => !h.nativeType)!;
+        script.setLegendValuesVisible(true);
+        script.remove();
+        cell.history.undo();
+        expect(cell.dehydrate().indicators!.manifest).toEqual([{ name: 'Curve', legendValuesVisible: true }]);
+        cell.destroy();
+    });
+});
+
 describe('ChartCell external indicators keep their id (ctx.addIndicator({ id }) + undo/redo)', () => {
     // No engine is registered in this harness: the script never runs, but the indicator is
     // still claimed, listed, and removable under its id — which is all these tests read.
@@ -826,16 +898,20 @@ describe('the stacking of natives across a reload', () => {
         cell.chart.addNativeIndicator('rsi');
         await settle();
         gone.remove();
-        cell.chart.renderer.applyConfig({ stacking: { series: { [cell.chart.indicators().find((h) => h.nativeType === 'rsi')!.id]: 5 } } });
+        const rsi = cell.chart.indicators().find((h) => h.nativeType === 'rsi')!;
+        rsi.setLegendValuesVisible(false);
+        cell.chart.renderer.applyConfig({ stacking: { series: { [rsi.id]: 5 } } });
         const before = { aroon: placeOf(cell, 'aroon'), rsi: placeOf(cell, 'rsi') };
         expect([before.aroon < 0, before.rsi]).toEqual([true, 5]);
 
         const state = cell.dehydrate();
         expect(Object.keys((state.rendererConfig as { stacking: { series: object } }).stacking.series)).toEqual([]);
         cell.destroy();
-        const next = stackingCell(state as Partial<CellBoot>);
+        const saved = encodeState({ version: 1, layout: '1', charts: [{ id: 'c1', ...state }] });
+        const next = stackingCell(decodeState(saved)!.charts[0]!);
         await settle();
         expect({ aroon: placeOf(next, 'aroon'), rsi: placeOf(next, 'rsi') }).toEqual(before);
+        expect(next.chart.indicators().find((h) => h.nativeType === 'rsi')!.legendValuesVisible).toBe(false);
         next.destroy();
     });
 

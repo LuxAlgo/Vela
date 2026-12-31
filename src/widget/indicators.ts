@@ -6,6 +6,7 @@
 //      "enabled": true }, ...]
 // An entry may carry `"url"` instead of `"script"` — the sources are fetched (in parallel) when the manifest resolves.
 import type { InputValue } from '../core/model/inputs';
+import type { PersistedManifestEntry, PersistedNativeEntry } from '../state/document';
 
 export interface IndicatorManifestEntry {
     name: string;
@@ -93,23 +94,12 @@ export async function resolveIndicators(
     return resolved.filter((r): r is ResolvedIndicator => r !== null);
 }
 
-/**
- * One persisted manifest-instance entry: the bare NAME when every value sits on its
- * declaration default, else the name plus the DELTAS (see `inputDeltas`) — a default
- * that later changes in the script must never stay frozen in saved documents.
- */
-export type LedgerManifestEntry = string | { name: string; inputs?: Record<string, InputValue>; props?: Record<string, InputValue>; hidden?: boolean };
+/** The live ledger and the saved document share a shape. Only the input value types narrow. */
+export type LedgerManifestEntry = PersistedManifestEntry<InputValue>;
+export type LedgerNativeEntry = PersistedNativeEntry<InputValue>;
 
 /** The entry's manifest NAME, whichever shape it travels as. */
 export const ledgerEntryName = (e: LedgerManifestEntry): string => (typeof e === 'string' ? e : e.name);
-
-/**
- * One persisted native-indicator entry: the bare TYPE when every input sits on its
- * declaration default and the indicator is visible, else the type plus the input
- * DELTAS and/or the `hidden` flag — same rule as {@link LedgerManifestEntry}, so
- * native settings and visibility survive a state round-trip too.
- */
-export type LedgerNativeEntry = string | { type: string; inputs?: Record<string, InputValue>; hidden?: boolean; /** Its place in the pane's stacking, beside the candles' (`stacking.candles` of the renderer config). */ z?: number };
 
 /** The entry's native TYPE, whichever shape it travels as. */
 export const ledgerNativeType = (e: LedgerNativeEntry): string => (typeof e === 'string' ? e : e.type);

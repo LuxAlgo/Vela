@@ -385,6 +385,61 @@ describe('CachingDataFeed', () => {
     });
 });
 
+describe('BarStore.clear during a request', () => {
+    it.each(['load', 'prefetch'] as const)('isolates a pending %s from new loads and prefetches of the same depth', async (method) => {
+        const { cf, feed, store } = setup(600);
+        let release!: (bars: OHLCV[]) => void;
+        const old = feed.expected(500);
+        const load = vi.spyOn(feed, 'load').mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+        const pending = cf[method](CFG);
+        store.clear();
+        feed.advance(10);
+        const fresh = Promise.all([cf.prefetch(CFG), cf.load(CFG)]);
+        expect(load).toHaveBeenCalledTimes(2);
+        const [, bars] = await fresh;
+        expect(bars).toEqual(feed.expected(500));
+        release(old);
+        await pending;
+        expect(store.get(KEY)).toEqual(bars.slice(0, -1));
+    });
+
+    it('does not cache a late progressive result, including after a batch clears the store', async () => {
+        const { feed, store } = setup(10);
+        const bars = feed.expected(10);
+        const cf = new CachingDataFeed({
+            load: (cfg) => feed.load(cfg),
+            subscribe: () => () => {},
+            loadProgressive: async (_cfg, onBatch) => {
+                onBatch(bars.slice(-2));
+                return bars;
+            },
+        }, store);
+        expect(await cf.loadProgressive(CFG, () => store.clear())).toEqual(bars);
+        expect(store.get(KEY)).toBeUndefined();
+    });
+
+    it.each(['load', 'range', 'historical', 'extend'] as const)('protects replacement bars and coverage during a warm %s', async (method) => {
+        const { cf, feed, store } = setup(10);
+        const bars = feed.expected(10);
+        const cfg = { ...CFG, bars: 5 };
+        if (method === 'load') await cf.load(cfg);
+        else await cf.loadRange(cfg, { from: bars[5]!.time, to: bars[9]!.time });
+        const calls = feed.rangeCalls;
+        const pending = method === 'load' ? cf.load(cfg)
+            : method === 'historical' ? cf.loadRange(cfg, { to: bars[4]!.time, limit: 3 })
+            : cf.loadRange(cfg, { from: bars[method === 'range' ? 5 : 0]!.time, to: bars[9]!.time });
+        store.clear();
+        const replacement = [{ ...bars[9]!, close: 999 }];
+        store.merge(KEY, replacement);
+        store.markCovered(KEY, replacement[0]!.time);
+        const result = await pending;
+        expect(result.some((b) => b.close === 999)).toBe(false);
+        expect(store.get(KEY)).toEqual(replacement);
+        expect(store.coveredFromOf(KEY)).toBe(replacement[0]!.time);
+        expect(feed.rangeCalls).toBe(calls + 1);
+    });
+});
+
 describe('CachingDataFeed live updates', () => {
     /** An inner feed that counts upstream subscriptions and lets the test push bars. */
     function liveFeed(): { feed: MarketDataFeed; upstreams: { cfg: MarketConfig; push: (b: OHLCV) => void; stopped: boolean }[] } {

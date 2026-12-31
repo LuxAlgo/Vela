@@ -45,6 +45,11 @@ export interface IndicatorHandle {
     readonly props: readonly InputSchema[];
     /** Whether the indicator is currently shown (vs hidden). Hidden indicators stop computing. */
     readonly visible: boolean;
+    /** This instance's legend value override. `null` follows the chart-wide Values setting. */
+    readonly legendValuesVisible: boolean | null;
+    /** Show or hide only the numbers beside this indicator's title. Pass `null` to follow the
+     *  chart again. Changing Values chart-wide clears all overrides. */
+    setLegendValuesVisible(visible: boolean | null): void;
     /** The CURRENT stored input values (declaration defaults merged with every edit so
      *  far) — what state persistence diffs against the schema's `defval`s. */
     inputValues(): Record<string, InputValue>;
