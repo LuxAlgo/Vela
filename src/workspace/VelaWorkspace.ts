@@ -527,6 +527,12 @@ export class VelaWorkspace {
      *  its turn: when two meet again on a market, the copy that stands later is the one
      *  both take ({@link alignCellDrawings}). */
     private readonly drawingLinkEdits = new WeakMap<Map<string, string>, Map<string, number>>();
+    /** What an undo, a redo or a loaded document on each cell is read against, since their
+     *  events name no drawing: the {@link drawingLinkContent} of every drawing by id, and
+     *  of the ones that left a linked set by a removal the link carried. One of those that
+     *  comes back is copied onto the peers again; one that never was linked stays the
+     *  cell's own. */
+    private readonly drawingsBefore = new WeakMap<ChartCell, { contents: Map<string, string>; removed: Map<string, string> }>();
     private manifest: ResolvedIndicator[] = [];
     /** The shared manifest can no longer change instance sets — resolved, or no
      *  `indicators` option so nothing ever will. Gates the cells' ledger fallback. */
@@ -1493,7 +1499,9 @@ export class VelaWorkspace {
             this.drawingRemovalsOwed.clear();
             // Restored slots differ legitimately — with the style link on, an unguarded
             // rehydrate would smear each cell's restored config over its peers.
+            // Each cell's drawings are the document's too: none is copied onto a peer.
             this.styleSyncBusy = true;
+            this.drawingSyncBusy = true;
             try {
                 for (const [i] of this.def.cells.entries()) {
                     const { id, ...cs } = st.charts[i]!;
@@ -1509,6 +1517,7 @@ export class VelaWorkspace {
                 }
             } finally {
                 this.styleSyncBusy = false;
+                this.drawingSyncBusy = false;
             }
             this.relinkIdenticalDrawings();
             // AFTER the cells: each restored rendererConfig carries its own zone and the
@@ -2419,6 +2428,7 @@ export class VelaWorkspace {
             // drawings: none of them must be taken for a copy.
             const market = this.drawingMarketOf(cell);
             if (!this.drawingsSettledOn(cell)) this.forgetDrawingLinks(market, cell.id);
+            this.noteDrawing(cell, id);
             this.propagateDrawing(cell.id, id);
             this.markStateDirty();
         });
@@ -2429,17 +2439,26 @@ export class VelaWorkspace {
         // lands on the copies, and the closing `null` puts back the ones a cancel left.
         chart.on('drawing:dragging', ({ docs }) => this.propagateDrag(cell.id, docs));
         chart.on('drawing:edited', ({ id }) => {
+            this.noteDrawing(cell, id);
             this.propagateDrawingEdit(cell.id, id);
             this.markStateDirty();
         });
         chart.on('drawing:removed', ({ id }) => {
             this.propagateDrawingRemoval(cell.id, id);
+            this.drawingsBefore.get(cell)?.contents.delete(id);
             this.markStateDirty();
         });
         // An undo, a redo and a document put in place change the cell's drawings without any
         // of the three above: unreported, the saved state keeps the drawings as they were.
-        chart.on('drawing:history', () => this.markStateDirty());
-        chart.on('drawing:replaced', () => this.markStateDirty());
+        this.drawingsBefore.set(cell, { contents: this.drawingContentsOf(cell), removed: new Map() });
+        chart.on('drawing:history', () => {
+            this.propagateDrawingHistory(cell);
+            this.markStateDirty();
+        });
+        chart.on('drawing:replaced', ({ cause }) => {
+            this.propagateDrawingReload(cell, cause);
+            this.markStateDirty();
+        });
         // Groups ride the drawings document: a new grouping is a new saved state.
         chart.on('drawing:groups', () => this.markStateDirty());
         // A chart that lands on another symbol joins the charts already on it, and is out
@@ -3104,9 +3123,11 @@ export class VelaWorkspace {
         if (!group) return;
         this.drawingLinks.delete(key);
         group.delete(originId);
-        if (this.drawingSyncBusy) return;
         const setting = this.syncOpts.drawings;
         if (!setting) return;
+        const before = this.drawingsBefore.get(origin);
+        before?.removed.set(drawingId, before.contents.get(drawingId) ?? '');
+        if (this.drawingSyncBusy) return;
         const present = new Set(this.drawingSyncTargets(originId, setting));
         this.drawingSyncBusy = true;
         try {
@@ -3120,6 +3141,48 @@ export class VelaWorkspace {
         } finally {
             this.drawingSyncBusy = false;
         }
+    }
+
+    /** The content of every drawing of a cell, by id. */
+    private drawingContentsOf(cell: ChartCell): Map<string, string> {
+        return new Map(cell.chart.drawings.all().map((d) => [d.id, drawingLinkContent(d)]));
+    }
+
+    /** Take note of one drawing of a cell, just created or edited ({@link drawingsBefore}). */
+    private noteDrawing(cell: ChartCell, drawingId: string): void {
+        const before = this.drawingsBefore.get(cell);
+        const doc = cell.chart.drawings.all().find((d) => d.id === drawingId);
+        if (before && doc) before.contents.set(drawingId, drawingLinkContent(doc));
+    }
+
+    /** Carry an undo or a redo to the cell's peers as the removals, edits and creations it
+     *  amounts to: the linked drawings it took away or changed, and the ones it brought
+     *  back that a linked removal had taken away ({@link drawingsBefore}). */
+    private propagateDrawingHistory(cell: ChartCell): void {
+        const before = this.drawingsBefore.get(cell);
+        if (!before) return;
+        const old = before.contents;
+        const contents = this.drawingContentsOf(cell);
+        for (const id of old.keys()) if (!contents.has(id)) this.propagateDrawingRemoval(cell.id, id);
+        before.contents = contents;
+        for (const [id, content] of contents) {
+            const was = old.get(id);
+            if (was === undefined) {
+                if (before.removed.delete(id)) this.propagateDrawing(cell.id, id);
+            } else if (was !== content) {
+                this.propagateDrawingEdit(cell.id, id);
+            }
+        }
+    }
+
+    /** A loaded document holds the cell's own drawings, so the link carries none of them but
+     *  the ones that put a removal it carried back as it was (`clear()`, then `fromJSON`). */
+    private propagateDrawingReload(cell: ChartCell, cause: 'load' | 'symbol'): void {
+        const removed = this.drawingsBefore.get(cell)?.removed;
+        const contents = this.drawingContentsOf(cell);
+        this.drawingsBefore.set(cell, { contents, removed: new Map() });
+        if (cause !== 'load' || !removed) return;
+        for (const [id, content] of removed) if (contents.get(id) === content) this.propagateDrawing(cell.id, id);
     }
 
     /**

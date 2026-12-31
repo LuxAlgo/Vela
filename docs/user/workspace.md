@@ -218,7 +218,12 @@ still clicking anchors, the followers show the in-progress shape as a reduced-op
 ghost (the same seam as crosshair ghosts — a custom renderer without it simply syncs
 at completion). Dragging a linked drawing mirrors live the same way: its copies move
 (or reshape) with it while the pointer is down, the release saves the result on every
-member, and a drag cancelled with Escape puts the copies back. Link membership is session-scoped and survives a toggle-off: turning
+member, and a drag cancelled with Escape puts the copies back. **Undo and redo** follow
+too: a linked drawing the step takes away, changes or brings back does the same on its
+peers. `chart.drawings.fromJSON` loads a cell's own drawings, so it copies none of them onto
+peers, except linked drawings that were deleted and that the document puts back unchanged
+(`clear()`, then `fromJSON`). To restore every linked cell at once, use `applyState`. Link
+membership is session-scoped and survives a toggle-off: turning
 the link off freezes create/edit/delete propagation (and clears placement ghosts and
 mirrored drags) but
 keeps the in-memory pairs, so re-enabling resumes edit/delete for drawings that were

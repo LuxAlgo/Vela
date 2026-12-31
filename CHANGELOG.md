@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **Undo and redo reach linked charts.** With drawing sync on, undoing or redoing a drawing's creation, edit or removal now does the same on the linked charts. Clearing a chart and loading the same drawings back with `fromJSON` restores their linked copies too.
+
 ## [0.11.13]
 
 ### Added
