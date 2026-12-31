@@ -2102,7 +2102,7 @@
     "indicator.vpvr.widthPct": "寬度 %",
     "indicator.vpvr.widthPct.tooltip": "最大的列所佔的窗格寬度",
     "indicator.vwap.anchor": "錨定期間",
-    "indicator.vwap.anchor.tooltip": "錨定均價的期間。VWAP 及其通道會在每個新交易時段、週、月、季或年的第一根K棒重設（UTC）。",
+    "indicator.vwap.anchor.tooltip": "選擇「交易時段」後，VWAP 及其通道會在所選交易時段的第一根K棒重設。全天候交易的市場和較長的錨定期間使用 UTC 時間。",
     "indicator.vwap.band": "通道 #{n}",
     "indicator.vwap.band1.tooltip": "顯示第一組通道。",
     "indicator.vwap.band2.tooltip": "顯示第二組通道。",

@@ -2102,7 +2102,7 @@
     "indicator.vpvr.widthPct": "Breite %",
     "indicator.vpvr.widthPct.tooltip": "Anteil der Bereichsbreite, den die größte Zeile einnimmt",
     "indicator.vwap.anchor": "Ankerperiode",
-    "indicator.vwap.anchor.tooltip": "Periode, an der der Durchschnitt verankert ist. VWAP und seine Bänder werden an der ersten Kerze jeder neuen Handelssitzung oder Woche bzw. jedes neuen Monats, Quartals oder Jahres (UTC) zurückgesetzt.",
+    "indicator.vwap.anchor.tooltip": "Mit „Handelssitzung“ werden der VWAP und seine Bänder an der ersten Kerze der gewählten Handelssitzung zurückgesetzt. Für Märkte mit durchgehendem Handel und für längere Ankerperioden gilt UTC.",
     "indicator.vwap.band": "Band #{n}",
     "indicator.vwap.band1.tooltip": "Zeigt das erste Bandpaar an.",
     "indicator.vwap.band2.tooltip": "Zeigt das zweite Bandpaar an.",

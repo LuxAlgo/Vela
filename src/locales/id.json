@@ -2102,7 +2102,7 @@
     "indicator.vpvr.widthPct": "Lebar %",
     "indicator.vpvr.widthPct.tooltip": "Lebar panel yang ditempati baris terbesar",
     "indicator.vwap.anchor": "Periode jangkar",
-    "indicator.vwap.anchor.tooltip": "Periode yang menjadi jangkar rata-rata. VWAP dan band-nya diatur ulang pada bar pertama setiap sesi, minggu, bulan, kuartal, atau tahun baru (UTC).",
+    "indicator.vwap.anchor.tooltip": "Dengan opsi “Sesi”, VWAP dan band-nya diatur ulang pada bar pertama sesi perdagangan yang dipilih. Pasar yang buka tanpa henti dan periode jangkar yang lebih panjang menggunakan UTC.",
     "indicator.vwap.band": "Band #{n}",
     "indicator.vwap.band1.tooltip": "Tampilkan pasangan band pertama.",
     "indicator.vwap.band2.tooltip": "Tampilkan pasangan band kedua.",

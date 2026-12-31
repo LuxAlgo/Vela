@@ -1,4 +1,5 @@
 import type { OHLCV } from '../../model/ohlcv';
+import type { SymbolInfo } from '../../ports/MarketDataFeed';
 import type { InputSchema, InputValue } from '../../model/inputs';
 import type { LineLikeKind, LineStyle, MarkerPoint, SeriesDisplay, SeriesPoint, SeriesSpec } from '../../model/series';
 import type { Fill, FillGradientStop, PriceLine } from '../../model/scene';
@@ -11,6 +12,7 @@ import type { MessageLike } from '../../i18n/types';
 import { sourceText } from '../../i18n/text';
 import { localizeInput, messageOnly, type LocalizableInput } from '../localize';
 import { CLASSIC_INPUT_LABELS } from './labels';
+import { SessionKeys, type SessionKey } from './session-key';
 
 /**
  * The classic-indicator adapter: each catalog entry is metadata plus a PURE
@@ -101,10 +103,12 @@ export interface ClassicIndicatorSpec {
      * timeframe and passes the raw external bar arrays in `compute`'s third argument.
      */
     externalSymbols?(inputs: Record<string, InputValue>): readonly string[];
+    usesSession?(inputs: Record<string, InputValue>): boolean;
     compute(
         bars: readonly OHLCV[],
         inputs: Record<string, InputValue>,
         external?: ReadonlyMap<string, readonly OHLCV[]>,
+        sessionKey?: SessionKey,
     ): ClassicOutput;
 }
 
@@ -215,6 +219,8 @@ class ClassicIndicator implements NativeIndicator {
     private extSubs = new Map<string, Unsubscribe>();
     private fetchSeq = 0;
     private suspended = false;
+    private sessions: SessionKeys | null | undefined;
+    private loadingSession = false;
 
     constructor(private readonly spec: ClassicIndicatorSpec) {}
 
@@ -255,6 +261,8 @@ class ClassicIndicator implements NativeIndicator {
 
     stop(): void {
         this.suspended = true;
+        this.sessions = undefined;
+        this.loadingSession = false;
         this.fetchSeq++;
         this.clearSubs();
         this.extBars.clear();
@@ -318,6 +326,19 @@ class ClassicIndicator implements NativeIndicator {
     private syncAndCompute(): void {
         const ctx = this.ctx;
         if (!ctx) return;
+        if (this.spec.usesSession?.(this.inputs) && this.sessions === undefined && ctx.data?.symbolInfo) {
+            if (this.loadingSession) return;
+            this.loadingSession = true;
+            ctx.setStatus('loading');
+            const settle = (info?: SymbolInfo) => {
+                if (this.ctx !== ctx) return;
+                this.loadingSession = false;
+                this.sessions = info?.session && info.session !== '24x7' ? new SessionKeys(ctx, info) : null;
+                if (!this.suspended) this.syncAndCompute();
+            };
+            void ctx.data.symbolInfo(ctx.symbol).then(settle, () => settle());
+            return;
+        }
         const bars = ctx.bars();
         const wanted = this.wantedExternalSymbols();
         const wantedSet = new Set(wanted);
@@ -383,7 +404,11 @@ class ClassicIndicator implements NativeIndicator {
     private emitCompute(bars: readonly OHLCV[], wanted: readonly string[]): void {
         if (!this.ctx) return;
         const external = this.buildExternalMap(bars, wanted);
-        const out = this.spec.compute(bars, this.inputs, external);
+        const sessions = this.spec.usesSession?.(this.inputs) ? this.sessions : null;
+        const key = sessions?.forBars(bars, () => {
+            if (this.sessions === sessions && !this.suspended) this.syncAndCompute();
+        });
+        const out = this.spec.compute(bars, this.inputs, external, key);
         const step = barStepMs(bars, this.ctx.timeframe);
         const instanceId = this.spec.type;
         const series: SeriesSpec[] = [];

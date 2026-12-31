@@ -2102,7 +2102,7 @@
     "indicator.vpvr.widthPct": "Largeur (%)",
     "indicator.vpvr.widthPct.tooltip": "Largeur du panneau occupée par la plus grande rangée",
     "indicator.vwap.anchor": "Période d’ancrage",
-    "indicator.vwap.anchor.tooltip": "Période qui ancre la moyenne. Le VWAP et ses bandes se réinitialisent à la première barre de chaque nouvelle séance, semaine, mois, trimestre ou année (UTC).",
+    "indicator.vwap.anchor.tooltip": "Avec « Séance », le VWAP et ses bandes se réinitialisent à la première barre de la séance de négociation sélectionnée. L’heure UTC s’applique aux marchés ouverts en continu et aux périodes d’ancrage plus longues.",
     "indicator.vwap.band": "Bande #{n}",
     "indicator.vwap.band1.tooltip": "Affiche la première paire de bandes.",
     "indicator.vwap.band2.tooltip": "Affiche la deuxième paire de bandes.",
