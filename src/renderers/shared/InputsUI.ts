@@ -1095,11 +1095,12 @@ export class InputsUI {
     }
 
     /** Reflect programmatic input changes (so a re-opened dialog shows current values). */
-    setValues(id: string, values: Record<string, InputValue>, props?: Record<string, InputValue>): void {
+    setValues(id: string, values: Record<string, InputValue>, props?: Record<string, InputValue>, mode?: 'replace'): void {
         const row = this.rows.get(id);
         if (!row) return;
-        row.values = { ...row.values, ...values };
+        row.values = mode === 'replace' ? { ...values } : { ...row.values, ...values };
         if (props) row.propValues = { ...row.propValues, ...props };
+        if (mode === 'replace' && this.inputsDialog.openId === id) this.inputsDialog.refreshInputs(row);
     }
 
     /**

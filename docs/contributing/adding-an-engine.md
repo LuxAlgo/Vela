@@ -138,6 +138,11 @@ The execution session is how the core drives a running script. It exposes four l
   - **`variables` is keyed by the names WRITTEN in the source.** If your transpiler mangles or scopes names internally (`glb1_posSize` for a source `posSize`), un-mangle them here and drop the buckets. A host must never learn your scoping scheme, and values are the ones at the last computed bar — not per-bar series buffers.
   - **`strategy` and `trades` are neutral.** A language with simulated order execution translates its own vocabulary into `StrategyState` (`position`, `equity`, `openPnl`, `netPnl`, `wins`/`losses`, drawdown/runup, and — when the engine computes them — the optional `cagr`, `sharpe`/`sortino` and the buy-and-hold benchmark `buyHoldPnl`/`buyHoldPct`/`outperformance`) and `StrategyTrade` (round trips: `entry`, optional `exit`, `side`, `qty`, and — when the engine keeps a per-trade ledger — the optional `pnl`, `commission`, `maxDrawdown`, `maxRunup`). That translation is what lets one dashboard read strategies written in any language. Fill `strategy` only for scripts that actually declare a strategy — its presence is how the core tags a run `kind: 'strategy'`. Keep `trades` behind `select`: a deep backtest's ledger is large, and the core never pulls it for an ordinary run.
 
+`handle.replaceInputs(values)` starts a fresh execution of the prepared script.
+Use the new request's `inputs` as the complete set of values. Keep per-run
+overrides in the session so a stopped session cannot carry an old key into its
+successor. `handle.setInputs(values)` continues to use `update`.
+
 Results flow back the other way, through the **handlers** event sink:
 
 - **`onModel(model)`** — the produced neutral model. This fires on the **first run AND on every re-run / live tick**. It is not a one-shot; treat it as a stream of model snapshots.

@@ -28,6 +28,19 @@ function setup(): { ui: InputsUI; container: HTMLElement; gear: HTMLElement } {
 const dialogOpen = (): boolean => document.querySelector('.vela-ind-dialog') !== null;
 
 describe('a host opener of indicator settings', () => {
+    it('refreshes an open form on replacement and uses the new inputs as its Cancel baseline', () => {
+        const { ui, gear } = setup();
+        const changes: string[] = [];
+        ui.setOnChange(({ key }) => changes.push(key));
+        gear.click();
+        ui.setValues('ema', { length: 42 }, undefined, 'replace');
+        expect(document.querySelector<HTMLInputElement>('.vela-ind-dialog input')!.value).toBe('42');
+        const cancel = [...document.querySelectorAll<HTMLButtonElement>('.vela-ind-dialog button')].find((b) => b.textContent === 'Cancel')!;
+        cancel.click();
+        expect(changes).toEqual([]);
+        expect(dialogOpen()).toBe(false);
+    });
+
     it('is asked by the gear, a double-click on the row and the programmatic open', () => {
         const { ui, gear, container } = setup();
         const asked: string[] = [];

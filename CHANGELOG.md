@@ -6,6 +6,7 @@ All notable changes to Vela, newest first.
 
 ### Added
 
+- **Replace an indicator's inputs in place.** Call `handle.replaceInputs(values)` to load a complete set of settings or `handle.replaceInputs({})` to reset every input. Unknown keys drop out and omitted inputs return to their declared defaults. The indicator keeps its ID, pane, visibility, and legend preferences.
 - **Save legend values for each indicator.** Right-click a legend row and turn off **Indicator values** to hide just its numbers. The workspace remembers the choice for each copy of an indicator. Use `handle.setLegendValuesVisible(false)` from code, or pass `null` to follow the chart again. Changing **Values** in chart settings resets all rows.
 
 ### Fixed
