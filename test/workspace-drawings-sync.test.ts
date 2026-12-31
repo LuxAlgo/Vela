@@ -120,7 +120,9 @@ describe('drawings link across a layout switch', () => {
         const ws = mountWorkspace({ layout: '2h', sync: { drawings: true } });
         const c1 = ws.cell('c1')!.chart.drawings;
         const original = c1.add('trendline', { anchors: ANCHORS })!;
-        ws.cell('c2')!.history.undo(); // drops the copy without a removal event — the link goes stale
+        ws.sync.set('drawings', false); // the undo stays on this chart: the original keeps its place
+        ws.cell('c2')!.history.undo();
+        ws.sync.set('drawings', true);
         expect(ws.cell('c2')!.chart.drawings.all()).toHaveLength(0);
 
         ws.setLayout('1');
@@ -159,6 +161,121 @@ describe('drawings link across a layout switch', () => {
         ws.cell('c1')!.chart.drawings.add('trendline', { anchors: ANCHORS });
         ws.setLayout('2h');
         expect(ws.cell('c2')!.chart.drawings.all()).toHaveLength(0);
+    });
+});
+
+describe('drawings link across undo and redo', () => {
+    const MOVED = [ANCHORS[0]!, { time: Date.UTC(2024, 0, 16), price: 140 }];
+    function linkedPair() {
+        const ws = mountWorkspace({ layout: '2h', sync: { drawings: true } });
+        const c1 = ws.cell('c1')!;
+        const c2 = ws.cell('c2')!;
+        const counts = () => [c1.chart.drawings.all().length, c2.chart.drawings.all().length];
+        const ends = () => [c1, c2].map((c) => c.chart.drawings.all()[0]!.anchors[1]);
+        return { ws, c1, c2, counts, ends };
+    }
+
+    it('undoing and redoing a creation reaches the linked chart', () => {
+        const { c1, counts } = linkedPair();
+        c1.chart.drawings.add('trendline', { anchors: ANCHORS });
+        c1.history.undo();
+        expect(counts()).toEqual([0, 0]);
+        c1.history.redo();
+        expect(counts()).toEqual([1, 1]);
+    });
+
+    it('undoing a removal brings the copy back, still linked', () => {
+        const { c1, c2, counts, ends } = linkedPair();
+        const line = c1.chart.drawings.add('trendline', { anchors: ANCHORS })!;
+        c1.chart.drawings.remove(line.id);
+        c1.history.undo();
+        expect(counts()).toEqual([1, 1]);
+        c2.chart.drawings.update(c2.chart.drawings.all()[0]!.id, { anchors: MOVED });
+        expect(ends()).toEqual([MOVED[1], MOVED[1]]);
+        c1.chart.drawings.remove(line.id);
+        expect(counts()).toEqual([0, 0]);
+    });
+
+    it('undoing and redoing an edit moves the linked copy', () => {
+        const { c1, ends } = linkedPair();
+        const line = c1.chart.drawings.add('trendline', { anchors: ANCHORS })!;
+        c1.chart.drawings.update(line.id, { anchors: MOVED });
+        c1.history.undo();
+        expect(ends()).toEqual([ANCHORS[1], ANCHORS[1]]);
+        c1.history.redo();
+        expect(ends()).toEqual([MOVED[1], MOVED[1]]);
+    });
+
+    it('an undo on the chart that holds the copy reaches the original', () => {
+        const { c1, c2, counts } = linkedPair();
+        const line = c1.chart.drawings.add('trendline', { anchors: ANCHORS })!;
+        c1.chart.drawings.remove(line.id);
+        c2.history.undo();
+        expect(counts()).toEqual([1, 1]);
+        c2.history.undo();
+        expect(counts()).toEqual([0, 0]);
+    });
+
+    it('one undo of a clear brings every linked copy back', () => {
+        const { c1, counts } = linkedPair();
+        c1.chart.drawings.add('trendline', { anchors: ANCHORS });
+        c1.chart.drawings.add('trendline', { anchors: MOVED });
+        c1.chart.drawings.clear();
+        expect(counts()).toEqual([0, 0]);
+        c1.chart.drawings.undo();
+        expect(counts()).toEqual([2, 2]);
+    });
+
+    it('a drawing made while the link was off stays independent', () => {
+        const { ws, c1, counts } = linkedPair();
+        ws.sync.set('drawings', false);
+        const own = c1.chart.drawings.add('trendline', { anchors: ANCHORS })!;
+        ws.sync.set('drawings', true);
+        c1.chart.drawings.remove(own.id);
+        c1.history.undo();
+        expect(counts()).toEqual([1, 0]);
+    });
+
+    it('an undo leaves a linked copy that diverged while the link was off alone', () => {
+        const { ws, c1, c2, ends } = linkedPair();
+        c1.chart.drawings.add('trendline', { anchors: ANCHORS });
+        ws.sync.set('drawings', false);
+        c2.chart.drawings.update(c2.chart.drawings.all()[0]!.id, { anchors: MOVED });
+        ws.sync.set('drawings', true);
+        c1.chart.drawings.add('hline', { anchors: [ANCHORS[0]!] });
+        c1.history.undo();
+        expect(ends()).toEqual([ANCHORS[1], MOVED[1]]);
+    });
+
+    it('with the link off, an undo stays on its chart', () => {
+        const { ws, c1, counts } = linkedPair();
+        c1.chart.drawings.add('trendline', { anchors: ANCHORS });
+        ws.sync.set('drawings', false);
+        c1.history.undo();
+        expect(counts()).toEqual([0, 1]);
+    });
+
+    it('a document loaded after a clear brings the linked copies back', () => {
+        const { c1, c2, counts, ends } = linkedPair();
+        const line = c1.chart.drawings.add('trendline', { anchors: ANCHORS })!;
+        const doc = c1.chart.drawings.toJSON();
+        c1.chart.drawings.clear();
+        c1.chart.drawings.fromJSON(doc);
+        expect(counts()).toEqual([1, 1]);
+        c1.chart.drawings.update(line.id, { anchors: MOVED });
+        expect(ends()).toEqual([MOVED[1], MOVED[1]]);
+        // Its other drawings are the chart's own: loading them copies nothing.
+        c2.chart.drawings.fromJSON({ version: 1, drawings: [saved('dw-7', MOVED)] });
+        expect(counts()).toEqual([1, 1]);
+    });
+
+    it('a restored workspace document copies nothing that was removed before', () => {
+        const { ws, c1, counts } = linkedPair();
+        c1.chart.drawings.add('trendline', { anchors: ANCHORS });
+        const state = ws.getState();
+        c1.chart.drawings.clear();
+        ws.applyState(state);
+        expect(counts()).toEqual([1, 1]);
     });
 });
 
