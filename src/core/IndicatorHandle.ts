@@ -45,6 +45,11 @@ export interface IndicatorHandle {
     readonly props: readonly InputSchema[];
     /** Whether the indicator is currently shown (vs hidden). Hidden indicators stop computing. */
     readonly visible: boolean;
+    /** This instance's legend value override. `null` follows the chart-wide Values setting. */
+    readonly legendValuesVisible: boolean | null;
+    /** Show or hide only the numbers beside this indicator's title. Pass `null` to follow the
+     *  chart again. Changing Values chart-wide clears all overrides. */
+    setLegendValuesVisible(visible: boolean | null): void;
     /** The CURRENT stored input values (declaration defaults merged with every edit so
      *  far) — what state persistence diffs against the schema's `defval`s. */
     inputValues(): Record<string, InputValue>;
@@ -52,7 +57,16 @@ export interface IndicatorHandle {
      *  merged defaults; absent keys mean the declaration value). */
     propValues(): Record<string, InputValue>;
     setInput(key: string, value: InputValue): void;
+    /** Merge changes into the stored inputs, leaving unmentioned values alone. */
     setInputs(values: Record<string, InputValue>): void;
+    /**
+     * Replace all inputs in place. Only declared keys survive. A unique input title
+     * also works, with an explicit key taking priority. Omitted inputs revert to their
+     * declared defaults, including colors or widths defined as inputs. Pass `{}` to
+     * reset all inputs. Keeps the handle, pane, visibility, props and legend settings.
+     * Before preparation, the latest replacement applies to the first run.
+     */
+    replaceInputs(values: Record<string, InputValue>): void;
     /** Override one declaration prop and re-run (a prop change replays the whole script). */
     setProp(key: string, value: InputValue): void;
     /** Override several declaration props at once and re-run. */

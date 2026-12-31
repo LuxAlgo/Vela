@@ -82,6 +82,8 @@ export interface VelaEventMap extends Record<string, unknown> {
   "indicator:moved": { id: string; paneId: string };
   /** An indicator was shown/hidden (legend eye, `handle.setVisible`, or object tree). */
   "indicator:visibility": { id: string; visible: boolean };
+  /** One indicator's legend value override changed. Null follows the chart-wide setting. */
+  "indicator:legendValues": { id: string; visible: boolean | null };
   /** A pane's layout changed: order, collapse/maximize, creation or removal. */
   "pane:changed": undefined;
   /**

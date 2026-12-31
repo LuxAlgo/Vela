@@ -407,9 +407,9 @@ export interface IChartRenderer {
     mountIndicator(model: IndicatorModel): IndicatorRenderHandle;
     updateIndicator(handle: IndicatorRenderHandle, patch: ScenePatch): void;
     removeIndicator(handle: IndicatorRenderHandle): void;
-    /** Reflect a programmatic input change in the renderer's settings UI. `props`
-     *  (when given) refreshes the declaration-prop values the same way. */
-    setIndicatorInputs(handle: IndicatorRenderHandle, values: Record<string, InputValue>, props?: Record<string, InputValue>): void;
+    /** Reflect a programmatic input change in the settings UI. In `'replace'` mode
+     *  discard previous inputs and refresh any open form's Cancel baseline. */
+    setIndicatorInputs(handle: IndicatorRenderHandle, values: Record<string, InputValue>, props?: Record<string, InputValue>, mode?: 'replace'): void;
 
     /**
      * Supply a symbol picker so the settings dialog's `input.symbol` control opens the host's own
@@ -489,6 +489,10 @@ export interface IChartRenderer {
      */
     setIndicatorVisible?(handle: IndicatorRenderHandle, visible: boolean): void;
 
+    /** Override the numbers beside a mounted indicator's legend title. Null restores the
+     *  chart-wide preference. Applying this must not emit a user edit. */
+    setLegendValuesVisible?(handle: IndicatorRenderHandle, visible: boolean | null): void;
+
     /**
      * The renderer tells core when the base price style it DRAWS changes — from ANY source
      * (the `priceStyle` feature, the in-chart settings dialog, an applied config template,
@@ -515,6 +519,8 @@ export interface IChartRenderer {
     onRemoveIndicator(cb: (id: string) => void): Unsubscribe;
     /** The renderer tells core when the user toggles an indicator's visibility in-chart (the legend eye). */
     onToggleIndicatorVisible?(cb: (id: string, visible: boolean) => void): Unsubscribe;
+    /** A legend row's values toggle changed, or a chart-wide change reset every override (null). */
+    onLegendValuesChange?(cb: (change: { id: string; visible: boolean } | null) => void): Unsubscribe;
     onCrosshairMove(cb: (e: CrosshairEvent) => void): Unsubscribe;
     onClick(cb: (e: ClickEvent) => void): Unsubscribe;
     /** Touch long-press on a price or time axis strip. Optional — a renderer without

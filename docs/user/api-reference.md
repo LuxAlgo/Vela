@@ -101,8 +101,12 @@ What `addIndicator` returns. Usable immediately.
 | `inputs` | The inputs parsed from the script source — each with a `key`, `title`, `type`, `defval`, and optional `min`/`max`/`step`/`options`/`group`/`inline`/`tab`/`tooltip`. Populated once the script is prepared. |
 | `props` | The script's declaration properties (a strategy's `initial_capital`, an indicator's `precision`, …) in the same schema shape as `inputs`. Empty when the engine exposes none. |
 | `visible` | Whether the indicator is currently shown. |
+| `legendValuesVisible` | The override for the numbers beside this indicator's title. `true` shows them, `false` hides them and `null` follows the chart's **Values** setting. |
+| `setLegendValuesVisible(visible)` | Set a boolean override or pass `null` to clear it. This leaves the plots, computation and other indicators alone. The legend's **Indicator values** menu changes the same property. Changing **Values** chart-wide clears every override. |
 | `setInput(key, value)` | Change one input by its key. Triggers a re-run (an input edit can restructure output, so this may remount the indicator). |
-| `setInputs(values)` | Change several inputs at once, keyed by input key or title. |
+| `inputValues()` | Get a copy of the current input values. |
+| `setInputs(values)` | Merge edits into the current inputs. Other entries, including unknown keys, stay in place. |
+| `replaceInputs(values)` | Replace all inputs in place. Drops unknown keys from the stored and incoming settings. Omitted inputs take their declared defaults. Pass `{}` to reset all inputs. |
 | `setProp(key, value)` | Override one declaration property (e.g. `initial_capital`). A prop change replays the whole script. |
 | `setProps(values)` | Override several declaration properties at once. |
 | `updateCode(source)` | Replace the script and re-run it **in place** — same `id`, legend row, pane placement, visibility and handle. The new source is compiled first; only then is the running script stopped and the new one started. Until the new code's first run lands, any failure — at compile time or at run time — puts the previous code back with its input and prop values, keeps its visuals painting throughout, and reports through `error`. An input or prop the user edited survives where the new script still declares its key; one still at its old declared default takes the new default; the new code computes once, with its final values. Returns a `Promise<{ ok, error }>`: resolved once the new code's first run has landed, right after the compile check for a hidden indicator, at once for an unchanged source, and with `ok: false` after a failure. A call superseded by a later one resolves with that later call's outcome. Never rejects; a native indicator resolves `ok: false`. |
@@ -125,6 +129,9 @@ macd.on('error', ({ error }) => console.error('MACD failed:', error.message));
 macd.setInput('fast', 8);
 macd.setInputs({ slow: 21, signal: 5 });
 
+// Load a complete configuration. Omitted inputs return to their declared defaults.
+macd.replaceInputs({ fast: 10, slow: 24 });
+
 // Swap the code under the same row — an editor's "run my edit". A source that fails
 // (to compile, or as it runs) puts the current MACD back and fires `error` instead.
 const { ok, error } = await macd.updateCode(editedMacdSource);
@@ -136,6 +143,19 @@ console.log(macd.visible); // false
 
 macd.remove(); // drop it from the chart
 ```
+
+### Replacing indicator inputs
+
+Use `handle.replaceInputs(values)` to apply a saved configuration to a native or
+script indicator. The handle, ID, pane, visibility, legend preferences and
+declaration properties stay in place. Include any colors or widths declared as
+inputs if you want to keep them. The chart keeps its own styling.
+
+Use the keys in `handle.inputs`. A unique title also works unless it matches
+another input's key. An explicit key takes priority. The result uses canonical
+keys. A hidden indicator uses the new inputs when shown. If you call the method
+before a script finishes preparing, its first run uses the last replacement.
+Saved presets remain unchanged.
 
 ### Capturing what a script computes
 
@@ -261,9 +281,10 @@ Subscribe with `chart.on(event, handler)`; every subscription returns an unsubsc
 | `indicator:added` | `{ id }` | An indicator was added — once, when it first computes (or at once for one added hidden). Its pane exists by then, so `chart.panes.list()` already lists it. |
 | `indicator:removed` | `{ id }` | An indicator was removed. |
 | `indicator:error` | `{ id, error }` | An indicator failed. |
-| `indicator:inputs` | `{ id }` | An indicator's input or prop values changed — the settings dialog, `setInput(s)`, `setProp(s)`. What state persistence listens to. |
+| `indicator:inputs` | `{ id }` | An indicator's input or prop values changed through the settings dialog, `setInput(s)`, `replaceInputs`, or `setProp(s)`. What state persistence listens to. |
 | `indicator:presets` | `{ key }` | The saved templates or default of the indicator `key` changed (see `indicatorPresets`). What a host that stores them per account listens to. |
 | `indicator:visibility` | `{ id, visible }` | An indicator was shown or hidden — the legend eye, `handle.setVisible`, or an object tree. |
+| `indicator:legendValues` | `{ id, visible }` | An indicator's legend value override changed. `visible` is a boolean or `null` when the override is cleared. |
 | `indicator:moved` | `{ id, paneId }` | An indicator was moved or merged into another pane — `handle.moveTo`, `chart.panes.moveIndicator`, or the legend's **Move to** menu. |
 | `pane:changed` | — | The pane layout changed: a pane created with its indicator or removed with its last one, the order, a collapse or maximize, the pane heights (`chart.panes.setHeightWeight`, or the user releasing a pane separator), or an indicator moving between panes — from `chart.panes` or the in-chart controls alike. Re-read `chart.panes.list()`. |
 | `pane:moved` | `{ paneId, dir }` | A study pane moved one slot `'up'` or `'down'`. Fires alongside `pane:changed`, with enough detail to undo it. |

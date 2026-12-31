@@ -118,6 +118,26 @@ describe('an overlay\'s menus lead with its restacking steps', () => {
         expect(rightClick(container, 'EMA').items.map((i) => i.label)).toEqual(['Bring in front of BB', 'Indicator values']);
     });
 
+    it('reports the values menu choice for just that row without echoing restored overrides', () => {
+        const { ui, container } = setup();
+        const change = vi.fn();
+        ui.setOnToggleValues(change);
+        ui.upsert('volume', 'Volume', [], {}, 'price');
+        ui.upsert('ema', 'EMA', [], {}, 'price');
+        ui.setPlotValues(new Map([
+            ['volume', [{ value: '1.2K', color: '#fff' }]],
+            ['ema', [{ value: '45.67', color: '#fff' }]],
+        ]));
+        expect(container.textContent).toContain('1.2K');
+        rightClick(container, 'Volume').select('values');
+        expect(change).toHaveBeenCalledWith('volume', false);
+        expect(container.textContent).not.toContain('1.2K');
+        expect(container.textContent).toContain('45.67');
+        ui.setRowValuesVisible('volume', null);
+        expect(container.textContent).toContain('1.2K');
+        expect(change).toHaveBeenCalledTimes(1);
+    });
+
     it('runs the step it names', () => {
         const { ui, container } = setup();
         ui.upsert('ema', 'EMA', [], {}, 'price');

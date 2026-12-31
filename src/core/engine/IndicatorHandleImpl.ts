@@ -8,12 +8,14 @@ import { TypedEventBus } from '../events/EventBus';
 export interface IndicatorController {
     getIndicatorContext(id: string, select?: ContextSelect): Promise<EngineContextSnapshot | null>;
     applyInputs(id: string, values: Record<string, InputValue>): void;
+    replaceInputs(handle: IndicatorHandleImpl, values: Record<string, InputValue>): void;
     inputValuesOf(id: string): Record<string, InputValue>;
     propValuesOf(id: string): Record<string, InputValue>;
     applyProps(id: string, values: Record<string, InputValue>): void;
     updateCode(id: string, source: string): Promise<CodeUpdateResult>;
     removeIndicator(id: string): void;
     setVisible(id: string, visible: boolean): void;
+    setLegendValuesVisible(handle: IndicatorHandleImpl, visible: boolean | null): void;
     moveIndicator(id: string, target: MoveTarget): void;
 }
 
@@ -31,6 +33,7 @@ export class IndicatorHandleImpl implements IndicatorHandle {
     private schema: InputSchema[] = [];
     private propsSchema: InputSchema[] = [];
     private visibleState = true;
+    private legendValuesState: boolean | null = null;
     private readonly bus = new TypedEventBus<IndicatorEventMap>();
 
     constructor(
@@ -60,6 +63,14 @@ export class IndicatorHandleImpl implements IndicatorHandle {
         return this.visibleState;
     }
 
+    get legendValuesVisible(): boolean | null {
+        return this.legendValuesState;
+    }
+
+    setLegendValuesVisible(visible: boolean | null): void {
+        this.controller.setLegendValuesVisible(this, visible);
+    }
+
     inputValues(): Record<string, InputValue> {
         return this.controller.inputValuesOf(this.id);
     }
@@ -74,6 +85,10 @@ export class IndicatorHandleImpl implements IndicatorHandle {
 
     setInputs(values: Record<string, InputValue>): void {
         this.controller.applyInputs(this.id, values);
+    }
+
+    replaceInputs(values: Record<string, InputValue>): void {
+        this.controller.replaceInputs(this, values);
     }
 
     setProp(key: string, value: InputValue): void {
@@ -125,6 +140,10 @@ export class IndicatorHandleImpl implements IndicatorHandle {
     /** Sync the public `visible` getter when the orchestrator changes visibility (API or legend eye). */
     setVisibleState(visible: boolean): void {
         this.visibleState = visible;
+    }
+
+    setLegendValuesState(visible: boolean | null): void {
+        this.legendValuesState = visible;
     }
 
     emit<K extends keyof IndicatorEventMap>(event: K, payload: IndicatorEventMap[K]): void {

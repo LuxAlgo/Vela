@@ -111,6 +111,10 @@ settings: the gear on its legend row, a double-click on the row, the object tree
 entry and `chart.renderer.openIndicatorSettings(id)`. Every other indicator keeps the dialog.
 The registry is read each time settings open, so this hook needs no `refreshActions()`.
 
+Use `setInputs` to merge edits from individual controls. To load a complete configuration,
+call `handle()?.replaceInputs(values)`. It drops unknown keys and resets omitted inputs to
+their declared defaults, including colors and widths defined as inputs. Use `{}` to reset all inputs.
+
 ## Rules
 
 1. **Register at import time, before charts are built.** A chart built later picks the

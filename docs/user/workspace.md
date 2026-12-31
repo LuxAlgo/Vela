@@ -404,9 +404,9 @@ const state = ws.getState();
 // shared by every chart too. Present (even `{}`) on restore, it replaces the workspace's.
 // One ORDERED `charts` entry per cell, live AND dormant — array position i restores
 // into slot i, `id` is the cell's durable name: { id: 'btc', symbol, provider?, timeframe,
-//   priceStyle, bars?, watermark?, indicatorTitles?, statuslineParts? ({ logo?, name?, market?,
+//   priceStyle, bars?, watermark?, indicatorTitles?, indicatorValues?, statuslineParts? ({ logo?, name?, market?,
 //   ohlc?, change? }: the status line's segments), rendererConfig (renderer.getConfig() document),
-//   drawings (drawings.toJSON() document), indicators: { manifest: string[], natives: string[] },
+//   drawings (drawings.toJSON() document), indicators: { manifest, natives },
 //   ext? (third-party per-chart state, by namespaced key) }
 // `ext` bags (document root and per chart) carry PLUGIN state — written and restored by
 // handlers plugins register (registerStatePersistence, see the plugin SDK); entries pass
@@ -419,6 +419,17 @@ ws.on('state:changed', () => {
     /* debounced (~500ms) — re-pull getState() */
 });
 ```
+
+Each cell stores its chart-wide **Values** setting in `indicatorValues`. Right-clicking
+an indicator's legend row and changing **Indicator values** saves a
+`legendValuesVisible` override on that instance in `indicators.natives` or
+`indicators.manifest`. For example, `{ type: 'volume', legendValuesVisible: false }`
+keeps the volume bars visible and hides their number. Entries with no override,
+including older string entries, follow the chart setting. Changing **Values** for
+the chart clears its individual overrides.
+
+If a plugin saves its own scripts, it can read `handle.legendValuesVisible` and call
+`handle.setLegendValuesVisible(savedValue ?? null)` as soon as it adds the script.
 
 `getState()` is the SDK's one call to read the **config and current content of every
 chart**; `applyState()` is its inverse. Custom flows — server-side snapshots, share

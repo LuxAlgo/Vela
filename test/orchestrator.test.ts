@@ -99,6 +99,13 @@ class FakeRenderer implements IChartRenderer {
     removeIndicator(h: IndicatorRenderHandle): void { this.removed.push(h.id); }
     setIndicatorInputs(_h: IndicatorRenderHandle, _v: Record<string, InputValue>): void {}
     indicatorVisible = new Map<string, boolean>();
+    legendValues = new Map<string, boolean | null>();
+    setLegendValuesVisible(h: IndicatorRenderHandle, visible: boolean | null): void { this.legendValues.set(h.id, visible); }
+    editLegendValues?: (change: { id: string; visible: boolean } | null) => void;
+    onLegendValuesChange(cb: NonNullable<FakeRenderer['editLegendValues']>): Unsubscribe {
+        this.editLegendValues = cb;
+        return () => { this.editLegendValues = undefined; };
+    }
     setIndicatorVisible(h: IndicatorRenderHandle, visible: boolean): void { this.indicatorVisible.set(h.id, visible); }
     private inputChangeCb: ((e: InputChangeEvent) => void) | null = null;
     onInputChange(cb: (e: InputChangeEvent) => void): Unsubscribe { this.inputChangeCb = cb; return () => { this.inputChangeCb = null; }; }
@@ -510,6 +517,55 @@ describe('EngineOrchestrator', () => {
         expect(renderer.indicatorVisible.get(ind.id)).toBe(true);
         // Re-executed (a fresh model) → re-mounted on show.
         expect(renderer.mountedModels.filter((m) => m.id === ind.id).length).toBeGreaterThan(mountsBefore);
+    });
+
+    it('keeps a legend value override through first mount and remounts without suspending or rerunning the indicator', async () => {
+        const renderer = new FakeRenderer();
+        const engine = new MockEngine();
+        const chart = new Vela({} as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+        const changes = vi.fn();
+        chart.on('indicator:legendValues', changes);
+        const ind = chart.addIndicator('indicator("Plot")');
+        expect(ind.legendValuesVisible).toBeNull();
+        ind.setLegendValuesVisible(false);
+        await chart.ready();
+        await flush();
+        expect(renderer.legendValues.get(ind.id)).toBe(false);
+        const runs = engine.runCount[ind.id];
+        ind.setLegendValuesVisible(false);
+        expect(changes).toHaveBeenCalledTimes(1);
+        expect(changes).toHaveBeenCalledWith({ id: ind.id, visible: false });
+        renderer.editLegendValues!({ id: ind.id, visible: true });
+        expect(ind.legendValuesVisible).toBe(true);
+        expect(ind.visible).toBe(true);
+        expect(engine.runCount[ind.id]).toBe(runs);
+        renderer.legendValues.clear();
+        ind.setInputs({ length: 10 });
+        await flush();
+        expect(renderer.legendValues.get(ind.id)).toBe(true);
+        ind.setLegendValuesVisible(null);
+        expect(renderer.legendValues.get(ind.id)).toBeNull();
+        expect(changes).toHaveBeenLastCalledWith({ id: ind.id, visible: null });
+        chart.destroy();
+    });
+
+    it('a chart-wide values change resets mounted and pending overrides, including hidden ones', async () => {
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as HTMLElement, { live: false, volume: false }, { renderer, engines: [new MockEngine()], dataFeed: new MockDataFeed() });
+        const volume = chart.addNativeIndicator('volume');
+        volume.setVisible(false);
+        volume.setLegendValuesVisible(true);
+        const pending = chart.addIndicator('indicator("Pending")');
+        pending.setLegendValuesVisible(false);
+        renderer.editLegendValues!(null);
+        expect(volume.legendValuesVisible).toBeNull();
+        expect(volume.visible).toBe(false);
+        expect(pending.legendValuesVisible).toBeNull();
+        await chart.ready();
+        await flush();
+        expect(renderer.legendValues.get(pending.id) ?? null).toBeNull();
+        chart.destroy();
+        expect(renderer.editLegendValues).toBeUndefined();
     });
 
     it('an indicator ADDED hidden still mounts a dimmed legend row; showing runs + paints it', async () => {
@@ -2952,6 +3008,50 @@ describe('script:run — the run carries the data, not a signal to go fetch it',
 });
 
 describe('chart.runScript — execute and receive the run', () => {
+    it('can finish accepted runs while hidden, but discards a late snapshot after replacement', async () => {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        class DelayedEngine extends MockEngine {
+            override execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+                return { ...super.execute(req, handlers), getContext: async () => { await gate; return null; } };
+            }
+        }
+        const engine = new DelayedEngine();
+        const chart = new Vela({} as HTMLElement, { live: true, volume: false }, { renderer: new FakeRenderer(), engines: [engine], dataFeed: new MockDataFeed() });
+        await chart.ready();
+        const settled = vi.fn();
+        const runs: ScriptRun[] = [];
+        chart.on('script:run', (run) => runs.push(run));
+        void chart.runScript('study', { id: 'hidden' }).then(settled);
+        const replaced = chart.addIndicator('study', { id: 'replaced' });
+        await flush();
+        engine.emitStream('hidden');
+        engine.emitStream('replaced');
+        await flush();
+        engine.emitStream('hidden');
+        await flush();
+        chart.indicators()[0]!.setVisible(false);
+        replaced.replaceInputs({ Length: 15 });
+        engine.emitStream('replaced');
+        release();
+        await flush();
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: true, run: expect.objectContaining({ first: true }) }));
+        expect(runs.filter((r) => r.id === 'replaced').map((r) => r.cause)).toEqual(['inputs']);
+        chart.destroy();
+    });
+
+    it('delivers an accepted first model even if the host hides it during indicator:added', async () => {
+        const chart = new Vela({} as HTMLElement, { live: false, volume: false }, { renderer: new FakeRenderer(), engines: [new RunEngine()], dataFeed: new MockDataFeed() });
+        await chart.ready();
+        chart.on('indicator:added', () => chart.indicators()[0]!.setVisible(false));
+        const settled = vi.fn();
+        void chart.runScript('plot(close)').then(settled);
+        await flush();
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ ok: true, run: expect.objectContaining({ first: true }) }));
+        expect(chart.indicators()[0]!.visible).toBe(false);
+        chart.destroy();
+    });
+
     it('resolves the FIRST run, then follows later ones through onUpdate', async () => {
         const chart = new Vela({} as unknown as HTMLElement, { live: false, volume: false }, { renderer: new FakeRenderer(), engines: [new RunEngine()], dataFeed: new MockDataFeed() });
         await chart.ready();
@@ -3329,6 +3429,152 @@ describe('native indicators — legend: false (host-owned chrome)', () => {
         } finally {
             unregisterNativeIndicator(testNativeDescriptor.type);
         }
+    });
+});
+
+describe('handle.replaceInputs', () => {
+    function setup(engine = new MockEngine()) {
+        const renderer = new FakeRenderer();
+        const chart = new Vela({} as HTMLElement, { live: false, volume: false }, { renderer, engines: [engine], dataFeed: new MockDataFeed() });
+        return { chart, renderer, engine };
+    }
+
+    it('drops old and incoming typos even in a merging engine, keeping the handle, props, pane and style', async () => {
+        class MergeEngine extends MockEngine {
+            values: Record<string, InputValue> = {};
+            override async prepare(source: string, id: string): Promise<PreparedScript> {
+                const prepared = await super.prepare(source, id);
+                prepared.inputs[0]!.title = 'Lookback';
+                return prepared;
+            }
+            override execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+                this.values = { ...req.inputs };
+                const session = super.execute(req, handlers);
+                const update = session.update;
+                session.update = (patch) => update(Object.assign(this.values, patch));
+                return session;
+            }
+        }
+        const engine = new MergeEngine();
+        const prepare = vi.spyOn(engine, 'prepare');
+        const { chart, renderer } = setup(engine);
+        const handle = chart.addIndicator('// inputs: Length,Slow', { props: { precision: 3 } });
+        await chart.ready();
+        await flush();
+        handle.setInputs({ Lenght: 40, Slow: 75 });
+        handle.setInput('Length', 30);
+        handle.setLegendValuesVisible(false);
+        await flush();
+        expect(engine.values).toEqual({ Length: 30, Slow: 75, Lenght: 40 });
+        const before = renderer.mountedModels[renderer.mountedModels.length - 1]!;
+        const changed = vi.fn();
+        const runs = vi.fn();
+        chart.on('indicator:inputs', changed);
+        chart.on('script:run', runs);
+        handle.replaceInputs({ Lookback: 20, typo: 42 });
+        await flush();
+        expect(handle.inputValues()).toEqual({ Length: 20, Slow: 14 });
+        expect(engine.values).toEqual(handle.inputValues());
+        expect(prepare).toHaveBeenCalledTimes(1);
+        expect(handle.propValues()).toEqual({ precision: 3 });
+        expect(handle.legendValuesVisible).toBe(false);
+        expect(chart.indicators()[0]).toBe(handle);
+        expect(renderer.removed).toEqual([]);
+        const after = renderer.mountedModels[renderer.mountedModels.length - 1]!;
+        expect(after).toMatchObject({ id: before.id, paneId: before.paneId });
+        expect(after.series[0]).toMatchObject({ id: before.series[0]!.id, style: { color: '#f00', width: 2 } });
+        expect(changed).toHaveBeenCalledExactlyOnceWith({ id: handle.id });
+        expect(runs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: handle.id, cause: 'inputs' }));
+        handle.replaceInputs({ Lookback: 9, Length: 0 });
+        handle.setInput('Slow', 5);
+        expect(handle.inputValues()).toEqual({ Length: 0, Slow: 5 });
+        handle.replaceInputs({});
+        expect(engine.values).toEqual({ Length: 14, Slow: 14 });
+        chart.destroy();
+    });
+
+    it('uses the last pre-prepare replacement on the first run, ignoring saved and add-time inputs', async () => {
+        const { chart, engine } = setup();
+        chart.indicatorPresets.setDefault('script:pine:Mock', { inputs: { Length: 30 } });
+        const handle = chart.addIndicator('// inputs: Length,Slow', { presetDefault: true, inputs: { Length: 60, old: 1 } });
+        handle.replaceInputs({ Length: 42 });
+        const desired = { Slow: 20, typo: 99 };
+        handle.replaceInputs(desired);
+        desired.Slow = 70;
+        await chart.ready();
+        await flush();
+        expect(engine.runLengths[handle.id]).toEqual([14]);
+        expect(handle.inputValues()).toEqual({ Length: 14, Slow: 20 });
+        chart.destroy();
+    });
+
+    it('applies an early replacement if a source edit wins the first prepare', async () => {
+        const { chart, engine } = setup();
+        await chart.ready();
+        const handle = chart.addIndicator('before', { inputs: { Length: 29 } });
+        const changed = handle.updateCode('after');
+        handle.replaceInputs({ Length: 9, typo: 5 });
+        expect((await changed).ok).toBe(true);
+        await flush();
+        expect(engine.runLengths[handle.id]).toEqual([9]);
+        expect(handle.inputValues()).toEqual({ Length: 9 });
+        chart.destroy();
+    });
+
+    it('paints synchronous replacements in history:complete on both a market switch and an in-place trim', async () => {
+        const { chart, engine, renderer } = setup();
+        const handle = chart.addIndicator('script');
+        await chart.ready();
+        await flush();
+        let length = 22;
+        chart.on('history:complete', () => handle.replaceInputs({ Length: length }));
+        await chart.setMarket({ symbol: 'BBB' });
+        length = 11;
+        await chart.setMarket({ bars: 20 });
+        expect(engine.runLengths[handle.id]).toEqual([14, 22, 11]);
+        expect(renderer.mountedModels[renderer.mountedModels.length - 1]!.inputValues).toEqual({ Length: 11 });
+        chart.destroy();
+    });
+
+    it('a hidden script waits for show, and a removed handle cannot edit a new owner of the same id', async () => {
+        const { chart, engine } = setup();
+        const handle = chart.addIndicator('study', { id: 'my-study', inputs: { typo: true } });
+        await chart.ready();
+        await flush();
+        handle.setVisible(false);
+        handle.replaceInputs({ Length: 20 });
+        expect(handle.visible).toBe(false);
+        expect(handle.inputValues()).toEqual({ Length: 20 });
+        expect(engine.runLengths[handle.id]).toEqual([14]);
+        handle.setVisible(true);
+        expect(engine.runLengths[handle.id]).toEqual([14, 20]);
+        handle.remove();
+        const next = chart.addIndicator('other', { id: handle.id });
+        await flush();
+        handle.replaceInputs({ Length: 50 });
+        expect(next.inputValues()).toEqual({ Length: 14 });
+        chart.destroy();
+    });
+
+    it('ignores callbacks from a retired session, even when replacing inside a synchronous ready handler', async () => {
+        const { chart, engine, renderer } = setup();
+        const execute = vi.spyOn(engine, 'execute');
+        const handle = chart.addIndicator('script');
+        handle.on('ready', () => handle.replaceInputs({ Length: 30 }));
+        await chart.ready();
+        await flush();
+        expect(engine.runLengths[handle.id]).toEqual([14, 30]);
+        const old = execute.mock.calls[0]![1];
+        const failed = vi.fn();
+        handle.on('error', failed);
+        const before = renderer.mountedModels.length;
+        old.onModel({ ...renderer.mountedModels[before - 1]!, series: [] });
+        old.onError?.(new Error('stale'));
+        expect(failed).not.toHaveBeenCalled();
+        expect(renderer.mountedModels).toHaveLength(before);
+        handle.setInput('Length', 45);
+        expect(engine.runLengths[handle.id]).toEqual([14, 30, 45]);
+        chart.destroy();
     });
 });
 

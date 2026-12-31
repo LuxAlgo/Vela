@@ -2,6 +2,18 @@
 
 All notable changes to Vela, newest first.
 
+## [0.11.13]
+
+### Added
+
+- **Replace an indicator's inputs in place.** Call `handle.replaceInputs(values)` to load a complete set of settings or `handle.replaceInputs({})` to reset every input. Unknown keys drop out and omitted inputs return to their declared defaults. The indicator keeps its ID, pane, visibility, and legend preferences.
+- **Save legend values for each indicator.** Right-click a legend row and turn off **Indicator values** to hide just its numbers. The workspace remembers the choice for each copy of an indicator. Use `handle.setLegendValuesVisible(false)` from code, or pass `null` to follow the chart again. Changing **Values** in chart settings resets all rows.
+
+### Fixed
+
+- **Clearing bar history keeps old requests out of the cache.** When you switch feeds and clear the bar store, an unfinished history request can no longer put earlier pages back or overwrite bars from the new feed.
+- **Plots follow settings changed during a market switch.** An indicator whose new settings remove, hide or add a plot now draws the intended result even when an earlier calculation finishes during the edit.
+
 ## [0.11.12]
 
 ### Fixed

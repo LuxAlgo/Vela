@@ -256,14 +256,23 @@ interface CellInstance {
     id?: string;
     external?: boolean;
     values?: { inputs?: Record<string, InputValue>; props?: Record<string, InputValue> };
+    /** Kept while the instance is off the chart for undo/redo. */
+    legendValuesVisible?: boolean | null;
 }
 
-/** A native handle's ledger entry: the bare type, or type + input deltas + hidden flag + place in the stacking. */
+function displayOverrides(handle: IndicatorHandle | null): { hidden?: boolean; legendValuesVisible?: boolean } | undefined {
+    if (!handle || (handle.visible && handle.legendValuesVisible === null)) return undefined;
+    return {
+        ...(!handle.visible ? { hidden: true } : {}),
+        ...(handle.legendValuesVisible !== null ? { legendValuesVisible: handle.legendValuesVisible } : {}),
+    };
+}
+
 function nativeLedgerEntry(handle: IndicatorHandle, z?: number): LedgerNativeEntry {
     const inputs = inputDeltas(handle.inputs, handle.inputValues());
-    const hidden = !handle.visible;
-    return inputs || hidden || z !== undefined
-        ? { type: handle.nativeType!, ...(inputs ? { inputs } : {}), ...(hidden ? { hidden: true } : {}), ...(z !== undefined ? { z } : {}) }
+    const display = displayOverrides(handle);
+    return inputs || display || z !== undefined
+        ? { type: handle.nativeType!, ...(inputs ? { inputs } : {}), ...display, ...(z !== undefined ? { z } : {}) }
         : handle.nativeType!;
 }
 
@@ -377,9 +386,8 @@ export class ChartCell {
     /** Volume intent: the seed's ledger, else the workspace `volume` option — a
      *  rehydrated ledger overwrites it (see {@link applyIndicatorLedger}). */
     private volumeIntent: boolean;
-    /** Sync mirror of the chart's native instances (id + type + input deltas) — the removal
-     *  handler looks the removed id up here to learn which type and inputs an undo must re-add. */
-    private presentNatives: Array<{ id: string; type: string; inputs?: Record<string, InputValue> }> = [];
+    /** Input deltas are no longer readable from the handle once it leaves the registry. */
+    private presentNatives: Array<{ handle: IndicatorHandle; inputs?: Record<string, InputValue> }> = [];
     /** Scale state before adding a `'same'` comparison auto-switched the price pane to `'percent'`.
      *  Restored when the last `'same'` comparison leaves and the pane is still on `'percent'`.
      *  Rides the state document as `scaleBeforeCompare`: the document's `rendererConfig`
@@ -522,6 +530,9 @@ export class ChartCell {
         // Pool restore: cosmetics + drawings round-trip (both validate untrusted input).
         if (seed.rendererConfig != null) this.inner.renderer.applyConfig(documentConfig(seed.rendererConfig));
         if (seed.drawings != null) this.inner.drawings.fromJSON(seed.drawings);
+        // A chart-wide change clears individual overrides, so restore it before the rows.
+        this.indicatorValuesOn = seed.indicatorValues ?? true;
+        if (!this.indicatorValuesOn) this.inner.renderer.set('indicatorValues', false);
         // A restored ledger: natives re-add immediately (registry truth from here on);
         // manifest entries wait for setManifest (the shared manifest may still be
         // resolving) and stay reported by `dehydrate` until then, so an early snapshot
@@ -583,8 +594,6 @@ export class ChartCell {
 
         this.indicatorTitlesOn = seed.indicatorTitles ?? true;
         if (!this.indicatorTitlesOn) this.inner.renderer.set('indicatorTitles', false);
-        this.indicatorValuesOn = seed.indicatorValues ?? true;
-        if (!this.indicatorValuesOn) this.inner.renderer.set('indicatorValues', false);
         this.watermarkOn = seed.watermark ?? deps.watermark;
         this.replayWatermarkOn = seed.replayWatermark ?? true;
         this.watermark = deps.watermark ? new Watermark(this.host, symbol ?? '', seed.timeframe ?? '60', () => this.inner?.i18n) : null;
@@ -656,6 +665,7 @@ export class ChartCell {
         // A legend-eye toggle is a persistable choice like an input edit — without this
         // a hidden indicator came back visible on reload (nothing marked the doc dirty).
         this.inner.on('indicator:visibility', () => this.deps.onStateDirty());
+        this.inner.on('indicator:legendValues', () => this.deps.onStateDirty());
         this.inner.on('indicator:removed', ({ id }) => {
             if (this.destroyed) return;
             // Out-of-band removals (legend ✕, object tree, middle-click, handle.remove())
@@ -667,13 +677,10 @@ export class ChartCell {
             const idx = this.instances.findIndex((it) => it.handle?.id === id);
             if (idx >= 0) {
                 const snapshot = this.instances[idx]!;
+                snapshot.legendValuesVisible = snapshot.handle?.legendValuesVisible;
                 this.instances.splice(idx, 1);
                 this.history.push({
-                    undo: () => {
-                        snapshot.handle = this.addToChart(snapshot.entry, snapshot.values);
-                        this.instances.push(snapshot);
-                        this.deps.onIndicatorsChanged(this.id);
-                    },
+                    undo: () => this.reviveInstance(snapshot),
                     redo: () => this.dropInstance(snapshot),
                 });
             } else {
@@ -682,13 +689,16 @@ export class ChartCell {
                 // recording site for native removals (picker, legend ✕, object tree). The redo
                 // removes the instance the undo created, never "the one of that type" —
                 // a multi-instance type may have siblings on the chart.
-                const gone = this.presentNatives.find((n) => n.id === id);
+                const gone = this.presentNatives.find((n) => n.handle.id === id);
                 if (gone) {
-                    const { type, inputs } = gone;
+                    const { inputs, handle } = gone;
+                    const type = handle.nativeType!;
+                    const { legendValuesVisible } = handle;
                     let revived: IndicatorHandle | null = null;
                     this.history.push({
                         undo: () => {
                             revived = this.inner?.addNativeIndicator(type, inputs ? { inputs } : undefined) ?? null;
+                            if (legendValuesVisible !== null) revived?.setLegendValuesVisible(legendValuesVisible);
                             if (type === 'compare' && (inputs?.scale ?? 'same') === 'same') this.ensurePercentForCompare();
                             this.syncPresentNatives();
                             this.refreshNativeCatalog();
@@ -1190,6 +1200,14 @@ export class ChartCell {
     /** Show/hide the plot values beside this cell's legend titles (persisted per cell). */
     setIndicatorValuesVisible(visible: boolean): void {
         this.indicatorValuesOn = visible;
+        // Rows still waiting for a manifest must follow an explicit chart-wide change too.
+        if (this.pendingManifestNames) {
+            this.pendingManifestNames = this.pendingManifestNames.map((entry) => {
+                if (typeof entry === 'string' || entry.legendValuesVisible === undefined) return entry;
+                const { legendValuesVisible, ...rest } = entry;
+                return Object.keys(rest).length === 1 ? rest.name : rest;
+            });
+        }
         this.inner?.renderer.set('indicatorValues', visible);
         this.deps.onStateDirty();
         this.deps.onStatusPrefsChanged(this.id);
@@ -1476,15 +1494,19 @@ export class ChartCell {
         this.manifest = list;
         if (this.pendingManifestNames) {
             if (list.length === 0) return; // the manifest hasn't resolved yet — keep waiting
-            for (const led of this.pendingManifestNames) {
-                const entry = list.find((e) => e.name === ledgerEntryName(led));
-                if (entry) this.addManifestInstance(entry, { record: false, ...(typeof led === 'object' ? { inputs: led.inputs, props: led.props, hidden: led.hidden } : {}) });
-            }
+            this.restoreManifest(this.pendingManifestNames);
             this.pendingManifestNames = null;
             return;
         }
         if (seedEnabled) {
             for (const entry of list) if (entry.enabled) this.addManifestInstance(entry, { record: false });
+        }
+    }
+
+    private restoreManifest(entries: readonly LedgerManifestEntry[]): void {
+        for (const item of entries) {
+            const entry = this.manifest.find((e) => e.name === ledgerEntryName(item));
+            if (entry) this.addManifestInstance(entry, { ...(typeof item === 'object' ? item : {}), record: false });
         }
     }
 
@@ -1529,14 +1551,7 @@ export class ChartCell {
             this.stackNatives(restored);
             for (const it of [...this.instances]) this.dropInstance(it);
             if (this.manifest.length > 0) {
-                for (const item of led.manifest) {
-                    const entry = this.manifest.find((e) => e.name === ledgerEntryName(item));
-                    if (entry)
-                        this.addManifestInstance(entry, {
-                            record: false,
-                            ...(typeof item === 'object' ? { inputs: item.inputs, props: item.props, hidden: item.hidden } : {}),
-                        });
-                }
+                this.restoreManifest(led.manifest);
                 this.pendingManifestNames = null;
             } else if (!this.deps.manifestSettled()) {
                 this.pendingManifestNames = [...led.manifest]; // consumed by setManifest on resolution
@@ -1633,6 +1648,7 @@ export class ChartCell {
             inputs?: Record<string, InputValue>;
             props?: Record<string, InputValue>;
             hidden?: boolean;
+            legendValuesVisible?: boolean;
             /** A NEW copy the user adds: it starts from their saved default. */
             presetDefault?: boolean;
         } = {},
@@ -1647,18 +1663,15 @@ export class ChartCell {
         // A restored `hidden` applies right after the add — the handle is usable
         // synchronously, and hiding suspends the engine session before it spends
         // anything on an indicator the user had tucked away.
-        if (opts.hidden) it.handle?.setVisible(false);
+        if (opts.hidden) handle.setVisible(false);
+        if (opts.legendValuesVisible !== undefined) handle.setLegendValuesVisible(opts.legendValuesVisible);
         this.instances.push(it);
         this.deps.onIndicatorsChanged(this.id);
         if (opts.record === false) return;
         const snapshot = it;
         this.history.push({
             undo: () => this.dropInstance(snapshot),
-            redo: () => {
-                snapshot.handle = this.addToChart(snapshot.entry, snapshot.values, snapshot.id);
-                this.instances.push(snapshot);
-                this.deps.onIndicatorsChanged(this.id);
-            },
+            redo: () => this.reviveInstance(snapshot),
         });
     }
 
@@ -1668,13 +1681,16 @@ export class ChartCell {
         this.dropInstance(it);
         const snapshot = it;
         this.history.push({
-            undo: () => {
-                snapshot.handle = this.addToChart(snapshot.entry, snapshot.values, snapshot.id);
-                this.instances.push(snapshot);
-                this.deps.onIndicatorsChanged(this.id);
-            },
+            undo: () => this.reviveInstance(snapshot),
             redo: () => this.dropInstance(snapshot),
         });
+    }
+
+    private reviveInstance(it: CellInstance): void {
+        it.handle = this.addToChart(it.entry, it.values, it.id);
+        if (it.legendValuesVisible != null) it.handle?.setLegendValuesVisible(it.legendValuesVisible);
+        this.instances.push(it);
+        this.deps.onIndicatorsChanged(this.id);
     }
 
     private dropInstance(it: CellInstance): void {
@@ -1683,6 +1699,7 @@ export class ChartCell {
         // Capture the deltas BEFORE removal — an undo/redo resurrection re-adds the
         // indicator with the values the user last saw, not the declaration defaults.
         const captured = instanceDeltas(it.handle);
+        it.legendValuesVisible = it.handle?.legendValuesVisible;
         if (captured) it.values = captured;
         else delete it.values;
         try {
@@ -1727,6 +1744,7 @@ export class ChartCell {
         }
         const visible = !(typeof entry === 'object' && entry.hidden);
         if (handle.visible !== visible) handle.setVisible(visible);
+        handle.setLegendValuesVisible(typeof entry === 'object' ? entry.legendValuesVisible ?? null : null);
     }
 
     addNative(type: string, opts?: { confirmInputs?: boolean; inputs?: Record<string, InputValue>; presetDefault?: boolean }): boolean {
@@ -1741,14 +1759,17 @@ export class ChartCell {
         this.syncPresentNatives();
         this.refreshNativeCatalog();
         if (before.has(added.id)) return false;
+        let legendValuesVisible: boolean | null = null;
         this.history.push({
             undo: () => {
+                legendValuesVisible = added?.legendValuesVisible ?? null;
                 added?.remove();
                 added = null;
                 this.refreshNativeCatalog();
             },
             redo: () => {
                 added = this.inner?.addNativeIndicator(type, addOpts) ?? null;
+                if (legendValuesVisible !== null) added?.setLegendValuesVisible(legendValuesVisible);
                 if (type === 'compare' && (inputs?.scale ?? 'same') === 'same') this.ensurePercentForCompare();
                 this.syncPresentNatives();
                 this.refreshNativeCatalog();
@@ -1861,7 +1882,7 @@ export class ChartCell {
     private syncPresentNatives(): void {
         this.presentNatives = this.nativeHandles().map((h) => {
             const inputs = inputDeltas(h.inputs, h.inputValues());
-            return inputs ? { id: h.id, type: h.nativeType!, inputs } : { id: h.id, type: h.nativeType! };
+            return inputs ? { handle: h, inputs } : { handle: h };
         });
     }
 
@@ -2046,8 +2067,6 @@ export class ChartCell {
             // (`ctx.addIndicator`) stay out: their names would never resolve against the
             // manifest — their plugin persists them via the `ext` seam instead.
             indicators: indicatorLedger({
-                // Live handles carry what the registry read cannot: the input DELTAS and
-                // the hidden flag, so native settings/visibility survive the round-trip.
                 present: this.inner ? this.nativeHandles().map((h) => nativeLedgerEntry(h, places[h.id])) : [],
                 instanceEntries: this.instances
                     .filter((it) => !it.external)
@@ -2055,8 +2074,8 @@ export class ChartCell {
                         // LIVE deltas from the handle; a handle-less instance (add failed)
                         // keeps whatever values it was restored with.
                         const d = it.handle ? instanceDeltas(it.handle) : it.values;
-                        const hidden = it.handle ? !it.handle.visible : false;
-                        return d || hidden ? { name: it.entry.name, ...(d ?? {}), ...(hidden ? { hidden: true } : {}) } : it.entry.name;
+                        const display = displayOverrides(it.handle);
+                        return d || display ? { name: it.entry.name, ...d, ...display } : it.entry.name;
                     }),
                 pendingManifest: this.pendingManifestNames,
                 manifestSettled: this.deps.manifestSettled(),

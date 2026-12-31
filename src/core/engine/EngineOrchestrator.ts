@@ -6,7 +6,7 @@ import type { Unsubscribe } from '../util/types';
 import { barTiming, closedBarIndex, isSameBar, isNewerBar, sameBarValues, type OHLCV } from '../model/ohlcv';
 import type { IndicatorModel } from '../model/indicator';
 import type { ValuePatch, SeriesValueDelta } from '../model/patch';
-import { isLineLikeSeries } from '../model/series';
+import { isLineLikeSeries, seriesShownOn } from '../model/series';
 import type { InputSchema, InputValue } from '../model/inputs';
 import { normalizeSession, effectiveSession, type MarketSession, type VelaTheme, type MarketConfig, type MarketSwitch, type MarketSnapshot, type AddIndicatorOptions, type PriceStyle, type MoveTarget, type PaneInfo } from '../options';
 import type { PaneController } from '../PanesControl';
@@ -154,6 +154,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     /** The maximized pane (mirror), or null when the split is normal. */
     private maximizedPaneId: string | null = null;
     private paneActionUnsub: Unsubscribe | null = null;
+    private readonly legendValuesUnsub?: Unsubscribe;
     /** The chart's translator: native indicators' names read in its language. */
     private i18n: Translator = englishTranslator();
     private readonly handles = new Map<string, IndicatorHandleImpl>();
@@ -275,9 +276,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private historyCompletePromise = new Promise<void>((resolve) => {
         this.resolveHistoryComplete = resolve;
     });
-    /** A setMarket switch is in flight: bar/viewport pokes to the OLD sessions are held
-     *  (they must not re-run over the incoming market's bars — re-execution follows the load). */
-    private switchingMarket = false;
+    /** Both operations hold automatic bar and viewport updates. Only a reload
+     *  retires the sessions. A depth change keeps them and can accept input edits. */
+    private switchingMarket: 'reload' | 'depth' | null = null;
     /** A history reload can supersede or retry a symbol switch. Until it succeeds or a
      *  different switch replaces it, listeners are still waiting for the market change. */
     private pendingPreviousMarket: VelaEventMap['market:changed']['prev'] | null = null;
@@ -308,6 +309,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.renderer.onRemoveIndicator((id) => this.removeIndicator(id));
         // The renderer's in-chart legend eye reports a hide/show here → suspend/resume the indicator.
         this.renderer.onToggleIndicatorVisible?.((id, visible) => this.setVisible(id, visible));
+        this.legendValuesUnsub = this.renderer.onLegendValuesChange?.((change) => {
+            if (change) this.handles.get(change.id)?.setLegendValuesVisible(change.visible);
+            // A chart-wide change also applies to rows still waiting for their first model.
+            else for (const handle of this.handles.values()) handle.setLegendValuesVisible(null);
+        });
         // Pane hover buttons + double-clicks report layout intents here (delete tears down the
         // pane's indicators; the rest are already applied by the renderer — this keeps the
         // `chart.panes` view + collapse/maximize mirror in sync).
@@ -901,7 +907,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         const carriedCount = carried ? this.rawBars.filter((b) => b.time >= carried.left && b.time <= carried.right).length : 0;
 
         const gen = this.bumpGeneration();
-        this.switchingMarket = true;
+        this.switchingMarket = depthOnly ? 'depth' : 'reload';
         if (identityChanged) this.pendingPreviousMarket = { symbol: m.symbol ?? 'TEST', timeframe: m.timeframe ?? '60' };
         try {
             // Quiesce the OLD market's inbound flow before touching the config.
@@ -985,7 +991,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             if (this.generation !== gen) return; // superseded — the newer switch owns the chart
         } finally {
             // A superseding call set its own flag — only the owning generation clears it.
-            if (this.generation === gen) this.switchingMarket = false;
+            if (this.generation === gen) this.switchingMarket = null;
         }
 
         // The carried view's REFINEMENT: the provisional time window framed the first
@@ -1925,7 +1931,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         for (const record of this.registry.all()) {
             if (record.hidden || !record.renderHandle || !record.model) continue;
             record.model = blankedModel(record.model);
-            record.renderHandle = this.renderer.mountIndicator(record.model);
+            record.renderHandle = this.mountIndicator(record.model);
             record.pendingStructural = true; // the next model remounts; never a patch over the blank
             this.setLoading(record, true);
         }
@@ -1935,8 +1941,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     private reexecuteIndicators(): void {
         for (const record of this.registry.all()) {
             if (record.hidden || !record.session) continue;
-            record.session.stop();
-            record.session = undefined;
+            this.stopSession(record);
             record.pendingStructural = true; // every value changed → full remount, not a patch
             record.pendingCause = 'market';
             this.setLoading(record, true);
@@ -2330,15 +2335,46 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         const record = this.registry.get(id);
         if (!record || (!record.session && !record.native)) return;
         record.inputValues = { ...record.inputValues, ...values };
+        this.inputsChanged(record);
+    }
+
+    replaceInputs(handle: IndicatorHandleImpl, values: Record<string, InputValue>): void {
+        const record = this.registry.get(handle.id);
+        if (!record || this.handles.get(handle.id) !== handle) return;
+        if (!record.native && !record.prepared) {
+            record.pendingInputs = { ...values };
+            return;
+        }
+        record.inputValues = replacementValues(handle.inputs, values, record.native?.descriptor.defaultInputs());
+        this.inputsChanged(record, handle);
+    }
+
+    private inputsChanged(record: IndicatorRecord, replacement?: IndicatorHandleImpl): void {
+        const { id, native } = record;
         // Reflect the new value in the open dialog immediately (the model arrives async).
-        if (record.renderHandle) this.renderer.setIndicatorInputs(record.renderHandle, record.inputValues);
+        if (record.renderHandle) this.renderer.setIndicatorInputs(record.renderHandle, record.inputValues, undefined, replacement ? 'replace' : undefined);
         // The next emitted model structurally remounts (input changes can restructure).
         record.pendingStructural = true;
         // Spinner during the re-compute (Pine only — native indicators drive their own status).
         if (!record.hidden && !record.native) this.setLoading(record, true);
         record.pendingCause = 'inputs';
-        if (record.session) record.session.update(record.inputValues);
-        else if (record.native && !record.hidden) record.native.instance.setInputs(record.inputValues);
+        if (!replacement) {
+            if (record.session) record.session.update(record.inputValues);
+            else if (native && !record.hidden) native.instance.setInputs(record.inputValues);
+        } else if (native) {
+            if (record.hidden && native.started) {
+                // A suspended instance would resume its old settings. Start fresh on show.
+                this.stopNativeInstance(native);
+                native.instance = native.descriptor.create();
+            } else if (!record.hidden && native.started) {
+                native.instance.setInputs(record.inputValues);
+            }
+        } else if (!record.hidden && this.switchingMarket !== 'reload') {
+            // Session.update may merge its argument into private engine state. Only a
+            // fresh session can forget old keys. A market switch already starts one.
+            this.stopSession(record);
+            this.executeIndicator(id, replacement);
+        }
         this.events.emit('indicator:inputs', { id });
     }
 
@@ -2427,7 +2463,10 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // Values survive on the keys (or titles) the new schema still declares, unless they
         // still sit on the OLD declared default — those follow the declaration. Settled
         // here, before the first run, so the new code computes once with its final values.
-        record.inputValues = valuesOnSchema(prepared.inputs, record.inputValues, record.prepared?.inputs);
+        record.inputValues = record.pendingInputs
+            ? replacementValues(prepared.inputs, record.pendingInputs)
+            : valuesOnSchema(prepared.inputs, record.inputValues, record.prepared?.inputs);
+        record.pendingInputs = undefined;
         record.propValues = valuesOnSchema(prepared.props ?? [], record.propValues, record.prepared?.props);
         record.source = source;
         record.engine = engine;
@@ -2435,8 +2474,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         handle.setSource(source);
         handle.setSchema(prepared.inputs);
         handle.setPropsSchema(prepared.props ?? []);
-        record.session?.stop();
-        record.session = undefined;
+        this.stopSession(record);
         record.pendingStructural = true; // the first model of the new source remounts over the old visuals
         record.pendingCause = 'code';
         // A hidden indicator computes nothing, so the compile check is all there is to wait
@@ -2482,8 +2520,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.fail(id, handle, err);
         if (trial) {
             const p = trial.previous;
-            record.session?.stop();
-            record.session = undefined;
+            this.stopSession(record);
             record.source = p.source;
             record.engine = p.engine;
             record.prepared = p.prepared;
@@ -2520,7 +2557,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // opt-out a removed volume resurrected on the next symbol/timeframe switch.
         if (record?.native?.type === 'volume') this.volumeOptedOut = true;
         if (record) this.settleCode(record, { ok: false, error: new Error(`[vela] updateCode("${id}") — the indicator was removed.`) });
-        record?.session?.stop();
+        if (record) this.stopSession(record);
         // A native added hidden and never started (a restored ledger entry) has nothing
         // to tear down — and its `stop()` may not expect to run without a context.
         if (record?.native) this.stopNativeInstance(record.native);
@@ -2549,8 +2586,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         record.hidden = !visible;
         this.handles.get(id)?.setVisibleState(visible);
         if (!visible) {
-            record.session?.stop();
-            record.session = undefined;
+            this.stopSession(record);
             // Hidden mid-trial: the code compiled and a hidden indicator computes nothing,
             // so the update stands — the same outcome as updating a hidden indicator.
             if (record.codeTrial) {
@@ -2594,6 +2630,23 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // eye/dim state immediately — the toggle can come from the in-chart legend, so a
         // tree that only re-renders on its own actions would otherwise lag until a poll.
         this.events.emit('indicator:visibility', { id, visible });
+    }
+
+    setLegendValuesVisible(handle: IndicatorHandleImpl, visible: boolean | null): void {
+        const { id } = handle;
+        if (this.handles.get(id) !== handle || handle.legendValuesVisible === visible) return;
+        handle.setLegendValuesState(visible);
+        const mounted = this.registry.get(id)?.renderHandle;
+        if (mounted) this.renderer.setLegendValuesVisible?.(mounted, visible);
+        this.events.emit('indicator:legendValues', { id, visible });
+    }
+
+    /** An override can be restored before a row exists and outlive any individual mount. */
+    private mountIndicator(model: IndicatorModel) {
+        const mounted = this.renderer.mountIndicator(model);
+        const override = this.handles.get(model.id)?.legendValuesVisible;
+        if (override != null) this.renderer.setLegendValuesVisible?.(mounted, override);
+        return mounted;
     }
 
     ready(): Promise<void> {
@@ -2707,12 +2760,13 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         if (this.viewportTimer != null) clearTimeout(this.viewportTimer);
         this.viewportUnsub?.();
         this.paneActionUnsub?.();
+        this.legendValuesUnsub?.();
         this.priceStyleWillChangeUnsub?.();
         this.priceStyleWillChangeUnsub = null;
         // native instances free their own caches/timers in stop()
         for (const record of this.registry.all()) {
             this.settleCode(record, { ok: false, error: new Error('[vela] updateCode — the chart was destroyed.') });
-            record.session?.stop();
+            this.stopSession(record);
             if (record.native) this.stopNativeInstance(record.native);
         }
         for (const engine of this.typeEngines.values()) engine.stop(); // chart-type data engines (SDK)
@@ -2778,9 +2832,12 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             // under any explicit input — before the first run, so it computes once.
             const presetKey = options.presetDefault ? scriptPresetKey(prepared.language, prepared.meta.title) : null;
             const saved = presetKey ? this.presets.defaultOf(presetKey) : null;
-            const defaults: Record<string, InputValue> = saved ? presetValuesFor(prepared.inputs, saved.inputs) : {};
-            if (!saved) for (const input of prepared.inputs) defaults[input.key] = input.defval;
-            record.inputValues = { ...defaults, ...record.inputValues };
+            if (record.pendingInputs) {
+                record.inputValues = replacementValues(prepared.inputs, record.pendingInputs);
+                record.pendingInputs = undefined;
+            } else {
+                record.inputValues = { ...presetValuesFor(prepared.inputs, saved?.inputs), ...record.inputValues };
+            }
             handle.setSchema(prepared.inputs);
             const propDefaults: Record<string, InputValue> = saved?.props ? presetValuesFor(prepared.props ?? [], saved.props) : {};
             if (!saved?.props) for (const prop of prepared.props ?? []) propDefaults[prop.key] = prop.defval;
@@ -2799,6 +2856,13 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         }
     }
 
+    private stopSession(record: IndicatorRecord): void {
+        if (record.execution) record.execution.stopped = true;
+        const session = record.session;
+        record.session = undefined;
+        session?.stop();
+    }
+
     /**
      * Start (or restart) the engine session for an already-prepared indicator and route its
      * models to {@link applyModel}. Used by the initial run and by {@link setVisible} on show.
@@ -2810,7 +2874,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // Stream only when the chart is live, the script is NOT viewport-dependent, and the
         // engine can stream. Viewport scripts + non-streaming engines take the static path.
         const mode: 'static' | 'live' = this.config.live && !record.prepared.reactsToViewport && record.engine.capabilities.streaming ? 'live' : 'static';
-        const prepared = record.prepared;
+        const execution = { stopped: false };
+        record.execution = execution;
+        const active = () => !execution.stopped && record.execution === execution;
         const session = record.engine.execute(
             {
                 prepared: record.prepared,
@@ -2828,22 +2894,24 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             },
             {
                 onModel: (model) => {
+                    if (!active()) return;
                     // Read BEFORE applyModel: it is what announces the indicator, and the
                     // consumed cause must not leak into the next model.
                     const first = !record.announced;
                     const cause = record.pendingCause ?? 'history';
                     // A deferred (output-free while loading) model counts as no run at all:
                     // the pending cause stays for the real run, and no events fire.
-                    if (!this.applyModel(id, model)) return;
+                    if (!this.applyModel(id, model) || record.execution !== execution) return;
                     record.pendingCause = undefined;
                     if (record.codeTrial) {
                         record.codeTrial = undefined; // the new code ran: it is the code now
                         this.settleCode(record, { ok: true, error: null });
                     }
                     this.emitContextChanged(id); // throttled — streamed ticks collapse to ~1/s
-                    this.emitScriptRun(id, cause, first);
+                    if (record.execution === execution) this.emitScriptRun(id, cause, first);
                 },
                 onAlert: (a) => {
+                    if (!active()) return;
                     // A replayed bar runs the live path, so a script alerts on it as on a live
                     // bar — but it is history: announcing it would pass the past off as a
                     // live signal (toasts, bell, host notifications).
@@ -2856,8 +2924,11 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                     this.events.emit('alert', { ...a, indicator });
                     handle.emit('alert', { id: a.id, message: a.message, title: a.title, time: a.time });
                 },
-                onWarning: (w) => this.events.emit('warning', w),
+                onWarning: (w) => {
+                    if (active()) this.events.emit('warning', w);
+                },
                 onError: (err) => {
+                    if (!active()) return;
                     // A failure while the code is on trial (before its first model) rolls
                     // the update back; any later failure is the code's own.
                     if (record.codeTrial) this.rejectCode(id, record, handle, err);
@@ -2865,9 +2936,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                 },
             },
         );
-        // A trial that failed synchronously inside `execute` has already been rolled back,
-        // and the restored session is in place — the failed one must not overwrite it.
-        if (record.prepared !== prepared) {
+        // A synchronous error can roll back a code trial, or a ready handler can
+        // replace inputs before execute returns. Keep the newer session in both cases.
+        if (!active()) {
             session.stop();
             return;
         }
@@ -2945,8 +3016,9 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
                     if (alive && record.renderHandle && !record.hidden) this.renderer.setIndicatorStatus?.(record.renderHandle, status);
                 },
             };
-            native.instance.start(ctx, record.inputValues);
+            // A synchronous first emit can hide or replace the instance from a ready handler.
             native.started = true;
+            native.instance.start(ctx, record.inputValues);
         } catch (err) {
             this.fail(id, handle, err);
         }
@@ -3053,7 +3125,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.placeModel(model, id, paneId);
         record.model = model; // keeps pane routing + remove-time pane cleanup consistent
         const paneCreated = this.ensurePaneFor(paneId);
-        record.renderHandle = this.renderer.mountIndicator(model);
+        record.renderHandle = this.mountIndicator(model);
         if (paneCreated) this.events.emit('pane:changed', undefined);
         record.pendingStructural = true; // the first computed model remounts over the placeholder
         if (record.hidden) {
@@ -3080,7 +3152,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.placeModel(model, id, paneId);
         record.model = model;
         const paneCreated = this.ensurePaneFor(paneId);
-        record.renderHandle = this.renderer.mountIndicator(model);
+        record.renderHandle = this.mountIndicator(model);
         if (paneCreated) this.events.emit('pane:changed', undefined);
         record.pendingStructural = true; // the first emit after show remounts over this row
         this.renderer.setIndicatorVisible?.(record.renderHandle, false);
@@ -3102,7 +3174,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.placeModel(model, id, paneId);
             record.model = model;
             const paneCreated = this.ensurePaneFor(paneId);
-            record.renderHandle = this.renderer.mountIndicator(model);
+            record.renderHandle = this.mountIndicator(model);
             if (paneCreated) this.events.emit('pane:changed', undefined);
         }
         this.setLoading(record, true);
@@ -3405,9 +3477,8 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
     }
 
     /**
-     * Apply an emitted model. First emission mounts (and routes the pane); a pending
-     * structural change (after an input edit) remounts idempotently; everything else
-     * (live tick / viewport re-run) value-patches.
+     * Apply an emitted model. First emission mounts (and routes the pane). Structural
+     * changes remount by id, and ordinary ticks and re-runs use value patches.
      *
      * Returns false when the model was DEFERRED — an output-free model arriving while
      * the record is still loading and the chart has no bars (see below); every other
@@ -3423,7 +3494,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // only start after the load): applying it would repaint the just-blanked scene
         // with stale content. It counts as no run at all — the pending cause stays for
         // the post-load re-execution, whose model paints the new market.
-        if (this.switchingMarket) return false;
+        if (this.switchingMarket === 'reload') return false;
 
         // While the CHART ITSELF has no bars, an output-free model is the signature of a
         // run over zero bars (empty initial load: auth race, unresolved symbol, transient
@@ -3446,7 +3517,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
             this.placeModel(model, id, paneId);
             record.model = model;
             const paneCreated = this.ensurePaneFor(paneId);
-            record.renderHandle = this.renderer.mountIndicator(model);
+            record.renderHandle = this.mountIndicator(model);
             record.pendingStructural = false;
             if (paneCreated) this.events.emit('pane:changed', undefined);
             this.announce(record, handle);
@@ -3475,12 +3546,14 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         this.placeModel(model, id, paneId);
         if (record.paneLocked) model.ownScale = prevOwnScale; // carry the merge across the recompute
         if (
+            !record.pendingStructural &&
             prevModel &&
             (model.title !== prevModel.title ||
                 model.shorttitle !== prevModel.shorttitle ||
                 (model.ownScale === true) !== prevOwnScale ||
                 model.percentBaseline !== prevModel.percentBaseline ||
-                model.priceAxisLabel !== prevModel.priceAxisLabel)
+                model.priceAxisLabel !== prevModel.priceAxisLabel ||
+                seriesStructureChanged(prevModel.series, model.series))
         ) {
             record.pendingStructural = true;
         }
@@ -3488,7 +3561,7 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         if (record.pendingStructural) {
             // Idempotent-by-id remount: refresh visuals while keeping the legend + open
             // settings dialog intact (an input change can restructure series/drawings).
-            record.renderHandle = this.renderer.mountIndicator(model);
+            record.renderHandle = this.mountIndicator(model);
             this.renderer.setIndicatorInputs(record.renderHandle, record.inputValues, record.propValues);
             record.pendingStructural = false;
         } else {
@@ -3588,11 +3661,14 @@ export class EngineOrchestrator implements IndicatorController, PaneController, 
         // during `execute()`, before `record.session` has been assigned — pulling the
         // execution context right now would find no session and silently drop `vars` and
         // `strategy` from the first run.
+        // A hide leaves accepted runs eligible to settle runScript. A new execution
+        // supersedes them even if the old engine takes longer to return its context.
+        const execution = record.execution;
+        const current = () => this.registry.get(id) === record && record.execution === execution;
         void Promise.resolve()
-            .then(() => this.buildScriptRun(record, cause, first))
+            .then(() => current() ? this.buildScriptRun(record, cause, first) : null)
             .then((run) => {
-                // The indicator may have been removed while the snapshot crossed the worker.
-                if (run && this.registry.get(id)) this.events.emit('script:run', run);
+                if (run && current()) this.events.emit('script:run', run);
             });
     }
 
@@ -3673,6 +3749,23 @@ function yieldToPaint(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** Resolve title aliases to canonical keys. Two controls can share a label, even across types. */
+function replacementValues(
+    schema: readonly InputSchema[],
+    values: Record<string, InputValue>,
+    defaults?: Record<string, InputValue>,
+): Record<string, InputValue> {
+    const supplied = new Map(Object.entries(values));
+    return Object.fromEntries(schema.map((input) => {
+        const { key, title } = input;
+        let value = supplied.get(key);
+        if (value === undefined && supplied.has(title) && !schema.some((other) => other !== input && (other.title === title || other.key === title))) {
+            value = supplied.get(title);
+        }
+        return [key, value ?? defaults?.[key] ?? input.defval];
+    }));
+}
+
 /**
  * Re-seat stored values on a NEW schema: every declared key takes its default, then a
  * previous value is kept where the schema still declares its key (or title — add-time
@@ -3706,7 +3799,48 @@ function sameInputValue(a: InputValue, b: InputValue): boolean {
     return typeof a === 'object' && a !== null && typeof b === 'object' && b !== null && JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Build a value-only patch from a freshly-run model (used on live ticks / re-runs). */
+/**
+ * An earlier run can consume the pending remount before an input edit's result arrives.
+ * A value patch only updates existing series by id, so compare the ordered descriptors
+ * before patching. Points and bars belong to the patch and need no comparison.
+ */
+function seriesStructureChanged(previous: IndicatorModel['series'], next: IndicatorModel['series']): boolean {
+    if (previous.length !== next.length) return true;
+    for (let i = 0; i < next.length; i++) {
+        const a = previous[i]!;
+        const b = next[i]!;
+        if (a === b) continue;
+        if (a.id !== b.id || a.kind !== b.kind || a.title !== b.title || a.zOrder !== b.zOrder) return true;
+        if (a.paneId !== b.paneId || (a.overlay === true) !== (b.overlay === true)) return true;
+        if (a.displayTitle !== b.displayTitle) {
+            const x = a.displayTitle;
+            const y = b.displayTitle;
+            if (typeof x !== 'object' || typeof y !== 'object' || x.id !== y.id || x.defaultMessage !== y.defaultMessage) return true;
+            if (x.values !== y.values && JSON.stringify(x.values) !== JSON.stringify(y.values)) return true;
+        }
+        if (a.visible !== b.visible || a.display !== b.display) {
+            if (
+                seriesShownOn(a, 'pane') !== seriesShownOn(b, 'pane') ||
+                seriesShownOn(a, 'priceScale') !== seriesShownOn(b, 'priceScale') ||
+                seriesShownOn(a, 'legend') !== seriesShownOn(b, 'legend') ||
+                seriesShownOn(a, 'dataWindow') !== seriesShownOn(b, 'dataWindow')
+            ) return true;
+        }
+        if (a.kind === 'markers' || b.kind === 'markers' || a.style === b.style) continue;
+        if (isLineLikeSeries(a) && isLineLikeSeries(b)) {
+            const x = a.style;
+            const y = b.style;
+            if (x.color !== y.color || x.width !== y.width || x.lineStyle !== y.lineStyle || x.base !== y.base) return true;
+        } else if (!isLineLikeSeries(a) && !isLineLikeSeries(b)) {
+            const x = a.style;
+            const y = b.style;
+            if (x?.up !== y?.up || x?.down !== y?.down || x?.wickUp !== y?.wickUp || x?.wickDown !== y?.wickDown ||
+                x?.borderUp !== y?.borderUp || x?.borderDown !== y?.borderDown) return true;
+        }
+    }
+    return false;
+}
+
 /**
  * A copy of a mounted model with every painted output emptied. The structure — series
  * specs (ids, titles, styles), pane routing, inputs — survives, so an idempotent
@@ -3733,6 +3867,7 @@ function blankedModel(model: IndicatorModel): IndicatorModel {
     };
 }
 
+/** Build a value-only patch from a freshly-run model (used on live ticks / re-runs). */
 function modelToValuePatch(model: IndicatorModel): ValuePatch {
     const series: SeriesValueDelta[] = [];
     let from = Number.POSITIVE_INFINITY;

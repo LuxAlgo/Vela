@@ -210,6 +210,7 @@ export class InputsUI {
     private onChange: ((c: InputsUIChange) => void) | null = null;
     private onRemove: ((id: string) => void) | null = null;
     private onToggleVisible: ((id: string, visible: boolean) => void) | null = null;
+    private onToggleValues: ((id: string, visible: boolean) => void) | null = null;
     /** Host symbol picker for `input.symbol`; when set the control opens the host's ticker UI. */
     private symbolPicker: SymbolPickerFn | null = null;
     /** Mobile chrome: the inputs dialog opens fullscreen and the legends render compact. */
@@ -411,6 +412,10 @@ export class InputsUI {
         this.onToggleVisible = cb;
     }
 
+    setOnToggleValues(cb: (id: string, visible: boolean) => void): void {
+        this.onToggleValues = cb;
+    }
+
     setTheme(theme: VelaTheme): void {
         this.theme = theme;
         // Legend containers carry the CHART theme tokens (not the wrapper's stable chrome
@@ -534,6 +539,13 @@ export class InputsUI {
             row.showValues = null;
             this.renderRowValues(row);
         }
+    }
+
+    setRowValuesVisible(id: string, visible: boolean | null): void {
+        const row = this.rows.get(id);
+        if (!row || row.showValues === visible) return;
+        row.showValues = visible;
+        this.renderRowValues(row);
     }
 
     /**
@@ -663,8 +675,9 @@ export class InputsUI {
                 if (this.runStackItem(itemId, id) || itemId !== 'values') return;
                 const row = this.rows.get(id);
                 if (!row) return;
-                row.showValues = !this.rowValuesShown(row);
-                this.renderRowValues(row);
+                const visible = !this.rowValuesShown(row);
+                this.setRowValuesVisible(id, visible);
+                this.onToggleValues?.(id, visible);
             },
         });
     }
@@ -1082,11 +1095,12 @@ export class InputsUI {
     }
 
     /** Reflect programmatic input changes (so a re-opened dialog shows current values). */
-    setValues(id: string, values: Record<string, InputValue>, props?: Record<string, InputValue>): void {
+    setValues(id: string, values: Record<string, InputValue>, props?: Record<string, InputValue>, mode?: 'replace'): void {
         const row = this.rows.get(id);
         if (!row) return;
-        row.values = { ...row.values, ...values };
+        row.values = mode === 'replace' ? { ...values } : { ...row.values, ...values };
         if (props) row.propValues = { ...row.propValues, ...props };
+        if (mode === 'replace' && this.inputsDialog.openId === id) this.inputsDialog.refreshInputs(row);
     }
 
     /**
