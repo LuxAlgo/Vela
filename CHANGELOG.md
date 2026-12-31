@@ -2,6 +2,12 @@
 
 All notable changes to Vela, newest first.
 
+## [0.11.12]
+
+### Fixed
+
+- **Session VWAP follows the trading day.** VWAP and its bands reset on the first bar of the selected session, including markets that open the evening before. Crossing midnight UTC no longer discards the opening bars of an overnight session. Continuous markets still use UTC days.
+
 ## [0.11.11]
 
 ### Added

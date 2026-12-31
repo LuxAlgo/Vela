@@ -117,7 +117,7 @@ const vwap: ClassicIndicatorSpec = {
     shortTitle: msg('indicator.vwap.shortTitle', 'VWAP'),
     overlay: true,
     inputs: [
-        optionInput('anchor', msg('indicator.vwap.anchor', 'Anchor Period'), 'Session', VWAP_ANCHORS, msg('indicator.vwap.anchor.tooltip', 'Period anchoring the average. VWAP and its bands reset on the first bar of each new session, week, month, quarter or year (UTC).')),
+        optionInput('anchor', msg('indicator.vwap.anchor', 'Anchor Period'), 'Session', VWAP_ANCHORS, msg('indicator.vwap.anchor.tooltip', 'Session resets VWAP and its bands on the first bar of the selected trading session. Continuous markets and longer anchor periods use UTC.')),
         sourceInput('HLC3', 'source', msg('indicator.vwap.source', 'Source'), msg('indicator.vwap.source.tooltip', 'Price used in the volume weighted average. Typical price (HLC3) is the classic choice.')),
         optionInput('bandsMode', msg('indicator.vwap.bandsMode', 'Bands Mode'), BANDS_STDEV, [BANDS_STDEV, BANDS_PERCENT], msg('indicator.vwap.bandsMode.tooltip', 'Bands offset method: multiples of the volume weighted standard deviation of price around VWAP, or a percentage of the VWAP value.')),
         ...VWAP_BANDS.flatMap((b, i) => [
@@ -130,7 +130,8 @@ const vwap: ClassicIndicatorSpec = {
         colorInput(NEUTRAL, msg('indicator.vwap.bandsColor', 'Bands'), 'bandsColor', msg('indicator.vwap.bandsColor.tooltip', 'Deviation bands fill color.')),
         boolInput('fill', msg('indicator.vwap.fill', 'Bands Fill'), true, STYLE, msg('indicator.vwap.fill.tooltip', 'Fill the area between each visible band pair.')),
     ],
-    compute: (bars, inputs) => {
+    usesSession: (inputs) => str(inputs, 'anchor', 'Session') === 'Session',
+    compute: (bars, inputs, _external, sessionKey) => {
         const anchor = str(inputs, 'anchor', 'Session') as Anchor;
         const src = sourceValues(bars, str(inputs, 'source', 'HLC3'));
         const n = bars.length;
@@ -148,7 +149,7 @@ const vwap: ClassicIndicatorSpec = {
         let cumV = 0;
         for (let i = 0; i < n && !hidden; i++) {
             const b = bars[i]!;
-            const key = periodKey(anchor, b.time);
+            const key = anchor === 'Session' && sessionKey ? sessionKey(b) : periodKey(anchor, b.time);
             if (key !== period) {
                 period = key;
                 cumPV = 0;
